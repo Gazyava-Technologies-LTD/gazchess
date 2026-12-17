@@ -32,6 +32,7 @@ pub struct Preferences {
     pub board: BoardStyle,
     pub analysis_ms: u32,
     pub engines: EngineSettings,
+    pub capture: crate::CaptureSettings,
     pub remember_position: bool,
     pub always_on_top: bool,
     pub bindings: BTreeMap<String, String>,
@@ -46,6 +47,7 @@ impl Default for Preferences {
             board: BoardStyle::default(),
             analysis_ms: 900,
             engines: EngineSettings::default(),
+            capture: Default::default(),
             remember_position: true,
             always_on_top: true,
             bindings: DEFAULT_BINDINGS
@@ -160,6 +162,7 @@ impl Preferences {
         self.appearance.validate(&self.theme)?;
         self.board.validate()?;
         self.engines.validate()?;
+        self.capture.validate()?;
         if !matches!(self.analysis_ms, 300 | 900 | 2500) {
             return Err(Invalid::new(
                 "engine",

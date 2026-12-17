@@ -14,6 +14,18 @@ const VERSION: i64 = 1;
 macro_rules! settings_fields {
     ($visit:ident, $prefs:ident) => {
         $visit!("general", $prefs, language);
+        $visit!(
+            "capture",
+            $prefs.capture,
+            source,
+            display,
+            trust,
+            interval_ms,
+            threshold,
+            remember_region,
+            region,
+            calibration
+        );
         $visit!("appearance", $prefs, theme);
         $visit!(
             "appearance",
@@ -278,11 +290,18 @@ pub(crate) fn import(
     current: &Preferences,
 ) -> Result<Preferences, String> {
     let source = Source::parse(path, text)?;
-    let has_settings = ["general", "appearance", "board", "engine", "window"]
-        .into_iter()
-        .chain(FONT_SECTIONS)
-        .chain(ARROW_SECTIONS)
-        .any(|k| source.doc.contains_key(k));
+    let has_settings = [
+        "general",
+        "appearance",
+        "board",
+        "engine",
+        "window",
+        "capture",
+    ]
+    .into_iter()
+    .chain(FONT_SECTIONS)
+    .chain(ARROW_SECTIONS)
+    .any(|k| source.doc.contains_key(k));
     let has_bindings = source.doc.contains_key("bindings");
     let mut candidate = Preferences::default();
     let kind = match (has_settings, has_bindings) {

@@ -332,3 +332,18 @@ fn trainer_delivers_mate_and_does_not_play_past_draws() {
         assert!(!finished.bot_move());
     }
 }
+#[test]
+fn observed_snapshots_do_not_infer_missing_moves() {
+    let mut game = Game::default();
+    let mut later = game.clone();
+    later.record_notation("e4").unwrap();
+    let single = later.pieces();
+    later.record_notation("e5").unwrap();
+    assert_eq!(game.observe(later.pieces(), &[], false), None);
+    assert_eq!(game.fen(), Game::default().fen());
+    assert!(game.observe(later.pieces(), &[], true).is_some());
+    assert!(!game.undo());
+    let mut game = Game::default();
+    assert_eq!(game.observe(single, &[], false), Some(false));
+    assert!(game.undo());
+}

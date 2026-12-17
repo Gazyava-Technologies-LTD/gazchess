@@ -108,6 +108,47 @@ fn transition(chess: &Chess, target: &Board) -> Option<(Move, Option<Move>)> {
 }
 
 impl Game {
+    /// A snapshot can identify a position without proving the path to it.
+    /// Keep a known FEN, takeback or one observed move. Never replay a
+    /// possible two-ply opening into the user's confirmed history.
+    pub fn observe(&mut self, pieces: [char; 64], marked: &[usize], first: bool) -> Option<bool> {
+        let target = read_board(pieces)?;
+        if *self.state.chess.board() == target {
+            return Some(self.state.uncertain);
+        }
+        if self.record_placement(pieces).is_some() {
+            return Some(false);
+        }
+        if self.state.uncertain
+            && let Ok(swapped) = self.state.chess.clone().swap_turn()
+        {
+            let mut other = self.clone();
+            other.state.chess = swapped;
+            if other.record_placement(pieces).is_some() {
+                *self = other;
+                return Some(false);
+            }
+        }
+        if self
+            .history
+            .last()
+            .is_some_and(|(past, _)| past.chess.board() == &target)
+        {
+            self.undo();
+            return Some(self.state.uncertain);
+        }
+        if !first {
+            return None;
+        }
+        if target == Board::new() {
+            *self = Self::default();
+            return Some(false);
+        }
+        self.state = screen_state(target, marked).ok()?;
+        self.history.clear();
+        Some(self.state.uncertain)
+    }
+
     /// Begin from a recognized position. True means the first turn is
     /// tentative until the player confirms it or another move is observed.
     pub fn load_screen(&mut self, pieces: [char; 64], marked: &[usize]) -> Result<bool, String> {

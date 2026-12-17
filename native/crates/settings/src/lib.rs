@@ -1,4 +1,5 @@
 //! Persistent preferences, independent of the window system and game state.
+mod capture;
 mod disk;
 mod engines;
 mod format;
@@ -9,6 +10,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
+pub use capture::CaptureSettings;
 pub use engines::{EngineChoice, EngineSettings, ExternalEngine, TASKS, Task};
 pub use model::{DEFAULT_BINDINGS, Preferences, normalize_binding};
 pub use paths::Paths;
