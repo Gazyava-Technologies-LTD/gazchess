@@ -11,6 +11,7 @@ mod picker;
 mod pieces;
 #[cfg_attr(target_os = "linux", path = "unix_platform.rs")]
 mod platform;
+mod power;
 mod preferences;
 mod settings;
 mod smoke;
@@ -23,6 +24,7 @@ use fen::FenEditor;
 use frames::Region;
 use gazchess_engine::{Analysis, Engine};
 use gazchess_game::Game;
+use gazchess_settings::Task as EngineTask;
 use gazchess_vision::Reading;
 use gpui::{prelude::*, *};
 use platform::Monitor;
@@ -103,6 +105,11 @@ struct Workbench {
     marks: Vec<board::Mark>,
     marking: Option<(usize, u32)>,
     engine: Option<Engine>,
+    plans: [power::Plan; 2],
+    selected_plan: Option<power::Plan>,
+    engine_revision: u64,
+    benchmarking: bool,
+    engine_menu: Option<ui::EngineMenu>,
     analysis: Analysis,
     paused: bool,
     request: u64,
@@ -194,7 +201,15 @@ impl Workbench {
             cache: Default::default(),
             marks: vec![],
             marking: None,
-            engine: (!training).then(Engine::new),
+            engine: None,
+            plans: [
+                power::plan(cx, EngineTask::Manual),
+                power::plan(cx, EngineTask::Session),
+            ],
+            selected_plan: None,
+            engine_revision: power::hub(cx).revision,
+            benchmarking: power::hub(cx).series.is_some(),
+            engine_menu: None,
             analysis: Default::default(),
             paused: false,
             request: 0,
@@ -255,13 +270,39 @@ impl Workbench {
             if !self.prefs.remember_position && next.remember_position {
                 preferences::save_position(w, cx);
             }
-            if self.ms != next.analysis_ms {
-                self.ms = next.analysis_ms;
-                self.refresh();
-            }
         }
         self.prefs = next;
+        self.sync_engine(cx);
         cx.notify();
+    }
+
+    fn purpose(&self) -> EngineTask {
+        if self.phase == Phase::Manual {
+            EngineTask::Manual
+        } else {
+            EngineTask::Session
+        }
+    }
+
+    fn sync_engine(&mut self, cx: &mut Context<Self>) {
+        let h = power::hub(cx);
+        self.engine_revision = h.revision;
+        if self.layout == Layout::Trainer {
+            return;
+        }
+        let suspended = h.series.is_some();
+        let plans = [
+            power::plan(cx, EngineTask::Manual),
+            power::plan(cx, EngineTask::Session),
+        ];
+        let i = usize::from(self.phase != Phase::Manual);
+        let change = self.plans[i] != plans[i] || self.benchmarking != suspended;
+        self.plans = plans;
+        self.benchmarking = suspended;
+        if change {
+            self.refresh();
+            cx.notify();
+        }
     }
 
     fn refresh(&mut self) {
@@ -269,6 +310,29 @@ impl Workbench {
         self.dragging = None;
         self.request += 1;
         self.analysis = Analysis::default();
+        if self.layout != Layout::Trainer {
+            let target = &self.plans[usize::from(self.phase != Phase::Manual)];
+            self.ms = target.ms;
+            if self.selected_plan.as_ref() != Some(target) || self.benchmarking {
+                let replace = self
+                    .selected_plan
+                    .as_ref()
+                    .is_none_or(|old| old.config() != target.config() || old.ready != target.ready);
+                if self.benchmarking || !target.ready {
+                    self.engine = None;
+                } else if self.engine.is_none() || replace {
+                    self.engine = Some(Engine::configured(target.config()));
+                }
+                self.selected_plan = if self.benchmarking {
+                    None
+                } else {
+                    Some(target.clone())
+                };
+            }
+            if !target.ready {
+                self.analysis.error = Some("power.untrusted".into());
+            }
+        }
         if let Some(engine) = &self.engine {
             if !self.paused
                 && matches!(self.phase, Phase::Manual | Phase::Live)
@@ -407,6 +471,10 @@ impl Workbench {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout != Layout::Trainer {
             preferences::poll(cx);
+            power::poll(cx);
+            if self.engine_revision != power::hub(cx).revision {
+                self.sync_engine(cx);
+            }
         }
         if self.fit_after_resize && window.viewport_size() == self.layout.size() {
             self.fit_after_resize = false;
@@ -622,6 +690,10 @@ impl Workbench {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.engine_menu.is_some() && self.menu_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if let Some(editor) = self.editor.as_mut() {
             if let Some(result) = editor.key(event, cx) {
                 if let Ok(game) = result {
@@ -717,6 +789,7 @@ fn main() {
     let themes = theme_store::ThemeStore::new(store.config_dir().join("themes"));
     gpui_platform::application().run(move |cx| {
         preferences::install(store, themes, cx);
+        power::install(cx);
         let mut opts = options(Layout::Widget, cx.primary_display(), cx);
         preferences::restore(&mut opts, cx);
         let open = cx.open_window(opts, |w, cx| {

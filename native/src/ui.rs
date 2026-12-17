@@ -1,5 +1,7 @@
+mod engine_menu;
 use super::*;
 use Command as Cmd;
+pub(super) use engine_menu::EngineMenu;
 use gazchess_i18n::{
     analysis_time,
     messages::{Notice, notice, outcome},
@@ -322,6 +324,14 @@ impl Workbench {
             flipped,
             n,
         );
+        if self.selected.is_none() {
+            for line in &self.analysis.lines {
+                if (2..=3).contains(&line.number) {
+                    state.arrows[line.number as usize - 1] =
+                        line.moves.first().and_then(|m| board::arrow(m));
+                }
+            }
+        }
         state.style = style.clone();
         if !self.prefs.appearance.animations {
             state.style.animation_ms = 0;
@@ -515,6 +525,9 @@ impl Workbench {
                 .line_height(px(if wide { 16. } else { 17. }))
                 .child(result.to_owned());
         }
+        if self.benchmarking {
+            return label(power::msg("benchmark")).text_color(rgb(t.subtle));
+        }
         if self.paused {
             return label(tr("settings.paused")).text_color(rgb(t.subtle));
         }
@@ -532,12 +545,35 @@ impl Workbench {
         } else {
             String::new()
         };
-        row(34.)
-            .gap(px(9.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(mono(uci[..2].to_owned(), n))
-            .child(icon("M1 8H15M9 2L15 8L9 14", t.arrow, 19.))
-            .child(mono(format!("{}{suffix}", &uci[2..4]), n))
+        let lines = self
+            .analysis
+            .lines
+            .iter()
+            .map(|line| {
+                format!(
+                    "{}. {}  ·  {}",
+                    line.number,
+                    line.score,
+                    line.moves
+                        .iter()
+                        .take(7)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        row(34.).child(
+            row(34.)
+                .gap(px(9.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(mono(uci[..2].to_owned(), n))
+                .child(icon("M1 8H15M9 2L15 8L9 14", t.arrow, 19.))
+                .child(mono(format!("{}{suffix}", &uci[2..4]), n))
+                .id("engine-lines")
+                .tooltip(move |_, cx| cx.new(|_| Hint(lines.clone().into())).into()),
+        )
     }
 
     fn summary(&self, compact: bool) -> Div {
@@ -575,7 +611,7 @@ impl Workbench {
 
     fn forecast(&self, wide: bool) -> Div {
         let t = self.theme;
-        let ready = self.analysis.wdl.iter().sum::<u16>() == 1000;
+        let ready = self.analysis.has_wdl && self.analysis.wdl.iter().sum::<u16>() == 1000;
         let p = percentages(self.analysis.wdl);
         let width = if wide { 151. } else { 314. };
         let mut bar = row(5.).bg(rgb(t.rule)).w(px(width));
@@ -670,11 +706,39 @@ impl Workbench {
                         .child(icon("M4 6L8 10L12 6", t.subtle, 12.)),
                 );
             }
+        } else if let Some(p) = &self.selected_plan
+            && matches!(
+                self.prefs.engines.choice(self.purpose()).profile.as_str(),
+                "eco" | "custom" | "deep"
+            )
+        {
+            let name = power::msg(&self.prefs.engines.choice(self.purpose()).profile);
+            let budget = if let Some(d) = p.depth {
+                format!("{} {d}", power::msg("depth"))
+            } else {
+                format!("{} {}", p.ms, power::msg("ms"))
+            };
+            body = body.child(
+                row(28.)
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .justify_center()
+                    .text_color(rgb(t.accent))
+                    .bg(rgb(t.selected))
+                    .child(div().truncate().child(name))
+                    .child(mono(budget, 11.5))
+                    .id("budget")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        settings::open_at(w, cx, "engine", s.purpose(), false)
+                    })),
+            );
         } else {
             let mut segment = row(28.).bg(rgb(t.editor)).rounded(px(3.));
             for ms in [300, 900, 2500] {
                 segment = segment.child(
-                    self.button(Cmd::Time(ms), tr("engine.stockfish_time"), cx)
+                    self.button(Cmd::Time(ms), tr("engine.time"), cx)
                         .w(px(50.))
                         .when(ms == self.ms, |d| {
                             d.bg(rgb(t.selected))
@@ -941,7 +1005,7 @@ impl Workbench {
         }
     }
 
-    fn status(&self) -> Div {
+    fn status(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let active = self.capture.is_some();
         let mut status = Notice::plain(if active {
@@ -954,7 +1018,9 @@ impl Workbench {
         } else {
             t.color(Role::Idle)
         };
-        if self.phase == Phase::Lost {
+        if self.benchmarking {
+            status = Notice::plain(power::msg("benchmark"));
+        } else if self.phase == Phase::Lost {
             color = t.warning;
         } else if let Some(error) = self.analysis.error.as_deref() {
             status = notice(error, false);
@@ -965,7 +1031,6 @@ impl Workbench {
             status = Notice::plain(tr("capture.check_turn"));
             color = t.warning;
         }
-        let long = status.text.chars().count() > 28;
         let hint = SharedString::from(status.hint);
         row(24.)
             .bg(rgb(t.chrome))
@@ -990,10 +1055,7 @@ impl Workbench {
                     .id("status")
                     .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()),
             )
-            .when(!long, |d| {
-                d.child(icon(SIGNAL, t.subtle, 13.))
-                    .child(mono(" Stockfish 19", 11.5))
-            })
+            .child(self.status_engine(cx))
     }
 
     fn waiting(&self, height: f32) -> Div {
@@ -1223,12 +1285,18 @@ impl Render for Workbench {
                     )
                 };
                 return d
-                    .child(self.status())
-                    .child(self.actions(w.scale_factor(), cx));
+                    .child(self.status(cx))
+                    .child(self.actions(w.scale_factor(), cx))
+                    .when(self.engine_menu.is_some(), |d| {
+                        d.child(self.menu_overlay(cx))
+                    });
             }
         }
         d.child(self.actions(w.scale_factor(), cx))
-            .child(self.status())
+            .child(self.status(cx))
+            .when(self.engine_menu.is_some(), |d| {
+                d.child(self.menu_overlay(cx))
+            })
     }
 }
 

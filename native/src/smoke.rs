@@ -334,6 +334,77 @@ async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Re
     .await
 }
 
+async fn menu_layers(main: View, cx: &mut AsyncApp) -> Result<(), String> {
+    main.update(cx, |v, w, cx| v.toggle_engine_menu(w, cx))
+        .map_err(|e| e.to_string())?;
+    for k in ["left", "down", "enter", "escape", "escape", "escape"] {
+        cx.background_executor()
+            .timer(Duration::from_millis(45))
+            .await;
+        press_key(main, cx, k, false);
+    }
+    if main.read_with(cx, |v, _| v.engine_menu.is_some()).unwrap() {
+        return Err("menu did not close".into());
+    }
+    Ok(())
+}
+
+async fn engine_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), String> {
+    let before = main.read_with(cx, |v, _| v.game.fen()).unwrap();
+    // Only the already bundled engine is approved by this isolated check.
+    let path = gazchess_engine::bundled_path();
+    cx.update(|cx| power::enqueue(cx, power::Action::Add(path.clone())));
+    wait(main, cx, |v| !v.prefs.engines.external.is_empty()).await?;
+    let e = main
+        .read_with(cx, |v, _| v.prefs.engines.external[0].clone())
+        .unwrap();
+    cx.update(|cx| {
+        preferences::edit(cx, |p| {
+            let c = &mut p.engines.manual;
+            c.engine = e.id.clone();
+            c.profile = "custom".into();
+            c.ms = 330;
+            c.multipv = 3;
+        })
+    });
+    wait(main, cx, |v| {
+        v.selected_plan.as_ref().is_some_and(|p| p.id == e.id)
+            && v.analysis.done
+            && v.analysis.lines.len() == 3
+            && v.game.fen() == before
+    })
+    .await?;
+    cx.update(|cx| preferences::edit(cx, |p| p.engines.manual = Default::default()));
+    wait(main, cx, |v| {
+        v.selected_plan
+            .as_ref()
+            .is_some_and(|p| p.id == power::BUNDLED)
+            && v.analysis.done
+            && v.analysis.lines.len() == 1
+    })
+    .await?;
+    cx.update(|cx| power::enqueue(cx, power::Action::Forget(e)));
+    wait(main, cx, |v| v.prefs.engines.external.is_empty()).await?;
+    if !path.is_file() {
+        return Err("unlinked executable disappeared".into());
+    }
+    for stop in [true, false] {
+        cx.update(|cx| {
+            power::run_benchmark(cx, EngineTask::Manual, vec![power::BUNDLED.into()], 100)
+        });
+        wait(main, cx, |v| v.benchmarking && v.engine.is_none()).await?;
+        if stop {
+            cx.update(power::stop_benchmark);
+        }
+        wait(main, cx, |v| !v.benchmarking && v.game.fen() == before).await?;
+        let count = cx.update(|cx| power::hub(cx).history.len());
+        if count != usize::from(!stop) {
+            return Err(format!("benchmark failure, reports {count}"));
+        }
+    }
+    wait(main, cx, |v| v.analysis.done && v.game.fen() == before).await
+}
+
 async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), String> {
     log.record(&format!(
         "widget {:?}",
@@ -378,6 +449,7 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     ));
     wait(main, cx, |s| !s.analysis.best.is_empty()).await?;
     log.record("first session arrow");
+    menu_layers(main, cx).await?;
     settings_round_trip(main, trainer, cx).await?;
     log.record("Settings, six locales, nine palettes, Pixel, independent board, time and remapped shortcut in session");
     play(trainer, cx, "d7c6")?;
@@ -421,6 +493,7 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
         "recovered {:?}",
         main.update(cx, |_, w, _| w.viewport_size()).unwrap()
     ));
+    menu_layers(main, cx).await?;
     action(main, cx, Command::Stop);
     action(main, cx, Command::Theme);
     action(main, cx, Command::Wide);
@@ -438,6 +511,8 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     })
     .await?;
     log.record("Carbon, black bottom");
+    menu_layers(main, cx).await?;
+    log.record("engine menu layers in three layouts");
     let region = main.read_with(cx, |v, _| v.area.unwrap()).unwrap();
     action(main, cx, Command::Stop);
     action(main, cx, Command::Pick);
@@ -488,6 +563,8 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
         s.capture.is_none() && s.phase == Phase::Manual && s.game.white_turn()
     })
     .await?;
+    engine_round_trip(main, cx).await?;
+    log.record("UCI approval, MultiPV, switch, unlink, benchmark cancellation and completion");
     log.record(&main.read_with(cx, |s, _| s.game.fen()).unwrap());
     Ok(())
 }

@@ -12,12 +12,18 @@ use gpui::{prelude::*, *};
 
 mod catalog;
 mod color;
+mod compare;
+mod engines;
+use crate::power;
+use gazchess_settings::Task as EngineTask;
 pub(crate) mod display;
 const SECTIONS: &[&str] = &[
     "general",
     "appearance",
     "board",
     "engine",
+    "components",
+    "benchmark",
     "widget",
     "keybinds",
     "about",
@@ -43,6 +49,7 @@ fn matches(query: &str, key: &str) -> bool {
 fn includes(query: &str, section: &str) -> bool {
     if matches(query, section)
         || display::searchable(query, section)
+        || engines::searchable(query, section)
         || (section == "appearance"
             && gazchess_palette::BUILTINS
                 .iter()
@@ -73,12 +80,30 @@ fn title() -> String {
 struct Opening(bool);
 impl Global for Opening {}
 pub fn open(w: &Window, cx: &mut App) {
+    open_impl(w, cx, None);
+}
+pub(crate) fn open_at(
+    w: &Window,
+    cx: &mut App,
+    section: &'static str,
+    task: EngineTask,
+    add: bool,
+) {
+    open_impl(w, cx, Some((section, task, add)));
+}
+fn open_impl(w: &Window, cx: &mut App, at: Option<(&'static str, EngineTask, bool)>) {
     if cx.try_global::<Opening>().is_some_and(|s| s.0) {
         return;
     }
     let existing = cx.windows().iter().find_map(|h| h.downcast::<Settings>());
     if let Some(h) = existing
-        && h.update(cx, |_, w, _| w.activate_window()).is_ok()
+        && h.update(cx, |s, w, cx| {
+            w.activate_window();
+            if let Some(location) = at {
+                s.go_to(location, cx);
+            }
+        })
+        .is_ok()
     {
         return;
     }
@@ -110,7 +135,15 @@ pub fn open(w: &Window, cx: &mut App) {
         ..Default::default()
     };
     cx.set_global(Opening(true));
-    let opened = cx.open_window(opts, |w, cx| cx.new(|cx| Settings::new(w, cx)));
+    let opened = cx.open_window(opts, move |w, cx| {
+        cx.new(|cx| {
+            let mut s = Settings::new(w, cx);
+            if let Some(location) = at {
+                s.go_to(location, cx);
+            }
+            s
+        })
+    });
     cx.spawn(async move |cx| {
         if let Err(e) = opened.await {
             eprintln!("{}: {e}", label("failure"));
@@ -162,7 +195,12 @@ fn reset(p: &mut Preferences, section: &str) {
             p.always_on_top = d.always_on_top;
             p.remember_position = d.remember_position;
         }
-        "engine" => p.analysis_ms = d.analysis_ms,
+        "engine" => {
+            p.analysis_ms = d.analysis_ms;
+            let refs = std::mem::take(&mut p.engines.external);
+            p.engines = d.engines;
+            p.engines.external = refs;
+        }
         "keybinds" => p.bindings = d.bindings,
         _ => {}
     }
@@ -185,6 +223,9 @@ pub(crate) struct Settings {
     pending: Option<Pending>,
     invalid: bool,
     file_error: Option<String>,
+    task: EngineTask,
+    compare: compare::Comparison,
+    confirmation_action: Option<power::Action>,
     fonts: display::FontPicker,
     colors: Option<color::ColorEditor>,
     set_preview: Option<(crate::pieces::Set, std::sync::Arc<RenderImage>)>,
@@ -226,6 +267,9 @@ impl Settings {
             pending: None,
             invalid: false,
             file_error: None,
+            task: EngineTask::Manual,
+            compare: Default::default(),
+            confirmation_action: None,
             fonts: Default::default(),
             colors: None,
             set_preview: None,
@@ -243,8 +287,12 @@ impl Settings {
         }
         self.fonts.dismiss();
         self.section = section;
+        self.confirmation_action = None;
         self.invalid = false;
         self.recording = None;
+        if section == "engine" {
+            self.check_options(cx);
+        }
         if section == "about" {
             self.about.get_or_insert_with(|| cx.new(About::new));
         } else {
@@ -384,6 +432,9 @@ impl Settings {
                     self.invalid = true;
                 }
             }
+        } else if key == "escape" && self.confirmation_action.is_some() {
+            self.confirmation_action = None;
+            cx.notify();
         } else if key == "tab" {
             if m.shift {
                 w.focus_prev(cx);
@@ -560,6 +611,7 @@ fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
         field(name, a.bindings.get(name).map_or("", String::as_str), value);
     }
     changes.extend(display::differences(a, b));
+    changes.extend(engines::differences(a, b));
     changes
 }
 
@@ -570,6 +622,9 @@ impl Settings {
         let mut d = col()
             .gap(px(4. + p.appearance.spacing as f32))
             .flex_shrink_0();
+        if self.confirmation_action.is_some() {
+            return self.confirm_job(cx);
+        }
         if !includes(q, self.section) {
             return d.child(small(t).child(label("empty")));
         }
@@ -679,8 +734,11 @@ impl Settings {
                 }
                 d = d
                     .child(heading("time", Control::Time(900), cx))
-                    .child(times);
+                    .child(times)
+                    .child(self.engines(cx));
             }
+            "components" => d = d.child(self.components(cx)),
+            "benchmark" => d = d.child(self.jobs(cx)).child(self.comparison(cx)),
             "keybinds" => {
                 d = d.gap(px(6.)).child(small(t).child(label("keys_help")));
                 if self.invalid {
@@ -968,7 +1026,11 @@ impl Render for Settings {
                             .child(label(self.section)),
                     )
                     .child(space())
-                    .child(button(Control::Reset, false, cx).child(label("reset"))),
+                    .when(
+                        self.confirmation_action.is_none()
+                            && !matches!(self.section, "benchmark" | "components"),
+                        |d| d.child(button(Control::Reset, false, cx).child(label("reset"))),
+                    ),
             );
         }
         page = page.child(
@@ -978,8 +1040,9 @@ impl Render for Settings {
                 .px(px(16.))
                 .py(px(12.))
                 .id(SharedString::from(format!(
-                    "{}-{}-{}",
+                    "{}-{}-{}-{}",
                     self.section,
+                    self.confirmation_action.is_some(),
                     self.colors.is_some(),
                     self.set_preview.is_some()
                 )))

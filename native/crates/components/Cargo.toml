@@ -1,0 +1,14 @@
+[package]
+name = "gazchess-components"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+gazchess-engine = { path = "../engine" }
+fs2 = "0.4"
+sha2 = "0.11"
+tempfile = "3"
+ureq = "3"
+zip = { version = "8", default-features = false, features = ["deflate"] }
