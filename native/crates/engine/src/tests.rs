@@ -364,6 +364,9 @@ fn stockfish_advertises_and_delivers_independent_variations() {
     assert_eq!(result.error, None);
     assert_eq!(result.lines.len(), 3);
     assert_eq!(result.lines[0].moves[0], result.best);
+    assert!(result.nodes.is_some_and(|n| n > 0));
+    assert!(result.nps.is_some_and(|n| n > 0));
+    assert!(result.elapsed_ms > 0);
     assert!(result.has_wdl);
     let mut first_moves = std::collections::BTreeSet::new();
     for (i, line) in result.lines.iter().enumerate() {
@@ -398,4 +401,17 @@ fn stockfish_benchmark_records_only_timed_repetitions() {
         assert!(!run.best.is_empty() && run.nodes.is_some_and(|n| n > 0));
         assert!(run.latency_ms > 0. && run.elapsed_ms >= run.latency_ms);
     }
+}
+
+#[test]
+fn closing_a_worker_takes_precedence_over_late_commands() {
+    let mailbox = Mailbox::default();
+    mailbox.submit(Request::Quit);
+    mailbox.submit(Request::Stop);
+    mailbox.submit(Request::Search {
+        id: 8,
+        fen: START.into(),
+        ms: 250,
+    });
+    assert!(matches!(mailbox.next(), Request::Quit));
 }

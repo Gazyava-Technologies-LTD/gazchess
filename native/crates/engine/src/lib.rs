@@ -39,6 +39,9 @@ pub struct Analysis {
     pub wdl: [u16; 3],
     pub has_wdl: bool,
     pub lines: Vec<Line>,
+    pub nodes: Option<u64>,
+    pub nps: Option<u64>,
+    pub elapsed_ms: u64,
     pub done: bool,
     pub error: Option<String>,
 }
@@ -64,6 +67,9 @@ struct Mailbox {
 impl Mailbox {
     fn submit(&self, request: Request) {
         let mut state = self.state.lock().unwrap();
+        if matches!(state.pending, Some(Request::Quit)) {
+            return;
+        }
         state.pending = Some(request);
         state.latest = None;
         self.changed.notify_one();
@@ -92,6 +98,29 @@ impl Mailbox {
     }
 }
 
+struct Worker {
+    inbox: std::sync::Weak<Mailbox>,
+    thread: thread::JoinHandle<()>,
+}
+
+static WORKERS: Mutex<Vec<Worker>> = Mutex::new(Vec::new());
+
+/// Cancel searches before GPUI tears down its windows. Join off the UI thread,
+/// including sessions retired by a recent profile or tab switch.
+pub fn shutdown() -> impl FnOnce() {
+    let workers = std::mem::take(&mut *WORKERS.lock().unwrap());
+    for worker in &workers {
+        if let Some(inbox) = worker.inbox.upgrade() {
+            inbox.submit(Request::Quit);
+        }
+    }
+    move || {
+        for worker in workers {
+            let _ = worker.thread.join();
+        }
+    }
+}
+
 pub struct Engine {
     mailbox: Arc<Mailbox>,
 }
@@ -110,7 +139,12 @@ impl Engine {
     pub fn configured(config: Config) -> Self {
         let mailbox = Arc::new(Mailbox::default());
         let inbox = mailbox.clone();
-        thread::spawn(move || run(&inbox, config));
+        let mut workers = WORKERS.lock().unwrap();
+        workers.retain(|worker| !worker.thread.is_finished());
+        workers.push(Worker {
+            inbox: Arc::downgrade(&mailbox),
+            thread: thread::spawn(move || run(&inbox, config)),
+        });
         Self { mailbox }
     }
 

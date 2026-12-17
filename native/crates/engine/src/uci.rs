@@ -356,6 +356,7 @@ impl Session {
                 continue;
             }
             let elapsed = at.saturating_duration_since(start).as_secs_f64() * 1000.;
+            result.elapsed_ms = elapsed.round() as u64;
             if let Some(best) = line.strip_prefix("bestmove ") {
                 let best = best.split_ascii_whitespace().next().unwrap_or_default();
                 if legal(pos, best) {
@@ -388,6 +389,8 @@ impl Session {
                     _ => {}
                 }
             }
+            result.nodes = sample.nodes;
+            result.nps = sample.nps;
             if let Some(info) = parse_info(id, pos, &line)
                 && info.lines[0].number <= self.config.multipv
             {
