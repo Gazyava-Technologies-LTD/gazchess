@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="824" height="836" viewBox="0 0 824 836" role="img" aria-labelledby="title desc">
+<title id="title">GazChess · Макет интерфейса для GPUI</title>
+<desc id="desc">Слева полное окно с активной сессией в позиции после четвёртого хода белых. Справа компактное окно в ручном режиме и при потере доски.</desc>
+<defs>
+<style>
+text { font-family: "Segoe UI", "DejaVu Sans", sans-serif; fill:#dce1ea; font-size:13px }
+.mono { font-family: Consolas, "DejaVu Sans Mono", monospace }
+.dim { fill:#a6afbf }
+.muted { fill:#8994a6 }
+.blue { fill:#82b5fb }
+.green { fill:#9cce9b }
+.amber { fill:#efbe7c }
+.medium { font-weight:600 }
+.small { font-size:12px }
+.label { font-size:11px; letter-spacing:1.2px }
+.figure { font-size:32px; font-weight:600 }
+.rule { stroke:#393e49; fill:none }
+.icon { fill:none; stroke:#b7c1d0; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.5 }
+.coords text { font-size:9px; font-weight:600 }
+</style>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".75" fill="#313640"/></pattern>
+<clipPath id="board"><rect width="310" height="310" rx="4"/></clipPath>
+<g id="wp" fill="#fbfcff" stroke="#243047" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 37c0-7 6-7 6-17a9 9 0 1 1 14 0c0 10 6 10 6 17l-3 3H20Z"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#243047" d="M18 45h24"/></g>
+<g id="wn" fill="#fbfcff" stroke="#243047" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 41c3-10 12-10 12-19l-13 9q-5 3-8-4l-1-3 12-13V5l8 5C44 9 48 26 44 41Z"/><path fill="none" stroke="#243047" d="M33 15c7 3 8 11 8 18M22 18l2-1M15 25h1"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#243047" d="M18 45h24"/></g>
+<g id="wb" fill="#fbfcff" stroke="#243047" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="30" cy="9" r="4"/><path d="M21 39C5 26 26 15 30 11c4 4 25 15 9 28Z"/><path fill="none" stroke="#243047" d="M38 18l-9 10M20 33h20"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#243047" d="M18 45h24"/></g>
+<g id="wr" fill="#fbfcff" stroke="#243047" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 40l3-17-6-4V8h8v6h5V8h6v6h5V8h8v11l-6 4 3 17Z"/><path fill="none" stroke="#243047" d="M20 23h20M19 36h22"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#243047" d="M18 45h24"/></g>
+<g id="wq" fill="#fbfcff" stroke="#243047" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18 40-8-24 13 10 7-16 7 16 13-10-8 24Z"/><circle cx="10" cy="15" r="3.7"/><circle cx="30" cy="9" r="3.7"/><circle cx="50" cy="15" r="3.7"/><path fill="none" stroke="#243047" d="M18 35q12-4 24 0"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#243047" d="M18 45h24"/></g>
+<g id="wk" fill="#fbfcff" stroke="#243047" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M30 5v13M24 10h12" stroke-width="4"/><path d="M18 40C1 15 21 13 30 21c9-8 29-6 12 19Z"/><path fill="none" stroke="#243047" d="M30 21v10M18 35q12-5 24 0"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#243047" d="M18 45h24"/></g>
+<g id="bp" fill="#273244" stroke="#111a27" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 37c0-7 6-7 6-17a9 9 0 1 1 14 0c0 10 6 10 6 17l-3 3H20Z"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#cbd4e4" d="M18 45h24"/></g>
+<g id="bn" fill="#273244" stroke="#111a27" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 41c3-10 12-10 12-19l-13 9q-5 3-8-4l-1-3 12-13V5l8 5C44 9 48 26 44 41Z"/><path fill="none" stroke="#cbd4e4" d="M33 15c7 3 8 11 8 18M22 18l2-1M15 25h1"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#cbd4e4" d="M18 45h24"/></g>
+<g id="bb" fill="#273244" stroke="#111a27" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="30" cy="9" r="4"/><path d="M21 39C5 26 26 15 30 11c4 4 25 15 9 28Z"/><path fill="none" stroke="#cbd4e4" d="M38 18l-9 10M20 33h20"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#cbd4e4" d="M18 45h24"/></g>
+<g id="br" fill="#273244" stroke="#111a27" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 40l3-17-6-4V8h8v6h5V8h6v6h5V8h8v11l-6 4 3 17Z"/><path fill="none" stroke="#cbd4e4" d="M20 23h20M19 36h22"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#cbd4e4" d="M18 45h24"/></g>
+<g id="bq" fill="#273244" stroke="#111a27" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18 40-8-24 13 10 7-16 7 16 13-10-8 24Z"/><circle cx="10" cy="15" r="3.7"/><circle cx="30" cy="9" r="3.7"/><circle cx="50" cy="15" r="3.7"/><path fill="none" stroke="#cbd4e4" d="M18 35q12-4 24 0"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#cbd4e4" d="M18 45h24"/></g>
+<g id="bk" fill="#273244" stroke="#111a27" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M30 5v13M24 10h12" stroke-width="4"/><path d="M18 40C1 15 21 13 30 21c9-8 29-6 12 19Z"/><path fill="none" stroke="#cbd4e4" d="M30 21v10M18 35q12-5 24 0"/><path d="M18 40h24l1 5q5 1 5 7H12q0-6 5-7Z"/><path fill="none" stroke="#cbd4e4" d="M18 45h24"/></g>
+<g id="header">
+<path fill="#20242c" d="M1 8Q1 1 8 1H334Q341 1 341 8V37H1Z"/>
+<path class="rule" d="M0 37.5H342"/>
+<g transform="translate(15 8) scale(.38)"><use xlink:href="#wn"/></g>
+<text x="44" y="24" class="medium">GazChess</text>
+<path class="icon" d="M262 13v5h-5m13 7v-5h5m-13-2-5-5m13 7 5 5m15-5h10m16-5 9 9m-9 0 9-9"/>
+</g>
+<g id="odds">
+<rect x="16" width="310" height="5" rx="2" fill="#0f1217"/>
+<rect x="16" width="8" height="5" rx="2" fill="#e1e6f0"/>
+<rect x="26" width="290" height="5" rx="1" fill="#788498"/>
+<text x="16" y="25" class="dim small">Белые <tspan class="mono" fill="#edf1f8">3%</tspan></text>
+<text x="171" y="25" text-anchor="middle" class="dim small">Ничья <tspan class="mono" fill="#edf1f8">94%</tspan></text>
+<text x="326" y="25" text-anchor="end" class="dim small">Чёрные <tspan class="mono" fill="#edf1f8">3%</tspan></text>
+</g>
+<g id="secondary">
+<rect x="244" width="37" height="36" rx="5" fill="#303541" stroke="#424955"/>
+<rect x="289" width="37" height="36" rx="5" fill="#303541" stroke="#424955"/>
+<path class="icon" d="M255 15v-5h5m5 0h5v5m0 6v5h-5m-5 0h-5v-5m44-5q0-4 4-4h9q4 0 4 4v5q0 4-4 4h-9q-4 0-4-4Zm8.5-4v-3m-4 8v2m8-2v2m-6 3h4"/>
+</g>
+<g id="stop">
+<rect x="16" width="220" height="36" rx="5" fill="#303541" stroke="#454c58"/>
+<rect x="70" y="13" width="10" height="10" rx="1.5" fill="#ed959e"/>
+<text x="91" y="23" class="medium">Остановить</text>
+<use xlink:href="#secondary"/>
+</g>
+<g id="foot">
+<path class="rule" d="M0 0H342"/>
+<text x="326" y="21" text-anchor="end" class="mono small dim">Stockfish 19</text>
+</g>
+</defs>
+<rect width="824" height="836" fill="#14171d"/>
+<rect width="824" height="836" fill="url(#grid)"/>
+<text x="44" y="50" style="font-size:23px;font-weight:600">GazChess<tspan dx="10" fill="#7f8a9e" font-weight="400">/</tspan><tspan dx="10" font-weight="400">Интерфейс</tspan></text>
+<text x="780" y="48" text-anchor="end" class="mono label blue">RUST   +   GPUI</text>
+<path d="M44 70.5H780" class="rule"/>
+<text x="44" y="105" class="dim medium">Активная сессия</text>
+<text x="386" y="105" class="mono small muted" text-anchor="end">342 × 668</text>
+<text x="438" y="105" class="dim medium">Компактный режим</text>
+<text x="780" y="105" class="mono small muted" text-anchor="end">342 × 254</text>
+<g transform="translate(44 122)">
+<rect width="342" height="668" rx="8" fill="#252932" stroke="#454c58"/>
+<use xlink:href="#header"/>
+<circle cx="21" cy="61" r="5" stroke="#ccd4e0" fill="#15171c"/>
+<text x="34" y="65" class="dim small">Ход чёрных · Пешка</text>
+<text x="16" y="104" class="mono figure">d7<tspan x="65" class="blue">→</tspan><tspan x="96">c6</tspan></text>
+<text x="326" y="77" text-anchor="end" class="mono medium" style="font-size:21px">+0,02</text>
+<text x="326" y="101" text-anchor="end" class="dim small">Глубина 10</text>
+<g transform="translate(16 124)" clip-path="url(#board)" class="coords">
+<rect width="310" height="310" fill="#dbe2eb"/>
+<use xlink:href="#br" transform="translate(1.375 1.375) scale(.6)"/>
+<text x="1.5" y="9" font-size="9" fill="#526782">8</text>
+<rect x="38.75" y="0" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#bb" transform="translate(78.875 1.375) scale(.6)"/>
+<rect x="116.25" y="0" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#bq" transform="translate(117.625 1.375) scale(.6)"/>
+<use xlink:href="#bk" transform="translate(156.375 1.375) scale(.6)"/>
+<rect x="193.75" y="0" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#bb" transform="translate(195.125 1.375) scale(.6)"/>
+<use xlink:href="#bn" transform="translate(233.875 1.375) scale(.6)"/>
+<rect x="271.25" y="0" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#br" transform="translate(272.625 1.375) scale(.6)"/>
+<rect x="0" y="38.75" width="38.75" height="38.75" fill="#7f93aa"/>
+<text x="1.5" y="47.75" font-size="9" fill="#ffffff">7</text>
+<use xlink:href="#bp" transform="translate(40.125 40.125) scale(.6)"/>
+<rect x="77.5" y="38.75" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#bp" transform="translate(78.875 40.125) scale(.6)"/>
+<rect x="116.25" y="38.75" width="38.75" height="38.75" fill="#9ac8fc"/>
+<use xlink:href="#bp" transform="translate(117.625 40.125) scale(.6)"/>
+<rect x="155" y="38.75" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#bp" transform="translate(195.125 40.125) scale(.6)"/>
+<rect x="232.5" y="38.75" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#bp" transform="translate(233.875 40.125) scale(.6)"/>
+<use xlink:href="#bp" transform="translate(272.625 40.125) scale(.6)"/>
+<use xlink:href="#bp" transform="translate(1.375 78.875) scale(.6)"/>
+<text x="1.5" y="86.5" font-size="9" fill="#526782">6</text>
+<rect x="38.75" y="77.5" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="77.5" y="77.5" width="38.75" height="38.75" fill="#9ac8fc"/>
+<use xlink:href="#wb" transform="translate(78.875 78.875) scale(.6)"/>
+<rect x="116.25" y="77.5" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="193.75" y="77.5" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="271.25" y="77.5" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="0" y="116.25" width="38.75" height="38.75" fill="#7f93aa"/>
+<text x="1.5" y="125.25" font-size="9" fill="#ffffff">5</text>
+<rect x="77.5" y="116.25" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="155" y="116.25" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#bp" transform="translate(156.375 117.625) scale(.6)"/>
+<rect x="232.5" y="116.25" width="38.75" height="38.75" fill="#7f93aa"/>
+<text x="1.5" y="164" font-size="9" fill="#526782">4</text>
+<rect x="38.75" y="155" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="116.25" y="155" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wp" transform="translate(156.375 156.375) scale(.6)"/>
+<rect x="193.75" y="155" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="271.25" y="155" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="0" y="193.75" width="38.75" height="38.75" fill="#7f93aa"/>
+<text x="1.5" y="202.75" font-size="9" fill="#ffffff">3</text>
+<rect x="77.5" y="193.75" width="38.75" height="38.75" fill="#7f93aa"/>
+<rect x="155" y="193.75" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wn" transform="translate(195.125 195.125) scale(.6)"/>
+<rect x="232.5" y="193.75" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wp" transform="translate(1.375 233.875) scale(.6)"/>
+<text x="1.5" y="241.5" font-size="9" fill="#526782">2</text>
+<rect x="38.75" y="232.5" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wp" transform="translate(40.125 233.875) scale(.6)"/>
+<use xlink:href="#wp" transform="translate(78.875 233.875) scale(.6)"/>
+<rect x="116.25" y="232.5" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wp" transform="translate(117.625 233.875) scale(.6)"/>
+<rect x="193.75" y="232.5" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wp" transform="translate(195.125 233.875) scale(.6)"/>
+<use xlink:href="#wp" transform="translate(233.875 233.875) scale(.6)"/>
+<rect x="271.25" y="232.5" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wp" transform="translate(272.625 233.875) scale(.6)"/>
+<rect x="0" y="271.25" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wr" transform="translate(1.375 272.625) scale(.6)"/>
+<text x="1.5" y="280.25" font-size="9" fill="#ffffff">1</text>
+<text x="32.5" y="308" font-size="9" fill="#ffffff">a</text>
+<use xlink:href="#wn" transform="translate(40.125 272.625) scale(.6)"/>
+<text x="71.25" y="308" font-size="9" fill="#526782">b</text>
+<rect x="77.5" y="271.25" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wb" transform="translate(78.875 272.625) scale(.6)"/>
+<text x="110" y="308" font-size="9" fill="#ffffff">c</text>
+<use xlink:href="#wq" transform="translate(117.625 272.625) scale(.6)"/>
+<text x="148.75" y="308" font-size="9" fill="#526782">d</text>
+<rect x="155" y="271.25" width="38.75" height="38.75" fill="#7f93aa"/>
+<use xlink:href="#wk" transform="translate(156.375 272.625) scale(.6)"/>
+<text x="187.5" y="308" font-size="9" fill="#ffffff">e</text>
+<text x="226.25" y="308" font-size="9" fill="#526782">f</text>
+<rect x="232.5" y="271.25" width="38.75" height="38.75" fill="#7f93aa"/>
+<text x="265" y="308" font-size="9" fill="#ffffff">g</text>
+<use xlink:href="#wr" transform="translate(272.625 272.625) scale(.6)"/>
+<text x="303.75" y="308" font-size="9" fill="#526782">h</text>
+<path d="M129 60 136 67 114 89 120 95 94 100 99 74 105 80Z" fill="#498bf5" stroke="#1b365e" stroke-width="1.6" stroke-linejoin="round"/>
+</g>
+<use xlink:href="#odds" y="452"/>
+<path class="rule" d="M16 494.5H326"/>
+<g transform="translate(0 508)">
+<rect x="16" width="120" height="32" fill="#20242c" stroke="#3b424d" rx="4"/>
+<rect x="144" width="137" height="32" fill="#20242c" stroke="#3b424d" rx="4"/>
+<rect x="289" width="37" height="32" fill="#303541" stroke="#424955" rx="4"/>
+<text x="26" y="21" class="small">Ход чёрных</text>
+<text x="154" y="21" class="small">Белые внизу</text>
+<path class="icon" d="M116 14l4 4 4-4m137 0 4 4 4-4m33 1a6.5 6.5 0 1 1 2 6m-2-11v5h5"/>
+</g>
+<use xlink:href="#stop" y="552"/>
+<text x="171" y="615" text-anchor="middle" class="small dim">Экран 1 · Область доски 656 × 656 px</text>
+<use xlink:href="#foot" y="636"/>
+<circle cx="20" cy="652" r="3.5" fill="#9cce9b"/>
+<text x="32" y="657" class="small green">Захват включён</text>
+</g>
+<g transform="translate(438 122)">
+<rect width="342" height="254" rx="8" fill="#252932" stroke="#454c58"/>
+<use xlink:href="#header"/>
+<circle cx="21" cy="60" r="5" fill="#edf1fd"/>
+<text x="34" y="64" class="dim small">Ход белых · Пешка</text>
+<text x="16" y="101" class="mono figure">e2<tspan x="65" class="blue">→</tspan><tspan x="96">e4</tspan></text>
+<text x="326" y="76" text-anchor="end" class="mono medium" style="font-size:21px">+0,29</text>
+<text x="326" y="98" text-anchor="end" class="dim small">Глубина 19</text>
+<rect x="16" y="122" width="310" height="5" rx="2" fill="#0f1217"/>
+<rect x="16" y="122" width="18" height="5" rx="2" fill="#e1e6f0"/>
+<rect x="36" y="122" width="285" height="5" rx="1" fill="#788498"/>
+<text x="16" y="147" class="dim small">Белые <tspan class="mono" fill="#edf1f8">6%</tspan></text>
+<text x="171" y="147" class="dim small" text-anchor="middle">Ничья <tspan class="mono" fill="#edf1f8">93%</tspan></text>
+<text x="326" y="147" text-anchor="end" class="dim small">Чёрные <tspan class="mono" fill="#edf1f8">1%</tspan></text>
+<rect x="16" y="168" width="220" height="36" fill="#82b5fb" rx="5"/>
+<path d="M59 184v-5h5m5 0h5v5m0 4v5h-5m-5 0h-5v-5m-1-2h17" class="icon" style="stroke:#172332"/>
+<text x="85" y="191" style="fill:#142337;font-weight:600">Generate Session</text>
+<use xlink:href="#secondary" y="168"/>
+<use xlink:href="#foot" y="222"/>
+<circle cx="20" cy="238" r="3.5" stroke="#a6afbf" fill="none"/>
+<text x="32" y="243" class="dim small">Захват выключен</text>
+</g>
+<text x="438" y="451" class="dim medium">Доска потеряна</text>
+<text x="780" y="451" class="mono small muted" text-anchor="end">342 × 254</text>
+<g transform="translate(438 468)">
+<rect width="342" height="254" rx="8" fill="#252932" stroke="#454c58"/>
+<use xlink:href="#header"/>
+<path d="M16 63h6m2 0h6M16 56h14v14H16Z" class="icon" style="stroke:#efbe7c;stroke-dasharray:4 3"/>
+<text x="39" y="67" class="small amber">Позиция не подтверждена</text>
+<text x="16" y="99" style="font-size:20px;font-weight:600">Не вижу доску</text>
+<text x="16" y="124" class="dim">Открой доску целиком или выдели</text>
+<text x="16" y="143" class="dim">игровое поле вручную.</text>
+<rect x="16" y="168" width="220" height="36" fill="#82b5fb" rx="5"/>
+<path class="icon" style="stroke:#172332" d="M59 185a7 7 0 1 1 2 6m-2-11v5h5"/>
+<text x="86" y="191" style="fill:#142337;font-weight:600">Повторить поиск</text>
+<use xlink:href="#secondary" y="168"/>
+<rect x="289" y="168" width="37" height="36" rx="5" fill="#303541" stroke="#424955"/>
+<rect x="302" y="181" width="11" height="11" fill="#ed959e" rx="1.5"/>
+<use xlink:href="#foot" y="222"/>
+<circle cx="20" cy="238" r="3.5" fill="#efbe7c"/>
+<text x="32" y="243" class="amber small">Захват включён</text>
+</g>
+<text x="438" y="766" class="small dim">Пока позиция не подтверждена, виджет скрывает</text>
+<text x="438" y="785" class="small dim">предыдущий ход, оценку и прогноз.</text>
+</svg>
