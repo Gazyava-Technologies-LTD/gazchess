@@ -1,0 +1,24 @@
+{
+  "name": "gazchess",
+  "version": "1.0.0",
+  "description": "Локальный шахматный виджет для Windows",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.mjs",
+    "smoke": "electron . --smoke",
+    "build": "node build.cjs"
+  },
+  "repository": "github:Gazyava-Technologies-LTD/gazchess",
+  "keywords": ["chess", "stockfish", "electron"],
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "commonjs",
+  "dependencies": {
+    "chess.js": "1.4.0",
+    "stockfish": "19.0.2"
+  },
+  "devDependencies": {
+    "electron": "45.8.1"
+  }
+}

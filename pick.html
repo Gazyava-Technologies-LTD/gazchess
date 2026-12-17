@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Выделить доску</title>
+<style>
+  body { cursor:crosshair; margin:0; height:100vh; user-select:none; overflow:hidden; background:#00000002 }
+  div { position:fixed; outline:2px solid #bbf879; box-shadow:0 0 0 5000px #0e111777; pointer-events:none; }
+  p { position:fixed; top:10px; left:50%; transform:translateX(-50%); background:#151922; color:white; font:600 16px "Segoe UI"; border-radius:12px; padding:12px 20px; white-space:nowrap; pointer-events:none }
+</style>
+<div></div>
+<p>Обведи доску 8×8 без рамки и подписей снаружи　·　Esc для отмены</p>
+<script src="pick.js"></script>
+</html>

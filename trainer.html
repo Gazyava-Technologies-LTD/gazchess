@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>GazChess • Тренировка</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="board.css">
+  <style>
+    body { display:grid; height:100vh; align-content:center; justify-items:center; gap:12px }
+    .board,.tools { width:min(calc(100vh - 76px),calc(100vw - 28px)) }
+    .tools { margin:0 }
+    .tools b { font-size:clamp(11px,2.4vw,16px) }
+    @media(max-width:470px) { select,button { padding:0 6px; font-size:12px } }
+  </style>
+</head>
+<body>
+  <div class="tools">
+    <b id="turn"></b><div class="spacer"></div>
+    <select id="side" title="Режим тренировки">
+      <option value="w">Играю белыми</option>
+      <option value="b">Играю чёрными</option>
+      <option value="both">За двоих</option>
+    </select>
+    <button id="restart">Сначала</button>
+  </div>
+  <div id="board" class="board"></div>
+  <script type="module" src="trainer.mjs"></script>
+</body>
+</html>
