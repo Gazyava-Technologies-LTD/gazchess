@@ -1,6 +1,6 @@
 # GazChess
 
-> **Ветка Rust + GPUI** · [План переноса и критерии приёмки](docs/rust-gpui/README.md) · [Макет интерфейса](docs/rust-gpui/interface.svg)
+> **Ветка Rust + GPUI** · [План переноса](docs/rust-gpui/README.md) · [Макеты](docs/rust-gpui/interface.svg) · [Гайд по оформлению](docs/rust-gpui/style-guide.md)
 >
 > Здесь пока запускается версия на Electron. Нативная реализация запланирована отдельно.
 
