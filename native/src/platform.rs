@@ -55,6 +55,25 @@ pub fn handle(window: &Window) -> HWND {
     HWND(win.hwnd.get() as _)
 }
 
+pub fn pin(window: &Window, enabled: bool) {
+    unsafe {
+        let order = if enabled {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        let _ = SetWindowPos(
+            handle(window),
+            Some(order),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
 pub fn topmost(window: &Window, area: Option<RECT>) {
     let fullscreen = area.is_some();
     let flags = if area.is_none() {
@@ -116,12 +135,12 @@ pub fn keep_visible(window: &Window) {
         let y = r.top.min(work.bottom - (r.bottom - r.top)).max(work.top);
         let _ = SetWindowPos(
             hwnd,
-            Some(HWND_TOPMOST),
+            None,
             x,
             y,
             0,
             0,
-            SWP_NOSIZE | SWP_NOACTIVATE,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
         );
     }
 }

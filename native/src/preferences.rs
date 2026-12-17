@@ -1,0 +1,219 @@
+//! Settings bridge. Only publish validated snapshots to the windows.
+//! IO completions and geometry changes don't invalidate the chess position.
+use crate::{Layout, theme::Theme};
+use gazchess_i18n::set_language;
+use gazchess_settings::{Preferences, Store, normalize_binding};
+use gpui::*;
+
+struct Storage(Store);
+impl Global for Storage {}
+
+pub struct Active(pub Preferences);
+impl Global for Active {}
+
+pub fn installed(cx: &App) -> bool {
+    cx.has_global::<Storage>()
+}
+
+pub fn store(cx: &App) -> &Store {
+    &cx.global::<Storage>().0
+}
+
+pub fn current(cx: &App) -> &Preferences {
+    &cx.global::<Active>().0
+}
+
+pub fn theme(cx: &App) -> Theme {
+    Theme::new(current(cx).theme == "carbon")
+}
+
+pub fn install(storage: Store, cx: &mut App) {
+    set_language(&storage.prefs().language);
+    cx.set_global(Active(storage.prefs().clone()));
+    cx.set_global(Storage(storage));
+    cx.on_app_quit(|cx| {
+        let storage = cx.remove_global::<Storage>();
+        cx.background_spawn(async move { drop(storage) })
+    })
+    .detach();
+}
+
+fn publish(cx: &mut App) {
+    let next = store(cx).prefs();
+    if next != current(cx) {
+        if next.language != current(cx).language {
+            set_language(&next.language);
+        }
+        cx.set_global(Active(next.clone()));
+    }
+    cx.refresh_windows();
+}
+
+pub fn operation(cx: &mut App, f: impl FnOnce(&mut Store)) {
+    f(&mut cx.global_mut::<Storage>().0);
+    publish(cx);
+}
+
+pub fn edit(cx: &mut App, change: impl FnOnce(&mut Preferences)) {
+    let mut next = current(cx).clone();
+    change(&mut next);
+    if &next != current(cx) {
+        operation(cx, |s| s.change(next));
+    }
+}
+
+pub fn poll(cx: &mut App) {
+    if cx.global_mut::<Storage>().0.poll() {
+        publish(cx);
+    }
+}
+
+pub fn save_position(w: &Window, cx: &mut App) {
+    if !current(cx).remember_position {
+        return;
+    }
+    let origin = w.bounds().origin;
+    // Minimized Windows windows may report a special off-screen origin.
+    if !cx.displays().iter().any(|d| d.bounds().contains(&origin)) {
+        return;
+    }
+    let xy = (
+        f32::from(origin.x).round() as i32,
+        f32::from(origin.y).round() as i32,
+    );
+    if store(cx).position() != Some(xy) {
+        cx.global_mut::<Storage>().0.set_position(xy.0, xy.1);
+    }
+}
+
+fn clamp_to_screen(p: Point<Pixels>, size: Size<Pixels>, screen: Bounds<Pixels>) -> Point<Pixels> {
+    point(
+        p.x.min(screen.right() - size.width).max(screen.origin.x),
+        p.y.min(screen.bottom() - size.height).max(screen.origin.y),
+    )
+}
+
+pub fn restore(options: &mut WindowOptions, cx: &App) {
+    if !current(cx).remember_position {
+        return;
+    }
+    let Some((x, y)) = store(cx).position() else {
+        return;
+    };
+    let p = point(px(x as f32), px(y as f32));
+    let displays = cx.displays();
+    let Some(display) = displays.iter().find(|d| d.bounds().contains(&p)) else {
+        return;
+    };
+    let sz = Layout::Widget.size();
+    let origin = clamp_to_screen(p, sz, display.visible_bounds());
+    options.display_id = Some(display.id());
+    options.window_bounds = Some(WindowBounds::Windowed(Bounds { origin, size: sz }));
+}
+
+/// GPUI supplies physical Latin key equivalents on most layouts. Account for
+/// layouts that deliver the printed Cyrillic glyph instead.
+pub fn binding(k: &Keystroke) -> Option<String> {
+    let m = k.modifiers;
+    if m.platform || k.key.is_empty() {
+        return None;
+    }
+    let mut chord = String::new();
+    if m.control {
+        chord.push_str("Ctrl+");
+    }
+    if m.alt {
+        chord.push_str("Alt+");
+    }
+    if m.shift {
+        chord.push_str("Shift+");
+    }
+    let key = k.key.to_lowercase();
+    let mapped = key.chars().next().and_then(|c| {
+        "ёйцукенгшщзхъфывапролджэячсмитьбю."
+            .chars()
+            .zip("`qwertyuiop[]asdfghjkl;'zxcvbnm,./".chars())
+            .find_map(|(a, b)| (c == a && !c.is_ascii()).then_some(b))
+    });
+    if let Some(c) = mapped {
+        chord.push(c);
+    } else {
+        chord.push_str(match key.as_str() {
+            "і" => "s",
+            "ї" => "]",
+            "є" => "'",
+            "ў" => "o",
+            "ґ" => "\\",
+            "comma" => ",",
+            "period" => ".",
+            _ => &key,
+        });
+    }
+    normalize_binding(&chord)
+}
+
+pub const ACTIONS: &[&str] = &[
+    "settings",
+    "copy_fen",
+    "paste_fen",
+    "undo",
+    "flip_board",
+    "toggle_capture",
+    "retry_capture",
+    "pause_analysis",
+    "cancel",
+];
+
+pub fn assigned(p: &Preferences, k: &Keystroke) -> Option<&'static str> {
+    let chord = binding(k)?;
+    ACTIONS
+        .iter()
+        .copied()
+        .find(|&action| p.bindings.get(action) == Some(&chord))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Layout, Preferences, assigned, binding, clamp_to_screen};
+    use gpui::{Bounds, Keystroke, Modifiers, point, px, size};
+    #[test]
+    fn corner_stays_on_screen_after_dpi_or_layout_changes() {
+        let display = Bounds {
+            origin: point(px(-1280.), px(10.)),
+            size: size(px(1280.), px(720.)),
+        };
+        assert_eq!(
+            clamp_to_screen(point(px(-40.), px(400.)), Layout::Widget.size(), display),
+            point(px(-342.), px(62.))
+        );
+        assert_eq!(
+            clamp_to_screen(point(px(0.), px(0.)), size(px(1500.), px(800.)), display),
+            display.origin
+        );
+    }
+
+    #[test]
+    fn shortcut_uses_modifiers_and_layout() {
+        let mut p = Preferences::default();
+        let mut k = Keystroke {
+            key: "б".into(),
+            modifiers: Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(assigned(&p, &k), Some("settings"));
+        k.key = "з".into();
+        assert_eq!(assigned(&p, &k), None);
+        p.bindings.insert("settings".into(), "Ctrl+P".into());
+        assert_eq!(assigned(&p, &k), Some("settings"));
+        k.modifiers.alt = true;
+        assert_eq!(assigned(&p, &k), None);
+        k.modifiers = Modifiers::default();
+        k.key = "П".into();
+        assert_eq!(assigned(&p, &k), Some("toggle_capture"));
+        k.key = "у".into();
+        assert_eq!(binding(&k).as_deref(), Some("E"));
+    }
+}

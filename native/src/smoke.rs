@@ -107,6 +107,153 @@ fn play(view: View, cx: &mut AsyncApp, uci: &str) -> Result<(), String> {
     .unwrap()
 }
 
+fn key(key: &str, control: bool) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke: Keystroke {
+            key: key.to_owned(),
+            key_char: (!control && key.len() == 1).then(|| key.to_owned()),
+            modifiers: Modifiers {
+                control,
+                ..Default::default()
+            },
+        },
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+fn press_key(view: View, cx: &mut AsyncApp, k: &str, control: bool) {
+    view.update(cx, |v, w, cx| v.key(&key(k, control), w, cx))
+        .unwrap()
+}
+
+fn fen_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), String> {
+    let fen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2";
+    action(main, cx, Command::Fen);
+    for c in fen.chars() {
+        press_key(main, cx, &c.to_string(), false);
+    }
+    press_key(main, cx, "enter", false);
+    check_fen(main, cx, fen)?;
+    play(main, cx, "d8h4")?;
+    press_key(main, cx, "z", true);
+    check_fen(main, cx, fen)?;
+    action(main, cx, Command::Reset);
+    Ok(())
+}
+
+fn check_fen(main: View, cx: &mut AsyncApp, fen: &str) -> Result<(), String> {
+    if main
+        .read_with(cx, |v, _| {
+            v.editor.is_none() && v.game.fen() == fen && v.phase == Phase::Manual
+        })
+        .unwrap()
+    {
+        Ok(())
+    } else {
+        Err("FEN or undo changed the position".into())
+    }
+}
+
+async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Result<(), String> {
+    use settings::{Control, Settings};
+    let (fen, area) = main.read_with(cx, |v, _| (v.game.fen(), v.area)).unwrap();
+    let before = trainer.read_with(cx, |v, _| v.game.fen()).unwrap();
+    press_key(main, cx, ",", true);
+    action(main, cx, Command::Settings);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let settings = loop {
+        if let Some(view) =
+            cx.update(|cx| cx.windows().iter().find_map(|h| h.downcast::<Settings>()))
+        {
+            break view;
+        }
+        if Instant::now() > deadline {
+            return Err("settings did not open".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(18))
+            .await;
+    };
+    action(main, cx, Command::Settings);
+    let control =
+        |cx: &mut AsyncApp, cmd| settings.update(cx, |s, w, cx| s.act(cmd, w, cx)).unwrap();
+    for lang in ["ru", "uk", "be", "lv", "en-femboy", "en"] {
+        control(cx, Control::Language(lang));
+        cx.background_executor()
+            .timer(Duration::from_millis(70))
+            .await;
+        wait(trainer, cx, |v| {
+            v.prefs.language == lang && v.game.fen() == before
+        })
+        .await?;
+        if gazchess_i18n::language() != lang {
+            return Err(format!("locale {lang} not active"));
+        }
+    }
+    if cx.update(|cx| {
+        cx.windows()
+            .iter()
+            .filter(|h| h.downcast::<Settings>().is_some())
+            .count()
+    }) != 1
+    {
+        return Err("multiple settings windows".into());
+    }
+    let viewport = settings.update(cx, |_, w, _| w.viewport_size()).unwrap();
+    if viewport != size(px(720.), px(520.)) {
+        return Err(format!("wrong settings size {viewport:?}"));
+    }
+    control(cx, Control::Section("appearance"));
+    control(cx, Control::Theme("carbon"));
+    wait(trainer, cx, |v| v.theme.carbon).await?;
+    control(cx, Control::Section("engine"));
+    control(cx, Control::Time(300));
+    wait(main, cx, |v| v.theme.carbon && v.ms == 300).await?;
+    action(main, cx, Command::Theme);
+    action(main, cx, Command::Time(900));
+    wait(trainer, cx, |v| {
+        !v.theme.carbon && v.prefs.analysis_ms == 900
+    })
+    .await?;
+    control(cx, Control::Section("keybinds"));
+    control(cx, Control::Record("settings"));
+    settings
+        .update(cx, |s, w, cx| s.key(&key("p", true), w, cx))
+        .unwrap();
+    wait(main, cx, |v| v.shortcut("settings") == "Ctrl+P").await?;
+    control(cx, Control::Close);
+    press_key(main, cx, "p", true);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(other) =
+            cx.update(|cx| cx.windows().iter().find_map(|h| h.downcast::<Settings>()))
+        {
+            other
+                .update(cx, |s, w, cx| {
+                    s.act(Control::Restore("settings"), w, cx);
+                    s.act(Control::Close, w, cx);
+                })
+                .unwrap();
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err("new shortcut did not reopen Settings".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
+    wait(main, cx, |v| {
+        v.phase == Phase::Live
+            && v.area == area
+            && v.game.fen() == fen
+            && !v.theme.carbon
+            && v.ms == 900
+    })
+    .await
+}
+
 async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), String> {
     log.record(&format!(
         "widget {:?}",
@@ -116,6 +263,12 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     log.record("first arrow");
     wait(main, cx, |v| v.analysis.done).await?;
     log.record("analysis complete");
+    fen_round_trip(main, cx)?;
+    log.record("FEN input, mate and undo");
+    press_key(main, cx, "space", false);
+    wait(main, cx, |v| v.paused && v.analysis.best.is_empty()).await?;
+    press_key(main, cx, "space", false);
+    wait(main, cx, |v| !v.paused && !v.analysis.best.is_empty()).await?;
     cx.background_executor()
         .timer(Duration::from_millis(250))
         .await;
@@ -145,6 +298,8 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     ));
     wait(main, cx, |s| !s.analysis.best.is_empty()).await?;
     log.record("first session arrow");
+    settings_round_trip(main, trainer, cx).await?;
+    log.record("Settings, six locales, theme, time and remapped shortcut in session");
     play(trainer, cx, "d7c6")?;
     log.record("dxc6");
     wait(main, cx, |s| {
@@ -190,7 +345,6 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     action(main, cx, Command::Theme);
     action(main, cx, Command::Wide);
     action(trainer, cx, Command::Flip);
-    action(trainer, cx, Command::Theme);
     cx.background_executor()
         .timer(Duration::from_millis(400))
         .await;

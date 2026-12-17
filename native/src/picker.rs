@@ -4,6 +4,7 @@ use crate::{
     platform::{self, Monitor},
     theme::UI,
 };
+use gazchess_i18n::{tr, tr_format};
 use gpui::{prelude::*, *};
 use std::sync::{
     Arc,
@@ -114,11 +115,11 @@ impl Render for Picker {
         let area = self.area(window);
         let scale = f32::from(window.viewport_size().width) / self.monitor.width() as f32;
         let msg = match area {
-            Some(a) => format!(
-                "{} × {} px     ·     Отпусти для захвата     ·     Esc для отмены",
-                a.side, a.side
-            ),
-            None => "Выдели все 64 клетки без полей     ·     Esc для отмены".to_owned(),
+            Some(a) => {
+                let size = tr_format("capture.size", &[("side", &a.side.to_string())]);
+                tr_format("capture.release", &[("size", &size)])
+            }
+            None => tr("capture.select").to_owned(),
         };
         div()
             .size_full()

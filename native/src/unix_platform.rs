@@ -112,7 +112,7 @@ impl Monitor {
     }
 }
 
-pub use x11::{keep_visible, topmost};
+pub use x11::{keep_visible, pin, topmost};
 
 mod x11 {
     use super::*;
@@ -183,6 +183,14 @@ mod x11 {
     }
 
     pub fn topmost(window: &Window, area: Option<Bounds<Pixels>>) {
+        set_above(window, area, true);
+    }
+
+    pub fn pin(window: &Window, enabled: bool) {
+        set_above(window, None, enabled);
+    }
+
+    fn set_above(window: &Window, area: Option<Bounds<Pixels>>, enabled: bool) {
         let Some(win) = xid(window) else { return };
         let Ok((conn, _)) = x11rb::connect(None) else {
             return;
@@ -217,7 +225,8 @@ mod x11 {
                     .and_then(|r| r.reply().ok())
                     .map(|g| g.root),
             ) {
-                let event = ClientMessageEvent::new(32, win, state, [1, above, 0, 1, 0]);
+                let event =
+                    ClientMessageEvent::new(32, win, state, [u32::from(enabled), above, 0, 1, 0]);
                 let _ = conn.send_event(
                     false,
                     root,

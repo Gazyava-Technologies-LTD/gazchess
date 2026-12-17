@@ -1,5 +1,6 @@
 use crate::theme::{MONO, TEXT, Theme, UI, WARN};
 use gazchess_game::Game;
+use gazchess_i18n::{tr, tr_format};
 use gpui::{
     AnyElement, App, ClipboardItem, HighlightStyle, KeyDownEvent, StyledText, div, prelude::*, px,
     rgb,
@@ -14,7 +15,7 @@ pub struct FenEditor {
     text: String,
     cursor: usize,
     anchor: usize,
-    error: Option<String>,
+    error: Option<&'static str>,
 }
 
 impl FenEditor {
@@ -37,11 +38,11 @@ impl FenEditor {
     fn replace(&mut self, input: &str) {
         let selection = self.selection();
         if self.text.len() - selection.len() + input.len() > MAX_LEN {
-            self.error = Some("Позиция FEN слишком длинная.".into());
+            self.error = Some("fen.long");
             return;
         }
         if !input.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
-            self.error = Some("Введи FEN одной строкой на латинице.".into());
+            self.error = Some("fen.ascii");
             return;
         }
         self.cursor = selection.start + input.len();
@@ -54,9 +55,15 @@ impl FenEditor {
         match Game::from_fen(&self.text) {
             Ok(game) => Some(game),
             Err(message) => {
-                self.error = Some(message);
+                self.error = Some(gazchess_i18n::messages::fen_error(&message));
                 None
             }
+        }
+    }
+
+    pub fn paste(&mut self, cx: &mut App) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.replace(text.trim());
         }
     }
 
@@ -68,21 +75,17 @@ impl FenEditor {
         match key {
             "escape" => return Some(Err(())),
             "enter" => return self.submit().map(Ok),
-            "a" if mods.control => {
+            "a" | "ф" if mods.control => {
                 self.anchor = 0;
                 self.cursor = self.text.len();
             }
-            "c" | "x" if mods.control && !range.is_empty() => {
+            "c" | "с" | "x" | "ч" if mods.control && !range.is_empty() => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.text[range].to_owned()));
-                if key == "x" {
+                if matches!(key, "x" | "ч") {
                     self.replace("");
                 }
             }
-            "v" if mods.control => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.replace(text.trim());
-                }
-            }
+            "v" | "м" if mods.control => self.paste(cx),
             "home" | "end" | "left" | "right" | "up" | "down" => {
                 self.cursor = match key {
                     "home" => 0,
@@ -149,12 +152,13 @@ impl FenEditor {
 
     pub fn view(&self, carbon: bool) -> AnyElement {
         let theme = Theme::new(carbon);
-        let (footer, tone) = match &self.error {
-            Some(message) => (message.clone(), WARN),
-            None => (
-                "Enter   Применить            Esc   Отмена".into(),
-                theme.subtle,
+        let (footer, tone) = match self.error {
+            Some("fen.long") => (
+                tr_format("fen.long", &[("limit", &MAX_LEN.to_string())]),
+                WARN,
             ),
+            Some(key) => (tr(key).to_owned(), WARN),
+            None => (tr("fen.keys").to_owned(), theme.subtle),
         };
         div()
             .flex()
@@ -176,12 +180,8 @@ impl FenEditor {
                     .justify_between()
                     .items_center()
                     .h(px(20.))
-                    .child("Позиция FEN")
-                    .child(
-                        div()
-                            .text_color(rgb(theme.subtle))
-                            .child("Ctrl+V   Вставить"),
-                    ),
+                    .child(tr("fen.title"))
+                    .child(div().text_color(rgb(theme.subtle)).child(tr("fen.paste"))),
             )
             .child(
                 div()
@@ -219,6 +219,25 @@ impl FenEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locale_switch_preserves_fen_buffer_selection_and_position() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        use gazchess_i18n::{LANGUAGES, language, set_language};
+        let previous = language();
+        let fen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2";
+        let mut editor = FenEditor::new(fen.to_owned());
+        editor.anchor = 2;
+        editor.cursor = 8;
+        for code in LANGUAGES {
+            set_language(code);
+            let _view = editor.view(false);
+            assert_eq!(editor.text, fen);
+            assert_eq!(editor.selection(), 2..8);
+            assert_eq!(editor.submit().unwrap().fen(), fen);
+        }
+        set_language(previous);
+    }
 
     #[test]
     fn initial_selection_paste_correction_and_submit() {

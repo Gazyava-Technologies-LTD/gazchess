@@ -1,5 +1,10 @@
 use super::*;
 use Command as Cmd;
+use gazchess_i18n::{
+    analysis_time,
+    messages::{Notice, notice, outcome},
+    tr, tr_format,
+};
 use std::sync::Arc;
 use theme::{EDGE, MONO, TEXT, TRAIN_EDGE, UI, WARN};
 
@@ -27,18 +32,42 @@ fn label(text: impl Into<SharedString>) -> Div {
 fn space() -> Div {
     div().flex_1()
 }
-fn knight(n: f32) -> impl IntoElement {
+/// The application ICO contains a PNG at each scale. Select its closest frame.
+pub(crate) fn crown_png(pixels: f32) -> &'static [u8] {
+    let ico = include_bytes!("../assets/gazchess.ico");
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    let entry = ico[6..]
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .take(count)
+        .min_by_key(|entry| {
+            let edge = if entry[0] == 0 {
+                256
+            } else {
+                u32::from(entry[0])
+            };
+            edge.abs_diff(pixels.round() as u32)
+        })
+        .expect("GazChess icon has at least one frame");
+    let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+    let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+    &ico[offset..offset + len]
+}
+
+pub(crate) fn crown(n: f32, scale: f32) -> impl IntoElement {
     img(Arc::new(Image::from_bytes(
-        ImageFormat::Svg,
-        include_bytes!("../assets/pieces/wn.svg").to_vec(),
+        ImageFormat::Png,
+        crown_png(n * scale).to_vec(),
     )))
     .size(px(n))
 }
 
-struct Hint(&'static str);
+struct Hint(SharedString);
 impl Render for Hint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+            .max_w(px(310.))
             .px(px(8.))
             .py(px(4.))
             .bg(rgb(0x16191e))
@@ -48,7 +77,7 @@ impl Render for Hint {
             .border_color(rgb(0x414854))
             .rounded(px(3.))
             .text_color(rgb(TEXT))
-            .child(self.0)
+            .child(self.0.clone())
     }
 }
 
@@ -71,6 +100,7 @@ const RESET: &str = "M2 3V7H6M2 7A6 6 0 1 1 3 12";
 const FLIP: &str = "M2 5H14L11 2M14 11H2L5 14";
 const COPY: &str = "M6 5H14V14H6ZM10 3V2H2V11H4";
 const BOARD: &str = "M2 2H14V14H2ZM2 7H14M7 2V14";
+const SETTINGS: &str = "M6.5 1H9.5L10 3L11.5 3.8L13.5 3.3L15 5.8L13.5 7.3V8.7L15 10.2L13.5 12.7L11.5 12.2L10 13L9.5 15H6.5L6 13L4.5 12.2L2.5 12.7L1 10.2L2.5 8.7V7.3L1 5.8L2.5 3.3L4.5 3.8L6 3ZM10.4 8A2.4 2.4 0 1 1 5.6 8A2.4 2.4 0 1 1 10.4 8";
 const THEME: &str = "M8 1.5A6.5 6.5 0 1 0 8 14.5A6.5 6.5 0 1 0 8 1.5ZM8 2V14M10 3V13M12 5V11";
 const COMPACT: &str = "M2 2L6 6M2 6H6V2M14 14L10 10M10 14V10H14";
 const EXPAND: &str = "M6 6L2 2M2 6V2H6M10 10L14 14M10 14H14V10";
@@ -93,8 +123,31 @@ fn percentages(wdl: [u16; 3]) -> [u16; 3] {
 }
 
 impl Workbench {
+    fn caption_key(&self, cmd: Cmd) -> String {
+        match cmd {
+            Cmd::Settings => self.shortcut("settings"),
+            Cmd::Copy if self.editor.is_none() => self.shortcut("copy_fen"),
+            Cmd::Fen => self.shortcut("paste_fen"),
+            Cmd::Undo => self.shortcut("undo"),
+            Cmd::Flip => self.shortcut("flip_board"),
+            Cmd::Start if self.phase == Phase::Lost => self.shortcut("retry_capture"),
+            Cmd::Analyze if self.paused => self.shortcut("pause_analysis"),
+            Cmd::Analyze if self.phase == Phase::Live => self.shortcut("retry_capture"),
+            Cmd::Start | Cmd::Stop => self.shortcut("toggle_capture"),
+            Cmd::Apply => "Enter".into(),
+            Cmd::Cancel => "Esc".into(),
+            _ => String::new(),
+        }
+    }
+
     fn button(&self, cmd: Cmd, tip: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
+        let key = self.caption_key(cmd);
+        let tip = if key.is_empty() {
+            SharedString::from(tip)
+        } else {
+            tr_format("widget.shortcut", &[("action", tip), ("key", &key)]).into()
+        };
         row(28.)
             .justify_center()
             .text_color(rgb(t.subtle))
@@ -106,10 +159,13 @@ impl Workbench {
             .hover(move |s| s.bg(rgb(t.selected)).text_color(rgb(TEXT)))
             .active(move |s| s.bg(rgb(t.editor)))
             .focus_visible(|s| s.border_2().border_color(rgb(0x96c1fa)))
-            .tooltip(move |_, cx| cx.new(|_| Hint(tip)).into())
+            .tooltip(move |_, cx| cx.new(|_| Hint(tip.clone())).into())
             .on_click(cx.listener(move |s, _, w, cx| s.command(cmd, w, cx)))
             .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
-                if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                if !e.is_held
+                    && e.keystroke.modifiers == Modifiers::default()
+                    && matches!(e.keystroke.key.as_str(), "enter" | "space")
+                {
                     cx.stop_propagation();
                     s.command(cmd, w, cx);
                 }
@@ -128,14 +184,14 @@ impl Workbench {
             .child(icon(path, self.theme.subtle, 14.))
     }
 
-    fn titlebar(&self, cx: &mut Context<Self>) -> Div {
+    fn titlebar(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let mode = if self.layout == Layout::Trainer {
-            "training"
+            tr("widget.training")
         } else if self.phase == Phase::Manual {
-            "manual"
+            tr("widget.manual")
         } else {
-            "session"
+            tr("widget.session")
         };
         row(28.)
             .bg(rgb(t.chrome))
@@ -150,22 +206,29 @@ impl Workbench {
                     .when(cfg!(target_os = "linux"), |d| {
                         d.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                     })
-                    .child(knight(19.))
-                    .child(mono("gazchess", 12.))
-                    .child(mono(format!(" /  {mode}"), 11.5).text_color(rgb(t.subtle))),
+                    .child(crown(19., scale))
+                    .child(mono("GazChess", 12.))
+                    .child(mono(format!("/ {mode}"), 11.5).text_color(rgb(t.subtle))),
             )
+            .child(if preferences::store(cx).error().is_some() {
+                self.button(Cmd::Settings, tr("settings.failure"), cx)
+                    .w(px(28.))
+                    .child(icon(SETTINGS, WARN, 14.))
+            } else {
+                self.tool(Cmd::Settings, SETTINGS, tr("widget.settings"), cx)
+            })
             .child(self.tool(
                 Cmd::Theme,
                 THEME,
                 if t.carbon {
-                    "Тема · Графит"
+                    tr("widget.graphite")
                 } else {
-                    "Тема · Уголь"
+                    tr("widget.carbon")
                 },
                 cx,
             ))
             .when(self.layout != Layout::Trainer, |d| {
-                d.child(self.tool(Cmd::Wide, WIDE, "Широкое окно или виджет", cx))
+                d.child(self.tool(Cmd::Wide, WIDE, tr("widget.wide"), cx))
                     .child(self.tool(
                         Cmd::Compact,
                         if self.layout == Layout::Compact {
@@ -173,13 +236,13 @@ impl Workbench {
                         } else {
                             COMPACT
                         },
-                        "Свернуть или вернуть доску",
+                        tr("widget.compact"),
                         cx,
                     ))
             })
-            .child(self.tool(Cmd::Minimize, "M3 8H13", "Свернуть окно", cx))
+            .child(self.tool(Cmd::Minimize, "M3 8H13", tr("widget.minimize"), cx))
             .child(
-                self.tool(Cmd::Close, "M3 3L13 13M13 3L3 13", "Закрыть", cx)
+                self.tool(Cmd::Close, "M3 3L13 13M13 3L3 13", tr("widget.close"), cx)
                     .hover(|s| s.bg(rgb(0x813437))),
             )
     }
@@ -193,8 +256,8 @@ impl Workbench {
             .border_b_1()
             .border_color(rgb(t.rule))
             .when(manual, |d| {
-                d.child(self.tool(Cmd::Undo, UNDO, "Отменить ход · Ctrl+Z", cx))
-                    .child(self.tool(Cmd::Reset, RESET, "Начальная позиция", cx))
+                d.child(self.tool(Cmd::Undo, UNDO, tr("widget.undo"), cx))
+                    .child(self.tool(Cmd::Reset, RESET, tr("widget.reset"), cx))
             })
             .when(!manual, |d| {
                 d.child(
@@ -215,22 +278,22 @@ impl Workbench {
                     .border_t_1()
                     .border_color(rgb(t.accent))
                     .child(icon(BOARD, t.accent, 13.))
-                    .child("Доска"),
+                    .child(tr("widget.board")),
             )
             .when(manual, |d| {
                 d.child(
-                    self.button(Cmd::Fen, "Ввести позицию · Ctrl+V", cx)
+                    self.button(Cmd::Fen, tr("fen.open"), cx)
                         .w(px(48.))
                         .child(mono("FEN", 12.)),
                 )
             })
             .child(space())
-            .child(self.tool(Cmd::Copy, COPY, "Скопировать FEN · Ctrl+C", cx))
+            .child(self.tool(Cmd::Copy, COPY, tr("settings.copy_fen"), cx))
             .when(manual && self.layout != Layout::Wide, |d| {
-                d.child(self.tool(Cmd::Flip, FLIP, "Развернуть доску", cx))
+                d.child(self.tool(Cmd::Flip, FLIP, tr("widget.flip"), cx))
             })
-            .child(self.tool(Cmd::Pick, SCREEN, "Выделить доску рамкой", cx))
-            .child(self.tool(Cmd::Train, ROBOT, "Открыть тренировку", cx))
+            .child(self.tool(Cmd::Pick, SCREEN, tr("capture.pick"), cx))
+            .child(self.tool(Cmd::Train, ROBOT, tr("widget.train"), cx))
     }
 
     fn board_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -315,9 +378,9 @@ impl Workbench {
 
     fn turn_name(&self) -> &'static str {
         if self.game.white_turn() {
-            "Ход белых"
+            tr("game.white_turn")
         } else {
-            "Ход чёрных"
+            tr("game.black_turn")
         }
     }
     fn turn(&self) -> Div {
@@ -342,7 +405,7 @@ impl Workbench {
                 d.child(label("?").text_color(rgb(WARN)))
             })
             .when(self.game.is_check(), |d| {
-                d.child(label("Шах").text_color(rgb(WARN)))
+                d.child(label(tr("game.check")).text_color(rgb(WARN)))
             })
     }
 
@@ -350,13 +413,27 @@ impl Workbench {
         let t = self.theme;
         let uci = &self.analysis.best;
         if let Some(result) = self.game.outcome() {
-            return label(result).text_size(px(if wide { 13. } else { 18. }));
+            let result = outcome(&result);
+            return div()
+                .max_w(px(if wide { 151. } else { 314. }))
+                .text_size(px(if wide {
+                    12.
+                } else if result.chars().count() > 25 {
+                    15.
+                } else {
+                    18.
+                }))
+                .line_height(px(if wide { 16. } else { 17. }))
+                .child(result.to_owned());
+        }
+        if self.paused {
+            return label(tr("settings.paused")).text_color(rgb(t.subtle));
         }
         if self.analysis.error.is_some() {
-            return label("Ошибка движка").text_color(rgb(WARN));
+            return label(tr("engine.error")).text_color(rgb(WARN));
         }
         if board::arrow(uci).is_none() {
-            return label("Анализ…")
+            return label(tr("engine.thinking"))
                 .text_size(px(17.))
                 .text_color(rgb(t.subtle));
         }
@@ -394,8 +471,14 @@ impl Workbench {
                     .child(self.move_text(false))
                     .when(self.analysis.depth > 0, |d| {
                         d.child(
-                            mono(format!("Глубина {}", self.analysis.depth), 11.5)
-                                .text_color(rgb(t.subtle)),
+                            mono(
+                                tr_format(
+                                    "engine.depth",
+                                    &[("depth", &self.analysis.depth.to_string())],
+                                ),
+                                11.5,
+                            )
+                            .text_color(rgb(t.subtle)),
                         )
                     }),
             )
@@ -412,9 +495,9 @@ impl Workbench {
             .justify_between()
             .when(wide, |d| d.flex_col().gap(px(1.)));
         for (i, (name, color)) in [
-            ("Белые", 0xe6ebf0),
-            ("Ничья", 0x63707e),
-            ("Чёрные", 0x0e1014),
+            (tr("game.white"), 0xe6ebf0),
+            (tr("game.draw"), 0x63707e),
+            (tr("game.black"), 0x0e1014),
         ]
         .into_iter()
         .enumerate()
@@ -448,7 +531,7 @@ impl Workbench {
             .justify_center()
             .gap(px(6.))
             .px(px(if wide { 12. } else { 14. }))
-            .when(wide, |d| d.child("Прогноз"))
+            .when(wide, |d| d.child(tr("engine.forecast")))
             .child(bar)
             .child(labels)
     }
@@ -468,22 +551,22 @@ impl Workbench {
             .justify_between()
             .when(wide, |d| {
                 d.flex_col().items_start().justify_center().child(if live {
-                    "Позиция"
+                    tr("game.position")
                 } else {
-                    "Время анализа"
+                    tr("engine.time")
                 })
             });
         if live {
             for (cmd, title, tip) in [
-                (Cmd::Turn, self.turn_name(), "Изменить очередь хода"),
+                (Cmd::Turn, self.turn_name(), tr("game.turn")),
                 (
                     Cmd::Flip,
                     if self.flipped {
-                        "Чёрные внизу"
+                        tr("game.black_bottom")
                     } else {
-                        "Белые внизу"
+                        tr("game.white_bottom")
                     },
-                    "Исправить ориентацию захвата",
+                    tr("capture.orientation"),
                 ),
             ] {
                 body = body.child(
@@ -500,9 +583,9 @@ impl Workbench {
             }
         } else {
             let mut segment = row(28.).bg(rgb(t.editor)).rounded(px(3.));
-            for (ms, name) in [(300, "0,3 с"), (900, "0,9 с"), (2500, "2,5 с")] {
+            for ms in [300, 900, 2500] {
                 segment = segment.child(
-                    self.button(Cmd::Time(ms), "Время анализа Stockfish", cx)
+                    self.button(Cmd::Time(ms), tr("engine.stockfish_time"), cx)
                         .w(px(50.))
                         .when(ms == self.ms, |d| {
                             d.bg(rgb(t.selected))
@@ -510,32 +593,34 @@ impl Workbench {
                                 .border_color(rgb(t.accent))
                                 .text_color(rgb(t.accent))
                         })
-                        .child(mono(name, 11.5)),
+                        .child(mono(analysis_time(ms), 11.5)),
                 );
             }
             body = body
-                .when(!wide, |d| d.child("Время анализа"))
+                .when(!wide, |d| d.child(tr("engine.time")))
                 .child(segment);
         }
         if wide && !live {
             body = body.child(
-                self.button(Cmd::Flip, "Развернуть доску", cx)
+                self.button(Cmd::Flip, tr("widget.flip"), cx)
                     .gap(px(8.))
                     .child(icon(FLIP, t.subtle, 14.))
                     .child(if self.flipped {
-                        "Чёрные внизу"
+                        tr("game.black_bottom")
                     } else {
-                        "Белые внизу"
+                        tr("game.white_bottom")
                     }),
             );
         } else if !wide {
             body = body.child(self.tool(
                 Cmd::Analyze,
                 RESET,
-                if self.phase == Phase::Live {
-                    "Повторить поиск · R"
+                if self.paused {
+                    tr("settings.resume")
+                } else if self.phase == Phase::Live {
+                    tr("capture.retry")
                 } else {
-                    "Повторить анализ"
+                    tr("engine.retry")
                 },
                 cx,
             ));
@@ -556,14 +641,16 @@ impl Workbench {
                     .border_b_1()
                     .border_color(rgb(t.rule))
                     .justify_between()
-                    .child("Анализ")
+                    .child(tr("engine.analysis"))
                     .child(self.tool(
                         Cmd::Analyze,
                         RESET,
-                        if self.phase == Phase::Live {
-                            "Повторить поиск · R"
+                        if self.paused {
+                            tr("settings.resume")
+                        } else if self.phase == Phase::Live {
+                            tr("capture.retry")
                         } else {
-                            "Повторить анализ"
+                            tr("engine.retry")
                         },
                         cx,
                     )),
@@ -579,14 +666,14 @@ impl Workbench {
                     .child(self.turn())
                     .child(self.move_text(true))
                     .child(
-                        row(19.).justify_between().child("Оценка").child(
+                        row(19.).justify_between().child(tr("engine.score")).child(
                             mono(self.analysis.score.clone(), 12.).text_color(rgb(t.accent)),
                         ),
                     )
                     .child(
                         row(19.)
                             .justify_between()
-                            .child("Глубина")
+                            .child(tr("engine.depth_label"))
                             .child(mono(self.analysis.depth.to_string(), 12.)),
                     ),
             )
@@ -597,11 +684,12 @@ impl Workbench {
         &self,
         cmd: Cmd,
         title: &'static str,
-        key: &'static str,
         width: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let stop = cmd == Cmd::Stop;
+        let key = self.caption_key(cmd);
+        let stacked = key.chars().count() > 2;
         let (bg, line, fg, keybg, keyline, hover, press) = if stop {
             (
                 0x312324, 0x5a3d3a, 0xf0d3cd, 0x442b2a, 0x70473e, 0x402c2c, 0x291d1f,
@@ -614,9 +702,9 @@ impl Workbench {
         self.button(
             cmd,
             if stop {
-                "Остановить захват"
+                tr("capture.stop_tip")
             } else {
-                "Найти доску на экране"
+                tr("capture.start_tip")
             },
             cx,
         )
@@ -624,6 +712,8 @@ impl Workbench {
         .w(px(width))
         .px(px(9.))
         .justify_between()
+        .when(stacked, |d| d.flex_col().justify_center())
+        .when(key.is_empty(), |d| d.justify_center())
         .bg(rgb(bg))
         .border_1()
         .border_color(rgb(line))
@@ -632,19 +722,32 @@ impl Workbench {
         .active(move |s| s.bg(rgb(press)))
         .child(
             label(title)
-                .text_size(px(14.))
+                .text_size(px(if stacked { 12. } else { 14. }))
+                .line_height(px(if stacked { 15. } else { 18. }))
                 .font_weight(FontWeight::MEDIUM),
         )
-        .child(
-            row(19.)
-                .w(px(19.))
-                .justify_center()
-                .rounded(px(2.))
-                .bg(rgb(keybg))
-                .border_1()
-                .border_color(rgb(keyline))
-                .child(mono(key, 11.5)),
-        )
+        .when(!key.is_empty(), |d| {
+            if stacked {
+                d.child(
+                    mono(key, 10.5)
+                        .max_w(px(width - 20.))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis(),
+                )
+            } else {
+                d.child(
+                    row(19.)
+                        .w(px(19.))
+                        .justify_center()
+                        .rounded(px(2.))
+                        .bg(rgb(keybg))
+                        .border_1()
+                        .border_color(rgb(keyline))
+                        .child(mono(key, 11.5)),
+                )
+            }
+        })
     }
 
     fn screen_number(&self) -> String {
@@ -654,7 +757,7 @@ impl Workbench {
             .unwrap_or_default()
     }
 
-    fn actions(&self, cx: &mut Context<Self>) -> Div {
+    fn actions(&self, scale: f32, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let wide = self.layout == Layout::Wide;
         let mut d = row(if wide { 74. } else { 66. })
@@ -665,14 +768,14 @@ impl Workbench {
             .border_color(rgb(t.rule));
         if self.phase == Phase::Lost {
             return d
-                .child(self.primary(Cmd::Start, "Повторить поиск", "R", 172., cx))
+                .child(self.primary(Cmd::Start, tr("capture.retry"), 172., cx))
                 .child(
-                    self.tool(Cmd::Pick, SCREEN, "Выделить доску рамкой", cx)
+                    self.tool(Cmd::Pick, SCREEN, tr("capture.pick"), cx)
                         .w(px(32.))
                         .h(px(32.))
                         .bg(rgb(t.panel)),
                 )
-                .child(self.primary(Cmd::Stop, "Стоп", "G", 96., cx));
+                .child(self.primary(Cmd::Stop, tr("capture.stop_short"), 96., cx));
         }
         if self.phase == Phase::Manual {
             if wide {
@@ -687,20 +790,26 @@ impl Workbench {
                                 .border_color(rgb(t.rule))
                                 .rounded(px(6.))
                                 .bg(rgb(t.panel))
-                                .child(knight(29.)),
+                                .child(crown(29., scale)),
                         )
                         .child(
                             col()
                                 .gap(px(4.))
                                 .child(mono(
-                                    if t.carbon {
-                                        "GazChess    ─  Уголь"
-                                    } else {
-                                        "GazChess    ─  Графит"
-                                    },
+                                    tr_format(
+                                        "widget.brand",
+                                        &[(
+                                            "theme",
+                                            if t.carbon {
+                                                tr("settings.carbon")
+                                            } else {
+                                                tr("settings.graphite")
+                                            },
+                                        )],
+                                    ),
                                     14.,
                                 ))
-                                .child(label("Ручной разбор").text_color(rgb(t.subtle))),
+                                .child(label(tr("widget.review")).text_color(rgb(t.subtle))),
                         ),
                 );
             } else if self.layout == Layout::Widget {
@@ -708,26 +817,26 @@ impl Workbench {
                     row(32.)
                         .gap(px(8.))
                         .child(icon(BOARD, t.subtle, 15.))
-                        .child(label("Ручной разбор").text_color(rgb(t.subtle))),
+                        .child(label(tr("widget.review")).text_color(rgb(t.subtle))),
                 );
             } else {
                 d = d
-                    .child(self.tool(Cmd::Pick, SCREEN, "Выделить доску рамкой", cx))
-                    .child(self.tool(Cmd::Train, ROBOT, "Тренировка", cx))
+                    .child(self.tool(Cmd::Pick, SCREEN, tr("capture.pick"), cx))
+                    .child(self.tool(Cmd::Train, ROBOT, tr("widget.train"), cx))
                     .child(div().w(px(1.)).h(px(22.)).bg(rgb(t.rule)))
                     .child(
-                        self.button(Cmd::Fen, "Ввести позицию · Ctrl+V", cx)
+                        self.button(Cmd::Fen, tr("fen.open"), cx)
                             .w(px(38.))
                             .child(mono("FEN", 12.)),
                     )
                     .child(space());
             }
-            d.child(self.primary(Cmd::Start, "Generate Session", "G", 176., cx))
+            d.child(self.primary(Cmd::Start, tr("capture.start"), 176., cx))
         } else {
             let info = if let Some(a) = self.area {
-                format!("{} × {} px", a.side, a.side)
+                tr_format("capture.size", &[("side", &a.side.to_string())])
             } else {
-                "Поиск доски…".into()
+                tr("capture.searching").into()
             };
             d.child(
                 row(40.)
@@ -736,35 +845,39 @@ impl Workbench {
                     .child(
                         col()
                             .gap(px(2.))
-                            .child(format!("Экран {}", self.screen_number()))
+                            .child(tr_format(
+                                "capture.screen",
+                                &[("number", &self.screen_number())],
+                            ))
                             .child(mono(info, 11.5).text_color(rgb(t.subtle))),
                     ),
             )
-            .child(self.primary(Cmd::Stop, "Остановить", "G", 153., cx))
+            .child(self.primary(Cmd::Stop, tr("capture.stop"), 153., cx))
         }
     }
 
     fn status(&self) -> Div {
         let t = self.theme;
         let active = self.capture.is_some();
-        let mut text = if active {
-            "Захват включён"
+        let mut status = Notice::plain(if active {
+            tr("capture.enabled")
         } else {
-            "Захват выключен"
-        };
+            tr("capture.disabled")
+        });
         let mut color = if active { 0x93c29e } else { 0xacb7c8 };
         if self.phase == Phase::Lost {
             color = WARN;
         } else if let Some(error) = self.analysis.error.as_deref() {
-            text = error;
+            status = notice(error, false);
             color = WARN;
         } else if !self.message.is_empty() {
-            text = &self.message;
+            status = notice(&self.message, false);
         } else if self.tentative {
-            text = "Проверь очередь хода";
+            status = Notice::plain(tr("capture.check_turn"));
             color = WARN;
         }
-        let long = text.chars().count() > 32;
+        let long = status.text.chars().count() > 28;
+        let hint = SharedString::from(status.hint);
         row(24.)
             .bg(rgb(t.chrome))
             .border_t_1()
@@ -781,10 +894,12 @@ impl Workbench {
                     .when(active || color == WARN, |d| d.bg(rgb(color))),
             )
             .child(
-                label(text.to_owned())
+                label(status.text)
                     .flex_1()
                     .overflow_hidden()
-                    .text_ellipsis(),
+                    .text_ellipsis()
+                    .id("status")
+                    .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()),
             )
             .when(!long, |d| {
                 d.child(icon(SIGNAL, t.subtle, 13.))
@@ -795,11 +910,12 @@ impl Workbench {
     fn waiting(&self, height: f32) -> Div {
         let lost = self.phase == Phase::Lost;
         let t = self.theme;
-        let msg = if lost {
-            self.message.clone()
+        let message = if lost {
+            notice(&self.message, true)
         } else {
-            "Оставь окно с доской открытым.".into()
+            Notice::plain(tr("capture.waiting"))
         };
+        let hint = SharedString::from(message.hint);
         col()
             .h(px(height))
             .px(px(14.))
@@ -819,16 +935,16 @@ impl Workbench {
                         15.,
                     ))
                     .child(if lost {
-                        "Позиция не подтверждена"
+                        tr("capture.lost")
                     } else {
-                        "Захват экрана"
+                        tr("capture.title")
                     }),
             )
             .child(
                 label(if lost {
-                    "Не вижу доску"
+                    tr("capture.missing")
                 } else {
-                    "Ищу доску…"
+                    tr("capture.searching")
                 })
                 .text_size(px(18.))
                 .line_height(px(23.))
@@ -841,7 +957,9 @@ impl Workbench {
                     .text_color(rgb(t.subtle))
                     .max_h(px(57.))
                     .overflow_hidden()
-                    .child(msg),
+                    .child(message.text)
+                    .id("capture-message")
+                    .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()),
             )
     }
 
@@ -849,12 +967,12 @@ impl Workbench {
         let t = self.theme;
         let mut controls = row(42.).px(px(10.)).gap(px(6.));
         for (side, title) in [
-            (Some(true), "За белых"),
-            (Some(false), "За чёрных"),
-            (None, "За двоих"),
+            (Some(true), tr("trainer.white")),
+            (Some(false), tr("trainer.black")),
+            (None, tr("trainer.both")),
         ] {
             controls = controls.child(
-                self.button(Cmd::PlayAs(side), "Начать новую партию", cx)
+                self.button(Cmd::PlayAs(side), tr("trainer.new"), cx)
                     .px(px(12.))
                     .when(side == self.side, |d| {
                         d.bg(rgb(t.selected)).text_color(rgb(t.accent))
@@ -862,31 +980,35 @@ impl Workbench {
                     .child(title),
             );
         }
-        let status = self.game.outcome().unwrap_or_else(|| {
-            if self.waiting_for_start {
-                "Нажми «Старт», когда будешь готов".into()
-            } else if self.bot_turn() {
-                "Бот думает…".into()
-            } else {
-                self.turn_name().into()
-            }
-        });
+        let status = self
+            .game
+            .outcome()
+            .map(|message| outcome(&message).to_owned())
+            .unwrap_or_else(|| {
+                if self.waiting_for_start {
+                    tr("trainer.ready").into()
+                } else if self.bot_turn() {
+                    tr("trainer.thinking").into()
+                } else {
+                    self.turn_name().into()
+                }
+            });
         col()
             .child(
                 controls
                     .child(space())
                     .when(self.waiting_for_start, |d| {
                         d.child(
-                            self.button(Cmd::StartBot, "Первый ход компьютера", cx)
+                            self.button(Cmd::StartBot, tr("trainer.first"), cx)
                                 .px(px(15.))
                                 .bg(rgb(t.selected))
                                 .text_color(rgb(t.accent))
-                                .child("Старт"),
+                                .child(tr("trainer.start")),
                         )
                     })
-                    .child(self.tool(Cmd::Flip, FLIP, "Развернуть доску", cx))
-                    .child(self.tool(Cmd::Undo, UNDO, "Отменить ход", cx))
-                    .child(self.tool(Cmd::Reset, RESET, "Начать заново", cx)),
+                    .child(self.tool(Cmd::Flip, FLIP, tr("widget.flip"), cx))
+                    .child(self.tool(Cmd::Undo, UNDO, tr("widget.undo"), cx))
+                    .child(self.tool(Cmd::Reset, RESET, tr("trainer.restart"), cx)),
             )
             .child(self.board_view(w, cx).ml(px(3.)))
             .child(
@@ -896,9 +1018,9 @@ impl Workbench {
                     .justify_between()
                     .child(status)
                     .child(if self.side.is_some() {
-                        "Тренировка с ботом"
+                        tr("trainer.bot")
                     } else {
-                        "За двоих"
+                        tr("trainer.both")
                     }),
             )
     }
@@ -932,26 +1054,26 @@ impl Render for Workbench {
                         .w(px(314.))
                         .justify_between()
                         .child(
-                            self.button(Cmd::Cancel, "Отмена · Esc", cx)
+                            self.button(Cmd::Cancel, tr("fen.cancel"), cx)
                                 .w(px(92.))
                                 .bg(rgb(t.panel))
-                                .child("Отмена"),
+                                .child(tr("fen.cancel")),
                         )
                         .child(
-                            self.button(Cmd::Copy, "Скопировать текущий FEN", cx)
+                            self.button(Cmd::Copy, tr("fen.copy_current"), cx)
                                 .w(px(100.))
-                                .child("Копировать"),
+                                .child(tr("fen.copy")),
                         )
                         .child(
-                            self.button(Cmd::Apply, "Применить · Enter", cx)
+                            self.button(Cmd::Apply, tr("fen.apply"), cx)
                                 .w(px(104.))
                                 .bg(rgb(t.selected))
                                 .text_color(rgb(t.accent))
-                                .child("Применить"),
+                                .child(tr("fen.apply")),
                         ),
                 );
         }
-        d = d.child(self.titlebar(cx));
+        d = d.child(self.titlebar(w.scale_factor(), cx));
         let waiting = matches!(self.phase, Phase::Searching | Phase::Lost);
         match self.layout {
             Layout::Trainer => return d.child(self.training(w, cx)),
@@ -988,15 +1110,30 @@ impl Render for Workbench {
                             .child(self.side_panel(cx)),
                     )
                 };
-                return d.child(self.status()).child(self.actions(cx));
+                return d
+                    .child(self.status())
+                    .child(self.actions(w.scale_factor(), cx));
             }
         }
-        d.child(self.actions(cx)).child(self.status())
+        d.child(self.actions(w.scale_factor(), cx))
+            .child(self.status())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn crown_uses_original_png_at_each_scale() {
+        for size in [16, 20, 24, 32, 40, 48, 64, 128, 256] {
+            let frame = super::crown_png(size as f32);
+            assert_eq!(image::guess_format(frame).unwrap(), image::ImageFormat::Png);
+            let image = image::load_from_memory(frame).unwrap();
+            assert_eq!((image.width(), image.height()), (size, size));
+        }
+        assert_eq!(super::crown_png(19. * 1.25), super::crown_png(24.));
+        assert_eq!(super::crown_png(19. * 2.), super::crown_png(40.));
+    }
+
     #[test]
     fn wdl_sums_to_100() {
         for values in [[0, 1000, 0], [105, 350, 545], [333, 333, 334], [6, 988, 6]] {

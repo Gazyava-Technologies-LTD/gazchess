@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod about;
 mod board;
 mod capture;
 mod fen;
@@ -8,6 +9,8 @@ mod frames;
 mod picker;
 #[cfg_attr(target_os = "linux", path = "unix_platform.rs")]
 mod platform;
+mod preferences;
+mod settings;
 mod smoke;
 mod theme;
 mod ui;
@@ -25,6 +28,9 @@ use std::{
     time::{Duration, Instant},
 };
 use theme::Theme;
+
+#[cfg(test)]
+static LOCALE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
@@ -55,6 +61,7 @@ enum Phase {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Command {
+    Settings,
     Close,
     Minimize,
     Compact,
@@ -65,6 +72,7 @@ enum Command {
     Flip,
     Turn,
     Analyze,
+    Pause,
     Time(u32),
     Start,
     Stop,
@@ -79,6 +87,7 @@ enum Command {
 }
 
 struct Workbench {
+    prefs: gazchess_settings::Preferences,
     focus: FocusHandle,
     layout: Layout,
     before_compact: Layout,
@@ -90,6 +99,7 @@ struct Workbench {
     cache: board::Cache,
     engine: Option<Engine>,
     analysis: Analysis,
+    paused: bool,
     request: u64,
     ms: u32,
     phase: Phase,
@@ -129,7 +139,7 @@ fn options(
     }
     WindowOptions {
         #[cfg(target_os = "linux")]
-        kind: if layout == Layout::Trainer {
+        kind: if layout == Layout::Trainer || !preferences::current(cx).always_on_top {
             WindowKind::Normal
         } else {
             WindowKind::Floating
@@ -139,7 +149,7 @@ fn options(
         titlebar: Some(TitlebarOptions {
             title: Some(
                 if layout == Layout::Trainer {
-                    "GazChess · Тренировка"
+                    gazchess_i18n::tr("trainer.window")
                 } else {
                     "GazChess"
                 }
@@ -156,9 +166,14 @@ fn options(
 impl Workbench {
     fn new(layout: Layout, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let training = layout == Layout::Trainer;
+        let prefs = preferences::current(cx).clone();
         if !training {
-            platform::topmost(window, None);
+            platform::pin(window, prefs.always_on_top);
+            cx.observe_window_bounds(window, |_, w, cx| preferences::save_position(w, cx))
+                .detach();
         }
+        cx.observe_global_in::<preferences::Active>(window, Self::apply_settings)
+            .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut this = Self {
@@ -173,8 +188,10 @@ impl Workbench {
             cache: Default::default(),
             engine: (!training).then(Engine::new),
             analysis: Default::default(),
+            paused: false,
             request: 0,
-            ms: 900,
+            ms: prefs.analysis_ms,
+            prefs,
             phase: Phase::Manual,
             capture: None,
             picker: None,
@@ -205,13 +222,44 @@ impl Workbench {
         this
     }
 
+    fn shortcut(&self, name: &str) -> String {
+        self.prefs.bindings.get(name).cloned().unwrap_or_default()
+    }
+
+    fn apply_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let next = preferences::current(cx).clone();
+        if self.prefs.theme != next.theme {
+            self.theme = preferences::theme(cx);
+            self.cache = Default::default();
+        }
+        if self.layout == Layout::Trainer {
+            w.set_window_title(gazchess_i18n::tr("trainer.window"));
+        } else {
+            if self.prefs.always_on_top != next.always_on_top {
+                platform::pin(w, next.always_on_top);
+            }
+            if !self.prefs.remember_position && next.remember_position {
+                preferences::save_position(w, cx);
+            }
+            if self.ms != next.analysis_ms {
+                self.ms = next.analysis_ms;
+                self.refresh();
+            }
+        }
+        self.prefs = next;
+        cx.notify();
+    }
+
     fn refresh(&mut self) {
         self.selected = None;
         self.dragging = None;
         self.request += 1;
         self.analysis = Analysis::default();
         if let Some(engine) = &self.engine {
-            if matches!(self.phase, Phase::Manual | Phase::Live) && self.game.outcome().is_none() {
+            if !self.paused
+                && matches!(self.phase, Phase::Manual | Phase::Live)
+                && self.game.outcome().is_none()
+            {
                 engine.search(self.request, self.game.fen(), self.ms);
             } else {
                 engine.stop();
@@ -335,6 +383,9 @@ impl Workbench {
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout != Layout::Trainer {
+            preferences::poll(cx);
+        }
         if self.fit_after_resize && window.viewport_size() == self.layout.size() {
             self.fit_after_resize = false;
             platform::keep_visible(window);
@@ -414,7 +465,7 @@ impl Workbench {
         self.layout = layout;
         self.fit_after_resize = true;
         window.resize(layout.size());
-        platform::topmost(window, None);
+        platform::pin(window, self.prefs.always_on_top);
     }
 
     fn apply_game(&mut self, game: Game) {
@@ -428,6 +479,10 @@ impl Workbench {
     fn command(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         use Command::*;
         match cmd {
+            Settings => {
+                settings::open(window, cx);
+                return;
+            }
             Close => {
                 window.remove_window();
                 return;
@@ -449,7 +504,14 @@ impl Workbench {
                 },
                 window,
             ),
-            Theme => self.theme = theme::Theme::new(!self.theme.carbon),
+            Theme => preferences::edit(cx, |p| {
+                p.theme = if self.theme.carbon {
+                    "graphite"
+                } else {
+                    "carbon"
+                }
+                .into()
+            }),
             Reset if self.phase == Phase::Manual => {
                 if self.layout == Layout::Trainer {
                     self.waiting_for_start = self.side == Some(false);
@@ -482,8 +544,13 @@ impl Workbench {
                     self.flipped = !self.flipped;
                 }
             }
-            Time(ms) => {
-                self.ms = ms;
+            Time(ms) => preferences::edit(cx, |p| p.analysis_ms = ms),
+            Pause if self.engine.is_some() => {
+                self.paused = !self.paused;
+                self.refresh();
+            }
+            Analyze if self.paused => {
+                self.paused = false;
                 self.refresh();
             }
             Analyze if self.phase == Phase::Live => {
@@ -536,7 +603,7 @@ impl Workbench {
             cx.notify();
             return;
         }
-        if k.key == "tab" {
+        if k.key == "tab" && !k.modifiers.control && !k.modifiers.alt {
             if k.modifiers.shift {
                 window.focus_prev(cx);
             } else {
@@ -547,23 +614,42 @@ impl Workbench {
         if event.is_held {
             return;
         }
-        let command = match (k.modifiers.control, k.key.as_str()) {
-            (true, "c") => Command::Copy,
-            (true, "v") if self.phase == Phase::Manual => {
-                self.editor = Some(FenEditor::new(self.game.fen()));
-                self.key(event, window, cx);
+        let Some(action) = preferences::assigned(&self.prefs, k) else {
+            return;
+        };
+        let command = match action {
+            "settings" => Command::Settings,
+            "copy_fen" => Command::Copy,
+            "paste_fen" if self.phase == Phase::Manual => {
+                let mut editor = FenEditor::new(self.game.fen());
+                editor.paste(cx);
+                self.editor = Some(editor);
+                cx.notify();
                 return;
             }
-            (true, "z") => Command::Undo,
-            (false, "escape") if self.phase == Phase::Searching => Command::Stop,
-            (false, "g") if self.layout != Layout::Trainer => {
+            "undo" => Command::Undo,
+            "flip_board" => Command::Flip,
+            "pause_analysis"
+                if self.layout != Layout::Trainer
+                    && matches!(self.phase, Phase::Manual | Phase::Live) =>
+            {
+                Command::Pause
+            }
+            "cancel" if self.phase == Phase::Searching => Command::Stop,
+            "cancel" => {
+                self.selected = None;
+                self.dragging = None;
+                cx.notify();
+                return;
+            }
+            "toggle_capture" if self.layout != Layout::Trainer => {
                 if self.phase == Phase::Manual {
                     Command::Start
                 } else {
                     Command::Stop
                 }
             }
-            (false, "r") if matches!(self.phase, Phase::Lost | Phase::Live) => Command::Start,
+            "retry_capture" if matches!(self.phase, Phase::Lost | Phase::Live) => Command::Start,
             _ => return,
         };
         self.command(command, window, cx);
@@ -584,11 +670,18 @@ fn main() {
     let Some(_instance) = platform::Instance::acquire() else {
         return;
     };
+    let store = if smoke {
+        gazchess_settings::Store::isolated()
+    } else {
+        gazchess_settings::Store::open()
+    };
     gpui_platform::application().run(move |cx| {
-        let open = cx.open_window(
-            options(Layout::Widget, cx.primary_display(), cx),
-            |w, cx| cx.new(|cx| Workbench::new(Layout::Widget, Theme::new(false), w, cx)),
-        );
+        preferences::install(store, cx);
+        let mut opts = options(Layout::Widget, cx.primary_display(), cx);
+        preferences::restore(&mut opts, cx);
+        let open = cx.open_window(opts, |w, cx| {
+            cx.new(|cx| Workbench::new(Layout::Widget, preferences::theme(cx), w, cx))
+        });
         cx.spawn(async move |cx| {
             let main = open.await.expect("GazChess window");
             let id = main.window_id();
