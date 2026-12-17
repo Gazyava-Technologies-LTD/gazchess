@@ -46,6 +46,8 @@ fn all_catalogs_match_english() {
         "sources/",
         "workbench/",
         "academy/",
+        "library/",
+        "review/",
         "coach/",
         "study/",
         "academy_tools/",

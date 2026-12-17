@@ -20,6 +20,8 @@ fn load(code: &str) -> Messages {
         "sources/",
         "workbench/",
         "academy/",
+        "library/",
+        "review/",
         "coach/",
         "study/",
         "academy_tools/",

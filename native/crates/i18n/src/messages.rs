@@ -72,7 +72,10 @@ fn capture_error(reason: &str, fallback: &str) -> Notice {
 }
 
 pub fn notice(message: &str, capture: bool) -> Notice {
-    if message.starts_with("sources.") || message.starts_with("vision.") {
+    if message.starts_with("sources.")
+        || message.starts_with("vision.")
+        || message.starts_with("library.")
+    {
         return Notice::plain(tr(message));
     }
     if let Some(name) = message
