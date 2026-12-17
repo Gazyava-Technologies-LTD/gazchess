@@ -81,7 +81,6 @@ pub struct Machine {
     pub cores: u32,
     pub ram: u64,
     pub engine_size: u64,
-    pub vision_size: u64,
 }
 
 impl Machine {
@@ -96,24 +95,11 @@ impl Machine {
             .unwrap_or_default();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
         let engine_size = uci::bundled_path().metadata().map_or(0, |x| x.len());
-        let vision_size = std::env::current_exe()
-            .ok()
-            .and_then(|p| {
-                p.with_file_name(if cfg!(windows) {
-                    "onnxruntime.dll"
-                } else {
-                    "libonnxruntime.so.1"
-                })
-                .metadata()
-                .ok()
-            })
-            .map_or(0, |x| x.len());
         Self {
             cpu,
             cores,
             ram: sys.total_memory(),
             engine_size,
-            vision_size,
         }
     }
 

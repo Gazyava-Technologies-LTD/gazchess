@@ -246,7 +246,7 @@ fn number(task: EngineTask, kind: OptionKey, cx: &mut Context<Settings>) -> Opti
 }
 
 impl Settings {
-    pub(super) fn go_to(
+    pub(crate) fn go_to(
         &mut self,
         (section, task, add): (&'static str, EngineTask, bool),
         cx: &mut Context<Self>,
@@ -621,7 +621,7 @@ impl Settings {
         let t = theme(cx);
         let h = hub(cx);
         let stock = h.machine.engine_size;
-        let vision = h.machine.vision_size;
+        let vision = crate::vision_package::disk_usage(cx);
         let available = h.inventory.free;
         let used = stock + vision + h.inventory.used;
         let mut d = col()
@@ -645,18 +645,15 @@ impl Settings {
             )
             .child(self.jobs(cx))
             .child(rule(t));
-        for (name, size) in [
-            ("Stockfish 19", stock),
-            ("GazChess Vision · ONNX Runtime 1.32", vision),
-        ] {
-            d = d.child(
+        d = d
+            .child(
                 row()
-                    .child(name)
+                    .child("Stockfish 19")
                     .child(space())
                     .child(small(t).child(msg("bundled")))
-                    .child(small(t).font_family(MONO).child(bytes(size))),
-            );
-        }
+                    .child(small(t).font_family(MONO).child(bytes(stock))),
+            )
+            .child(crate::vision_package::panel(cx));
         for pkg in components::catalog() {
             let id = pkg.id;
             let info = hub(cx)

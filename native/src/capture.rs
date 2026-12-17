@@ -2,7 +2,14 @@ use crate::{
     frames::{Region, Stream},
     platform::Monitor,
 };
-use gazchess_vision::{Reading, Recognizer, find_board, stable};
+use gazchess_vision::{Calibration, Reading, Recognizer, locate, stable};
+
+pub struct Config {
+    pub reference: [char; 64],
+    pub threshold: u8,
+    pub interval: u16,
+    pub profile: Option<Calibration>,
+}
 use std::{
     sync::mpsc::{self, Receiver, Sender},
     thread,
@@ -16,8 +23,8 @@ pub enum Mode {
     Area(Region),
 }
 pub enum Event {
-    Preview(Vec<u8>),
-    Position(Region, Box<Reading>),
+    Preview(Monitor, Vec<u8>),
+    Position(Region, Box<Reading>, Duration),
     Lost(String),
     Failed(String),
 }
@@ -27,11 +34,11 @@ pub struct Capture {
     _cancel: Sender<()>,
 }
 impl Capture {
-    pub fn start(monitor: Monitor, mode: Mode, reference: [char; 64]) -> Self {
+    pub fn start(monitor: Monitor, mode: Mode, config: Config) -> Self {
         let (tx, events) = mpsc::channel();
         let (cancel, rx) = mpsc::channel();
         thread::spawn(move || {
-            if let Err(message) = watch(monitor, mode, reference, &tx, rx) {
+            if let Err(message) = watch(monitor, mode, config, &tx, rx) {
                 let _ = tx.send(Event::Failed(message));
             }
         });
@@ -53,18 +60,21 @@ impl Capture {
 fn watch(
     monitor: Monitor,
     mode: Mode,
-    reference: [char; 64],
+    config: Config,
     tx: &Sender<Event>,
     cancel: Receiver<()>,
 ) -> Result<(), String> {
+    monitor.validate()?;
     let mut stream =
         Stream::start(monitor).map_err(|e| format!("Не удалось запустить захват. {e}"))?;
+    let monitor = stream.monitor();
     let mut region = if let Mode::Area(area) = mode {
         Some(area)
     } else {
         None
     };
     let mut recognizer = None;
+    let mut profile = config.profile;
     let mut previous: Option<Vec<u8>> = None;
     let mut confirmed = None::<Vec<u8>>;
     let mut last_frame = Instant::now();
@@ -75,6 +85,16 @@ fn watch(
     while let Err(mpsc::RecvTimeoutError::Timeout) =
         cancel.recv_timeout(Duration::from_millis(interval))
     {
+        if region.is_some_and(|r| stream.covered(r)) {
+            if !missed {
+                let _ = tx.send(Event::Lost("sources.covered".into()));
+                missed = true;
+            }
+            previous = None;
+            confirmed = None;
+            last_frame = Instant::now();
+            continue;
+        }
         let Some(mut data) = stream
             .next(region)
             .map_err(|e| format!("Захват прерван. {e}"))?
@@ -92,20 +112,24 @@ fn watch(
         };
         last_frame = Instant::now();
         if matches!(mode, Mode::Preview) {
-            let _ = tx.send(Event::Preview(data));
+            let _ = tx.send(Event::Preview(monitor, data));
             break;
         }
         let Some(area) = region else {
             monitor.mask_widget(&mut data);
-            if let Some((x, y, side)) = find_board(&data, monitor.width(), monitor.height()) {
-                region = Some(Region { x, y, side });
-                started = Instant::now();
-            } else if started.elapsed() > Duration::from_millis(900) {
-                return Err("Покажи все 64 клетки или выдели доску рамкой.".into());
+            match locate(&data, monitor.width(), monitor.height()) {
+                Ok((x, y, side)) => {
+                    region = Some(Region { x, y, side });
+                    started = Instant::now();
+                }
+                Err(reason) if started.elapsed() > Duration::from_millis(900) => {
+                    return Err(reason);
+                }
+                Err(_) => {}
             }
             continue;
         };
-        interval = 130;
+        interval = u64::from(config.interval);
         if let Some(ref last) = confirmed
             && stable(last, &data, area.side)
         {
@@ -130,15 +154,17 @@ fn watch(
         previous = None;
         if recognizer.is_none() {
             let mut reader = Recognizer::new()?;
-            reader.set_reference(reference);
+            reader.set_reference(config.reference);
+            reader.configure(config.threshold, profile.take());
             recognizer = Some(reader);
         }
+        let reading_at = Instant::now();
         let result = recognizer.as_mut().unwrap().read(&data, area.side);
         confirmed = Some(data);
         let event = match result {
             Ok(reading) => {
                 missed = false;
-                Event::Position(area, Box::new(reading))
+                Event::Position(area, Box::new(reading), reading_at.elapsed())
             }
             Err(reason) => {
                 missed = true;

@@ -15,7 +15,7 @@ use std::sync::{
 pub struct Picker {
     picture: Arc<RenderImage>,
     focus: FocusHandle,
-    anchor: Option<Point<Pixels>>,
+    anchor: Option<(Point<Pixels>, Size<Pixels>)>,
     cursor: Point<Pixels>,
     monitor: Monitor,
     choice: Sender<Region>,
@@ -23,6 +23,17 @@ pub struct Picker {
 
 pub fn open(monitor: Monitor, rgba: Vec<u8>, cx: &mut App) -> Receiver<Region> {
     let (choice, rx) = mpsc::channel();
+    // A monitor can be disconnected between preview and selection. Never
+    // stretch a stale buffer over a different display, even for one frame.
+    if rgba.is_empty()
+        || monitor
+            .width()
+            .checked_mul(monitor.height())
+            .and_then(|n| n.checked_mul(4))
+            != Some(rgba.len())
+    {
+        return rx;
+    }
     let picture = to_image(rgba, monitor.width() as u32, monitor.height() as u32);
     let options = WindowOptions {
         #[cfg(target_os = "linux")]
@@ -137,8 +148,12 @@ impl Picker {
     }
 
     fn release(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(start) = self.anchor {
-            self.finish(start, e.position, w, cx);
+        if let Some((start, viewport)) = self.anchor.take() {
+            if w.viewport_size() == viewport {
+                self.finish(start, e.position, w, cx);
+            } else {
+                cx.notify();
+            }
         }
     }
 }
@@ -149,7 +164,8 @@ impl Render for Picker {
         let projection = self.projection(window);
         let area = projection
             .zip(self.anchor)
-            .map(|(p, start)| p.area(start, self.cursor));
+            .filter(|(_, (_, viewport))| *viewport == view)
+            .map(|(p, (start, _))| p.area(start, self.cursor));
         let frame = projection.zip(area).map(|(p, a)| p.bounds(a));
         let (family, size, weight) = theme::font(0, 14.);
         let t = preferences::theme(cx);
@@ -160,7 +176,19 @@ impl Render for Picker {
                 let size = tr_format("capture.size", &[("side", &a.side.to_string())]);
                 tr_format("capture.release", &[("size", &size)])
             }
-            None => tr("capture.select").to_owned(),
+            None if self.monitor.is_window() => tr("capture.select").to_owned(),
+            None => {
+                let display = tr_format(
+                    "capture.screen",
+                    &[("number", &self.monitor.number.to_string())],
+                );
+                format!(
+                    "{display} · {} × {} · {}",
+                    self.monitor.width(),
+                    self.monitor.height(),
+                    tr("capture.select")
+                )
+            }
         };
         div()
             .size_full()
@@ -207,8 +235,8 @@ impl Render for Picker {
             .on_mouse_down(MouseButton::Right, |_, w, _| w.remove_window())
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                    s.anchor = Some(e.position);
+                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                    s.anchor = Some((e.position, w.viewport_size()));
                     s.cursor = e.position;
                     cx.notify();
                 }),

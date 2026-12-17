@@ -10,7 +10,7 @@ use gazchess_i18n::{analysis_time, tr, tr_en};
 use gazchess_settings::{Preferences, Store};
 use gpui::{prelude::*, *};
 
-mod catalog;
+pub(crate) mod catalog;
 mod color;
 mod compare;
 mod engines;
@@ -24,6 +24,9 @@ const SECTIONS: &[&str] = &[
     "engine",
     "components",
     "benchmark",
+    "capture",
+    "recording",
+    "vision_benchmark",
     "widget",
     "keybinds",
     "about",
@@ -50,6 +53,7 @@ fn includes(query: &str, section: &str) -> bool {
     if matches(query, section)
         || display::searchable(query, section)
         || engines::searchable(query, section)
+        || (section == "capture" && crate::vision::searchable(query))
         || (section == "appearance"
             && gazchess_palette::BUILTINS
                 .iter()
@@ -191,6 +195,7 @@ fn reset(p: &mut Preferences, section: &str) {
             p.appearance = d.appearance;
         }
         "board" => p.board = d.board,
+        "capture" => p.capture = d.capture,
         "widget" => {
             p.always_on_top = d.always_on_top;
             p.remember_position = d.remember_position;
@@ -254,6 +259,9 @@ impl Settings {
         .detach();
         cx.on_release(|_, cx| {
             if preferences::installed(cx) {
+                crate::vision::close(cx);
+                crate::recording::cancel(cx);
+                crate::vision_benchmark::cancel(cx);
                 operation(cx, Store::cancel_import);
                 cx.global_mut::<crate::theme_store::ThemeStore>().cancel();
             }
@@ -287,6 +295,9 @@ impl Settings {
         }
         self.fonts.dismiss();
         self.section = section;
+        if section == "capture" {
+            crate::vision::refresh_sources(cx);
+        }
         self.confirmation_action = None;
         self.invalid = false;
         self.recording = None;
@@ -610,6 +621,7 @@ fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
     for (name, value) in &b.bindings {
         field(name, a.bindings.get(name).map_or("", String::as_str), value);
     }
+    changes.extend(crate::vision::differences(&a.capture, &b.capture));
     changes.extend(display::differences(a, b));
     changes.extend(engines::differences(a, b));
     changes
@@ -738,6 +750,9 @@ impl Settings {
                     .child(self.engines(cx));
             }
             "components" => d = d.child(self.components(cx)),
+            "capture" => d = d.child(crate::vision::panel(cx)),
+            "recording" => d = d.child(crate::recording::panel(cx)),
+            "vision_benchmark" => d = d.child(crate::vision_benchmark::panel(cx)),
             "benchmark" => d = d.child(self.jobs(cx)).child(self.comparison(cx)),
             "keybinds" => {
                 d = d.gap(px(6.)).child(small(t).child(label("keys_help")));
@@ -1002,7 +1017,7 @@ impl Render for Settings {
             let active = self.section == section;
             nav = nav.child(
                 button(Control::Section(section), active, cx)
-                    .h(px(32.))
+                    .h(px(29.))
                     .justify_start()
                     .border_0()
                     .child(div().h(px(14.)).w(px(2.)).bg(rgb(if active {
@@ -1028,7 +1043,10 @@ impl Render for Settings {
                     .child(space())
                     .when(
                         self.confirmation_action.is_none()
-                            && !matches!(self.section, "benchmark" | "components"),
+                            && !matches!(
+                                self.section,
+                                "benchmark" | "components" | "recording" | "vision_benchmark"
+                            ),
                         |d| d.child(button(Control::Reset, false, cx).child(label("reset"))),
                     ),
             );

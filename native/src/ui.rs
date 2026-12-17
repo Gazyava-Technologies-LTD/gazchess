@@ -906,7 +906,13 @@ impl Workbench {
     fn screen_number(&self) -> String {
         self.capture
             .as_ref()
-            .map(|c| c.monitor.number.to_string())
+            .map(|c| {
+                if c.monitor.is_window() {
+                    "▣".into()
+                } else {
+                    c.monitor.number.to_string()
+                }
+            })
             .unwrap_or_default()
     }
 
@@ -994,10 +1000,16 @@ impl Workbench {
                     .child(
                         col()
                             .gap(px(2.))
-                            .child(tr_format(
-                                "capture.screen",
-                                &[("number", &self.screen_number())],
-                            ))
+                            .child(
+                                if self.capture.as_ref().is_some_and(|c| c.monitor.is_window()) {
+                                    tr("vision.window").to_string()
+                                } else {
+                                    tr_format(
+                                        "capture.screen",
+                                        &[("number", &self.screen_number())],
+                                    )
+                                },
+                            )
                             .child(mono(info, 11.5).text_color(rgb(t.subtle))),
                     ),
             )

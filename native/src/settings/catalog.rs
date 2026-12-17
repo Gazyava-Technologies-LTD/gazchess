@@ -15,7 +15,7 @@ enum Source {
     Directory,
 }
 
-pub(super) fn choice(
+pub(crate) fn choice(
     id: impl Into<SharedString>,
     active: bool,
     cx: &mut Context<Settings>,

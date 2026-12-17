@@ -13,11 +13,15 @@ mod pieces;
 mod platform;
 mod power;
 mod preferences;
+mod recording;
 mod settings;
 mod smoke;
 mod theme;
 mod theme_store;
 mod ui;
+mod vision;
+mod vision_benchmark;
+mod vision_package;
 
 use capture::{Capture, Event, Mode};
 use fen::FenEditor;
@@ -393,7 +397,7 @@ impl Workbench {
         }
     }
 
-    fn begin(&mut self, monitor: Monitor, mode: Mode) {
+    fn begin(&mut self, monitor: Monitor, mode: Mode, cx: &mut App) {
         self.editor = None;
         self.capture = None;
         self.picker = None;
@@ -402,7 +406,21 @@ impl Workbench {
         self.phase = Phase::Searching;
         self.message.clear();
         self.refresh();
-        self.capture = Some(Capture::start(monitor, mode, self.game.pieces()));
+        match vision::prepare(monitor, cx) {
+            Ok(profile) => {
+                self.capture = Some(Capture::start(
+                    monitor,
+                    mode,
+                    capture::Config {
+                        reference: self.game.pieces(),
+                        threshold: self.prefs.capture.threshold,
+                        interval: self.prefs.capture.interval_ms,
+                        profile,
+                    },
+                ))
+            }
+            Err(e) => self.lost(e),
+        }
     }
 
     fn stop(&mut self) {
@@ -422,56 +440,14 @@ impl Workbench {
         self.refresh();
     }
 
-    fn set_reading(&mut self, reading: Reading, invert: bool) {
-        let first = invert || self.reading.is_none();
-        let flipped = if invert {
-            !self.flipped
-        } else if first {
-            reading.flipped
-        } else {
-            self.flipped
-        };
-        let mut pieces = reading.pieces;
-        if flipped {
-            pieces.reverse();
-        }
-        let changed = pieces != self.game.pieces();
-        if first {
-            let marked: Vec<usize> = reading
-                .marked
-                .iter()
-                .map(|&i| board::index(i, flipped))
-                .collect();
-            match self.game.load_screen(pieces, &marked) {
-                Ok(tentative) => self.tentative = tentative,
-                Err(reason) => {
-                    self.lost(reason);
-                    return;
-                }
-            }
-            self.flipped = flipped;
-        } else if !self.game.sync(pieces) {
-            self.lost("Ход не подтверждён. Проверь доску или повтори поиск.".into());
-            return;
-        } else if changed {
-            self.tentative = false;
-        }
-        self.message = if reading.uncertain {
-            "Проверь фигуры".into()
-        } else {
-            String::new()
-        };
-        self.reading = Some(reading);
-        if self.phase != Phase::Live || changed {
-            self.phase = Phase::Live;
-            self.refresh();
-        }
-    }
-
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout != Layout::Trainer {
             preferences::poll(cx);
             power::poll(cx);
+            vision_package::poll(cx);
+            vision::poll(self, window, cx);
+            recording::poll(cx);
+            vision_benchmark::poll(cx);
             if self.engine_revision != power::hub(cx).revision {
                 self.sync_engine(cx);
             }
@@ -495,17 +471,21 @@ impl Workbench {
         }
         if let Some(event) = self.capture.as_ref().and_then(Capture::poll) {
             match event {
-                Event::Position(area, reading) => {
+                Event::Position(area, reading, elapsed) => {
                     self.area = Some(area);
-                    self.set_reading(*reading, false);
+                    vision::reading(self, window, cx, area, *reading, elapsed);
                 }
-                Event::Preview(pixels) => {
-                    let monitor = self.capture.take().unwrap().monitor;
+                Event::Preview(monitor, pixels) => {
+                    self.capture = None;
                     self.picker = Some((monitor, picker::open(monitor, pixels, cx)));
                 }
-                Event::Lost(msg) => self.lost(msg),
+                Event::Lost(msg) => {
+                    vision::lost(cx, false, &msg);
+                    self.lost(msg)
+                }
                 Event::Failed(msg) => {
                     self.capture = None;
+                    vision::lost(cx, true, &msg);
                     self.lost(msg);
                 }
             }
@@ -514,11 +494,13 @@ impl Workbench {
         if let Some((monitor, rx)) = &self.picker {
             match rx.try_recv() {
                 Ok(region) => {
-                    self.begin(*monitor, Mode::Area(region));
+                    vision::remember(*monitor, region, cx);
+                    self.begin(*monitor, Mode::Area(region), cx);
                     cx.notify();
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.stop();
+                    vision::reset(cx);
                     window.activate_window();
                     cx.notify();
                 }
@@ -636,8 +618,12 @@ impl Workbench {
                 });
             }
             Flip => {
-                if let Some(reading) = self.reading.take() {
-                    self.set_reading(reading, true);
+                if let Some(reading) = self.reading.take()
+                    && let Some(area) = self.area
+                {
+                    let mut reading = reading;
+                    reading.flipped = !self.flipped;
+                    vision::reading(self, window, cx, area, reading, Duration::ZERO);
                 } else {
                     self.flipped = !self.flipped;
                 }
@@ -651,13 +637,14 @@ impl Workbench {
                 self.paused = false;
                 self.refresh();
             }
-            Analyze if self.phase == Phase::Live => {
-                self.begin(Monitor::for_window(window, cx), Mode::Auto)
-            }
+            Analyze if self.phase == Phase::Live => vision::start(self, window, cx, false),
             Analyze => self.refresh(),
-            Start => self.begin(Monitor::for_window(window, cx), Mode::Auto),
-            Stop => self.stop(),
-            Pick => self.begin(Monitor::for_window(window, cx), Mode::Preview),
+            Start => vision::start(self, window, cx, false),
+            Stop => {
+                self.stop();
+                vision::reset(cx);
+            }
+            Pick => vision::start(self, window, cx, true),
             Fen if self.phase == Phase::Manual => {
                 self.editor = Some(FenEditor::new(self.game.fen()))
             }
@@ -764,6 +751,7 @@ fn main() {
     let start = Instant::now();
     let mode = std::env::args().nth(1);
     let check = match mode.as_deref() {
+        Some("--check-vision") => Some(vision_package::check()),
         Some("--check-runtime") => Some(smoke::runtime()),
         Some("--check-edition") => Some(smoke::edition(
             &std::env::args().skip(2).collect::<Vec<_>>(),
@@ -790,6 +778,10 @@ fn main() {
     gpui_platform::application().run(move |cx| {
         preferences::install(store, themes, cx);
         power::install(cx);
+        vision_package::install(cx);
+        vision::install(cx);
+        vision_benchmark::install(cx);
+        recording::install(cx);
         let mut opts = options(Layout::Widget, cx.primary_display(), cx);
         preferences::restore(&mut opts, cx);
         let open = cx.open_window(opts, |w, cx| {

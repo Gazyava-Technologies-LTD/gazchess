@@ -515,6 +515,7 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     log.record("engine menu layers in three layouts");
     let region = main.read_with(cx, |v, _| v.area.unwrap()).unwrap();
     action(main, cx, Command::Stop);
+    cx.update(|cx| preferences::edit(cx, |p| p.capture.remember_region = true));
     action(main, cx, Command::Pick);
     wait(main, cx, |v| v.picker.is_some()).await?;
     cx.background_executor()
@@ -547,6 +548,44 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     .await?;
     log.record("manual region confirmed");
     action(main, cx, Command::Stop);
+    if cx.update(|cx| preferences::current(cx).capture.region.is_empty()) {
+        return Err("missing opted-in region".into());
+    }
+    cx.update(|cx| {
+        preferences::edit(cx, |p| {
+            p.capture.source = "area".into();
+            p.capture.trust = "manual".into();
+        })
+    });
+    action(main, cx, Command::Start);
+    wait(main, cx, |v| {
+        v.phase == Phase::Lost
+            && v.message == "vision.review"
+            && v.analysis.best.is_empty()
+            && v.area == Some(region)
+    })
+    .await?;
+    cx.background_executor()
+        .timer(Duration::from_millis(330))
+        .await;
+    cx.update(vision::accept);
+    wait(main, cx, |v| {
+        v.phase == Phase::Live && v.flipped && v.area == Some(region)
+    })
+    .await?;
+    let settings = cx
+        .update(|cx| {
+            cx.windows()
+                .iter()
+                .find_map(|h| h.downcast::<settings::Settings>())
+        })
+        .ok_or("missing position review")?;
+    settings
+        .update(cx, |s, w, cx| s.act(settings::Control::Close, w, cx))
+        .map_err(|e| e.to_string())?;
+    log.record("saved region reopened, manual review held analysis until confirmation");
+    action(main, cx, Command::Stop);
+    cx.update(|cx| preferences::edit(cx, |p| p.capture = Default::default()));
     action(trainer, cx, Command::PlayAs(Some(false)));
     wait(trainer, cx, |v| v.waiting_for_start && v.bot_at.is_none()).await?;
     action(trainer, cx, Command::StartBot);
