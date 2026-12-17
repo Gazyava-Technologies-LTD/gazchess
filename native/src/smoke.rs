@@ -2,6 +2,56 @@
 use super::*;
 use std::io::Write;
 
+/// Validate exactly the extracted bundle. Packaging supplies empty isolated
+/// app data roots so a failed assertion can never modify the real profile.
+pub fn edition(args: &[String]) -> Result<(), String> {
+    use std::{env, path::PathBuf};
+    let [version, channel, mode, build @ ..] = args else {
+        return Err("expected version, channel and storage mode".into());
+    };
+    if version != env!("CARGO_PKG_VERSION") || channel != env!("GAZCHESS_CHANNEL") {
+        return Err("edition metadata mismatch".into());
+    }
+    match (channel.as_str(), build) {
+        ("Stable", []) => {}
+        ("Nightly", [date, commit])
+            if date == env!("GAZCHESS_DATE") && commit == env!("GAZCHESS_COMMIT") => {}
+        _ => return Err("unexpected release channel, date or revision".into()),
+    }
+    let exe = env::current_exe().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let (key, subdir) = ("LOCALAPPDATA", "GazChess");
+    #[cfg(target_os = "linux")]
+    let (key, subdir) = ("XDG_CONFIG_HOME", "gazchess");
+    let standard = env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| format!("set absolute {key} for verification"))?
+        .join(subdir);
+    let portable = exe.with_file_name("data");
+    let expected = match mode.as_str() {
+        "standard" if !portable.exists() => standard,
+        "portable" if portable.is_dir() => portable,
+        _ => return Err("storage marker does not match package".into()),
+    };
+    if expected.join("settings.toml").exists() || expected.join("keybinds.toml").exists() {
+        return Err("edition check needs an empty test profile".into());
+    }
+    let store = gazchess_settings::Store::open();
+    if let Some(error) = store.error() {
+        return Err(error.to_owned());
+    }
+    if store.config_dir() != expected
+        || store.portable() != (mode == "portable")
+        || !["settings.toml", "keybinds.toml"]
+            .iter()
+            .all(|f| expected.join(f).is_file())
+    {
+        return Err("wrong profile location".into());
+    }
+    Ok(())
+}
+
 /// Verify the unpacked distribution without opening a display or recording the desktop.
 pub fn runtime() -> Result<(), String> {
     let game = Game::default();

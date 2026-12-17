@@ -659,8 +659,15 @@ impl Workbench {
 fn main() {
     let start = Instant::now();
     let mode = std::env::args().nth(1);
-    if mode.as_deref() == Some("--check-runtime") {
-        if let Err(message) = smoke::runtime() {
+    let check = match mode.as_deref() {
+        Some("--check-runtime") => Some(smoke::runtime()),
+        Some("--check-edition") => Some(smoke::edition(
+            &std::env::args().skip(2).collect::<Vec<_>>(),
+        )),
+        _ => None,
+    };
+    if let Some(result) = check {
+        if let Err(message) = result {
             eprintln!("{message}");
             std::process::exit(1);
         }

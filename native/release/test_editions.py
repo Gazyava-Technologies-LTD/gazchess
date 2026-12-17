@@ -1,0 +1,140 @@
+"""Local packaging tests. Only the Linux fixture needs native Debian tools."""
+
+import shutil
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import editions
+import package
+import verify_editions as verify
+
+
+VERSION = "0.3.0"
+NIGHTLY = "nightly-20261217-8b558e1c"
+
+
+def fixture(app, system):
+    binaries = (["GazChess.exe", "engine/stockfish.exe", "onnxruntime.dll"] if system == "windows"
+                else ["gazchess", "engine/stockfish", "libonnxruntime.so", "libonnxruntime_providers_shared.so"])
+    for name in ["LICENSE", *package.NOTICES, "engine/AUTHORS", "engine/Copying.txt",
+                 "engine/scripts/net.sh", "engine/src/Makefile", *binaries]:
+        path = app / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+        if name in binaries:
+            path.chmod(0o755)
+    return binaries
+
+
+class Editions(unittest.TestCase):
+    def setUp(self):
+        smoke = package.ROOT / ".smoke"
+        smoke.mkdir(exist_ok=True)
+        directory = tempfile.TemporaryDirectory(prefix="Издания ", dir=smoke)
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_asset_contract(self):
+        self.assertEqual(editions.nightly_info(NIGHTLY), ("2026-12-17", "8b558e1c"))
+        for system, installer, archive in (("windows", "msi", "zip"), ("linux", "deb", "tar.gz")):
+            for edition, label, extension in (("standard", "standard", installer),
+                                              ("portable", "portable", archive),
+                                              ("nightly", NIGHTLY, archive)):
+                self.assertEqual(editions.asset_name(VERSION, system, edition, NIGHTLY),
+                                 f"GazChess-v0.3.0-{label}-{system}-x86_64.{extension}")
+        for bad in ["nightly-20260230-8b558e1c", "nightly-20261217-xyz", "main"]:
+            with self.assertRaises(ValueError):
+                editions.asset_name(VERSION, "linux", "nightly", bad)
+        with self.assertRaises(ValueError):
+            editions.asset_name(VERSION, "macos", "portable")
+
+    def test_portable_and_nightly_archives(self):
+        for system in ("windows", "linux"):
+            for edition in ("portable", "nightly"):
+                with self.subTest(system=system, edition=edition):
+                    work = self.root / system / edition
+                    app = work / "GazChess"
+                    fixture(app, system)
+                    path = work / editions.asset_name(VERSION, system, edition, NIGHTLY)
+                    editions.bundle(app, path, VERSION, system, edition)
+                    verify.verify_checksum(path)
+                    copy = verify.extract(path, work / "copy", system, edition, VERSION)
+                    self.assertEqual(verify.contents(copy, system, edition), verify.contents(app, system, edition))
+                    with self.assertRaises(ValueError):
+                        verify.contents(copy, system, "portable" if edition == "nightly" else "nightly")
+                    path.write_bytes(b"corrupt")
+                    with self.assertRaisesRegex(ValueError, "SHA-256"):
+                        verify.verify_checksum(path)
+
+    def test_profile_and_incomplete_payload_rejected(self):
+        fixture(self.root, "windows")
+        (self.root / "settings.toml").write_text("[general]")
+        with self.assertRaisesRegex(ValueError, "local profile"):
+            verify.contents(self.root, "windows", "standard")
+        (self.root / "onnxruntime.dll").unlink()
+        with self.assertRaisesRegex(SystemExit, "onnxruntime.dll"):
+            verify.contents(self.root, "windows", "standard")
+
+    def test_installer_has_a_per_user_payload(self):
+        app = self.root / "GazChess"
+        fixture(app, "windows")
+        source = self.root / "installer.wxs"
+        editions.installer_source(app, source)
+        product = ET.parse(source).find("{*}Product")
+        self.assertEqual(product.find("{*}Package").get("InstallScope"), "perUser")
+        self.assertTrue(all(k.get("Root") == "HKCU" for k in product.findall(".//{*}RegistryValue")))
+        product.set("Version", VERSION)
+        product.find("{*}Package").set("Platform", "x64")
+        cabinet = self.root / "files"
+        cabinet.mkdir()
+        for entry in product.findall(".//{*}File"):
+            shutil.copyfile(self.root / entry.get("Source"), cabinet / entry.get("Id"))
+        copy = verify.msi_files(product, cabinet, self.root / "copy", VERSION)
+        self.assertEqual(verify.contents(copy, "windows", "standard"), verify.contents(app, "windows", "standard"))
+        with self.assertRaises(ValueError):
+            verify.msi_files(product, cabinet, self.root / "bad", "0.2.1")
+
+    def test_invalid_wix_download_is_not_run(self):
+        def fake_curl(command, **_):
+            Path(command[command.index("--output") + 1]).write_bytes(b"incorrect")
+        with patch.object(package, "NATIVE", self.root), patch("subprocess.run", side_effect=fake_curl):
+            with self.assertRaisesRegex(ValueError, "WiX 3.14.1 SHA-256"):
+                editions.wix(self.root)
+        self.assertFalse((self.root / "wix").exists())
+
+    def test_debian_layout_and_dependencies(self):
+        app = self.root / "GazChess"
+        fixture(app, "linux")
+        with (patch("subprocess.check_output", return_value="shlibs:Depends=libc6 (>= 2.34), libxcb1\n"),
+              patch("subprocess.run") as build, patch.object(Path, "symlink_to") as link):
+            editions.deb(app, self.root / "package.deb", VERSION)
+        link.assert_called_once_with("../lib/gazchess/gazchess")
+        self.assertIn("--root-owner-group", build.call_args.args[0])
+        folder = self.root / "deb"
+        control = (folder / "DEBIAN/control").read_text()
+        self.assertIn(f"Version: {VERSION}\nArchitecture: amd64", control)
+        self.assertIn("libc6 (>= 2.34)", control)
+        self.assertEqual(control.count("libxcb1"), 1)
+        self.assertIn("libvulkan1", control)
+        self.assertTrue((folder / editions.LINUX_ICON).read_bytes().startswith(b"\x89PNG"))
+        verify.contents(folder / editions.LINUX_APP, "linux", "standard")
+
+    @unittest.skipUnless(sys.platform == "linux", "requires native dpkg tools")
+    def test_native_deb_build_and_extraction(self):
+        app = self.root / "GazChess"
+        for binary in fixture(app, "linux"):
+            shutil.copy("/bin/true", app / binary)
+        path = self.root / editions.asset_name(VERSION, "linux", "standard")
+        editions.bundle(app, path, VERSION, "linux", "standard")
+        verify.verify_checksum(path)
+        extracted = verify.extract_deb(path, self.root / "copy", VERSION)
+        self.assertEqual(verify.contents(extracted, "linux", "standard"), verify.contents(app, "linux", "standard"))
+
+
+if __name__ == "__main__":
+    unittest.main()
