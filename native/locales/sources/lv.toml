@@ -1,0 +1,10 @@
+[sources]
+covered = "Lai turpinātu, pārvieto logrīku prom no galdiņa."
+display_changed = "Ekrāna iestatījumi ir mainīti vai ekrāns ir atvienots. Izvēlies to vēlreiz."
+window_changed = "Logs ir aizvērts, paslēpts vai mainīts tā izmērs. Izvēlies redzamu logu."
+unsupported = "Loga tveršana nav pieejama. Izvēlies citu logu vai atver attēlu."
+x11 = "Šajā sesijā X11 tveršana nav pieejama. Sāc X11 sesiju vai atver attēlu."
+timeout = "Avots nenosūtīja kadru. Pārbaudi, vai tas ir redzams, un mēģini vēlreiz."
+bounds = "Visam galdiņam ir jābūt atlasītā avota robežās."
+size = "Avota izšķirtspēja netiek atbalstīta. Izvēlies mazāku logu."
+widget = "Izvēlies citu logu, nevis pašu GazChess logrīku."

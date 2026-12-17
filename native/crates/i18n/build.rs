@@ -17,6 +17,11 @@ fn load(code: &str) -> Messages {
         "color/",
         "power/",
         "compare/",
+        "sources/",
+        "vision/",
+        "recording/",
+        "vision_benchmark/",
+        "vision_package/",
     ] {
         let path = format!("../../locales/{folder}{code}.toml");
         println!("cargo:rerun-if-changed={path}");

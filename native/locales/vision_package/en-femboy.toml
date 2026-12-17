@@ -1,0 +1,12 @@
+[vision_package]
+ready = "Ready to play ♡"
+disabled = "Off in this profile"
+missing = "Vision needs a repair before it can read boards."
+profile = "Profile copy"
+check = "Self-test"
+failed = "Vision couldn’t pass its self-test."
+restore = "Restore bundled copy"
+restart = "Restart GazChess to finish switching Vision ♡"
+remove = "Turn Vision off here and delete the downloaded copy? The bundled files stay safe."
+confirm = "Install the Microsoft archive here? GazChess will check SHA-256 and test Vision on your device."
+busy = "Pause recognition first, please ♡"

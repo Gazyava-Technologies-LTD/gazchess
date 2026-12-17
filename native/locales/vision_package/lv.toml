@@ -1,0 +1,12 @@
+[vision_package]
+ready = "Gatavs"
+disabled = "Šajā profilā atspējots"
+missing = "Vision trūkst vai ir bojāts. Atjauno to, lai nolasītu galdiņu."
+profile = "Profila kopija"
+check = "Pašpārbaude"
+failed = "Vision pašpārbaude neizdevās."
+restore = "Atjaunot iekļauto versiju"
+restart = "Lai pabeigtu Vision maiņu, pārstartē GazChess."
+remove = "Atspējot Vision profilā un dzēst lejupielādēto kopiju? Lietotnes faili tiks saglabāti."
+confirm = "Instalēt Microsoft arhīvu šajā profilā? GazChess pārbaudīs SHA-256 un izmēģinās Vision šajā datorā."
+busy = "Vispirms apturi atpazīšanu."

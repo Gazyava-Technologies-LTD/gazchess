@@ -48,6 +48,9 @@ impl Notice {
 }
 
 fn capture_error(reason: &str, fallback: &str) -> Notice {
+    if reason.starts_with("sources.") {
+        return Notice::plain(tr(reason));
+    }
     let key = match reason {
         "Проверь границы доски и разрешение экрана." => {
             "notice.bounds"
@@ -69,6 +72,9 @@ fn capture_error(reason: &str, fallback: &str) -> Notice {
 }
 
 pub fn notice(message: &str, capture: bool) -> Notice {
+    if message.starts_with("sources.") || message.starts_with("vision.") {
+        return Notice::plain(tr(message));
+    }
     if let Some(name) = message
         .strip_prefix("Не найден ")
         .and_then(|s| s.strip_suffix(". Проверь комплект GazChess."))

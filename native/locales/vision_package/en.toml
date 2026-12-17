@@ -1,0 +1,12 @@
+[vision_package]
+ready = "Ready"
+disabled = "Disabled in this profile"
+missing = "Vision is missing or damaged. Restore it to read boards."
+profile = "Profile copy"
+check = "Self-test"
+failed = "Vision self-test failed."
+restore = "Restore bundled copy"
+restart = "Restart GazChess to finish switching Vision."
+remove = "Disable Vision in this profile and remove its downloaded copy? Bundled files will stay intact."
+confirm = "Install the Microsoft archive in this profile? GazChess will verify SHA-256 and test Vision locally."
+busy = "Stop recognition before changing Vision."

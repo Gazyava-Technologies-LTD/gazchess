@@ -43,6 +43,11 @@ fn all_catalogs_match_english() {
         "color/",
         "power/",
         "compare/",
+        "sources/",
+        "vision/",
+        "recording/",
+        "vision_benchmark/",
+        "vision_package/",
     ] {
         let load = |code: &str| {
             let path = format!(

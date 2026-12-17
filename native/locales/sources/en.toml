@@ -1,0 +1,10 @@
+[sources]
+covered = "Move the widget away from the board to resume."
+display_changed = "This display changed or was disconnected. Select it again."
+window_changed = "The window was closed, hidden or resized. Select a visible window."
+unsupported = "Window capture is unavailable. Select another window or open an image."
+x11 = "This session does not support X11 capture. Use an X11 session or open an image."
+timeout = "The source sent no frame. Check that it is visible and try again."
+bounds = "The board must fit inside the selected source."
+size = "The source resolution is unsupported. Select a smaller window."
+widget = "Choose a window other than the GazChess widget."
