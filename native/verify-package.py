@@ -12,10 +12,11 @@ from pathlib import Path
 def main():
     directory = Path(sys.argv[1]).resolve()
     system = platform.system()
+    if system not in {"Windows", "Linux"} or platform.machine().lower() not in {"amd64", "x86_64"}:
+        raise SystemExit(f"Unsupported host: {system} {platform.machine()}")
     suffix, executable = {
         "Windows": ("windows-x86_64.zip", "GazChess/GazChess.exe"),
         "Linux": ("linux-x86_64.tar.gz", "GazChess/gazchess"),
-        "Darwin": ("macos-arm64.zip", "GazChess.app/Contents/MacOS/gazchess"),
     }[system]
     (package,) = directory.glob("GazChess-v*-" + suffix)
     with package.open("rb") as stream:
@@ -27,9 +28,6 @@ def main():
         if system == "Windows":
             with zipfile.ZipFile(package) as archive:
                 archive.extractall(root)
-        elif system == "Darwin":
-            subprocess.run(["ditto", "-x", "-k", package, root], check=True)
-            subprocess.run(["codesign", "--verify", "--deep", "--strict", root / "GazChess.app"], check=True)
         else:
             with tarfile.open(package, "r:gz") as archive:
                 archive.extractall(root, filter="data")

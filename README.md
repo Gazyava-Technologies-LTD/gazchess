@@ -14,9 +14,8 @@
 | --- | --- | --- |
 | Windows 11 x64 | `*-windows-x86_64.zip` | Запусти `GazChess\GazChess.exe`. При ошибке VCRUNTIME или MSVCP установи [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe). |
 | Linux x86_64 | `*-linux-x86_64.tar.gz` | На Ubuntu 24.04 или совместимой системе запусти `./GazChess/gazchess`. Нужны графический драйвер, Fontconfig и X11. Захват экрана доступен в сеансе X11. В Wayland через XWayland доступен ручной разбор. |
-| macOS 14+ · Apple Silicon | `*-macos-arm64.zip` | Перенеси `GazChess.app` в «Программы». Для сессий с экрана [разреши запись экрана](https://support.apple.com/guide/mac-help/mchld6aa7d23/mac) в настройках конфиденциальности. |
 
-Windows-сборка без подписи издателя. На macOS используется локальная подпись ad hoc без нотариального заверения Apple. Сверить загруженный архив можно по файлу `SHA256SUMS.txt` из того же релиза.
+Windows-сборка без подписи издателя. Сверить загруженный архив можно по файлу `SHA256SUMS.txt` из того же релиза.
 
 ## Первая тренировка
 

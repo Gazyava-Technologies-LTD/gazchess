@@ -1,8 +1,5 @@
-//! GPUI screen coordinates are logical pixels. X11 captures root-window pixels,
-//! while ScreenCaptureKit is configured to deliver display points.
-use gpui::{App, Bounds, DisplayId, Pixels, Window};
-#[cfg(target_os = "linux")]
-use gpui::{point, px, size};
+//! GPUI screen coordinates are logical pixels. X11 captures root-window pixels.
+use gpui::{App, Bounds, DisplayId, Pixels, Window, point, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::fs::{File, OpenOptions, TryLockError};
 
@@ -15,11 +12,7 @@ impl Instance {
         // Keep the lock in a per-user directory. A read-only home should not
         // prevent the analysis board from opening.
         let file = std::env::var_os("HOME").and_then(|home| {
-            let folder = std::path::PathBuf::from(home).join(if cfg!(target_os = "macos") {
-                "Library/Caches/GazChess"
-            } else {
-                ".cache/gazchess"
-            });
+            let folder = std::path::PathBuf::from(home).join(".cache/gazchess");
             std::fs::create_dir_all(&folder).ok()?;
             OpenOptions::new()
                 .create(true)
@@ -74,39 +67,25 @@ impl Monitor {
             .map(|d| d.id())
             .unwrap_or(DisplayId::new(0));
         let bounds = display.map(|d| d.bounds()).unwrap_or_default();
-        #[cfg(target_os = "macos")]
-        {
-            let number = cx.displays().iter().position(|d| d.id() == id).unwrap_or(0) as u32 + 1;
-            Self {
-                number,
-                display: id,
-                bounds,
-                rect: Rect::new(bounds, 1.),
-                widget: Rect::new(window.bounds(), 1.),
-            }
-        }
-        #[cfg(target_os = "linux")]
-        {
-            // GPUI exposes an X screen, which may span several RandR monitors.
-            let scale = window.scale_factor();
-            let fallback = (
-                1,
-                Rect::new(bounds, scale),
-                Rect::new(window.bounds(), scale),
-            );
-            let (number, rect, widget) = x11::geometry(window).unwrap_or(fallback);
-            let logical = |n: i32| px(n as f32 / scale);
-            let bounds = Bounds::new(
-                point(logical(rect.x), logical(rect.y)),
-                size(logical(rect.width), logical(rect.height)),
-            );
-            Self {
-                number,
-                display: id,
-                bounds,
-                rect,
-                widget,
-            }
+        // GPUI exposes an X screen, which may span several RandR monitors.
+        let scale = window.scale_factor();
+        let fallback = (
+            1,
+            Rect::new(bounds, scale),
+            Rect::new(window.bounds(), scale),
+        );
+        let (number, rect, widget) = x11::geometry(window).unwrap_or(fallback);
+        let logical = |n: i32| px(n as f32 / scale);
+        let bounds = Bounds::new(
+            point(logical(rect.x), logical(rect.y)),
+            size(logical(rect.width), logical(rect.height)),
+        );
+        Self {
+            number,
+            display: id,
+            bounds,
+            rect,
+            widget,
         }
     }
 
@@ -133,10 +112,8 @@ impl Monitor {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub use x11::{keep_visible, topmost};
 
-#[cfg(target_os = "linux")]
 mod x11 {
     use super::*;
     use x11rb::{
@@ -272,62 +249,5 @@ mod x11 {
             let _ = conn.configure_window(win, &ConfigureWindowAux::new().x(x).y(y));
             let _ = conn.flush();
         }
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub use macos::{keep_visible, topmost};
-
-#[cfg(target_os = "macos")]
-mod macos {
-    use super::*;
-    use objc2_app_kit::{NSFloatingWindowLevel, NSPopUpMenuWindowLevel, NSView, NSWindow};
-
-    fn on_window(window: &Window, f: impl FnOnce(&NSWindow)) {
-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
-            return;
-        };
-        let RawWindowHandle::AppKit(raw) = handle.as_raw() else {
-            return;
-        };
-        // GPUI's AppKit handle points at the live content view. All access
-        // stays on the UI thread and within the borrow of the GPUI window.
-        let view = unsafe { raw.ns_view.cast::<NSView>().as_ref() };
-        if let Some(native) = view.window() {
-            f(&native);
-        }
-    }
-
-    pub fn topmost(window: &Window, area: Option<Bounds<Pixels>>) {
-        on_window(window, |native| {
-            if area.is_some() {
-                native.setLevel(NSPopUpMenuWindowLevel);
-                if let Some(screen) = native.screen() {
-                    native.setFrame_display(screen.frame(), true);
-                }
-            } else {
-                native.setLevel(NSFloatingWindowLevel);
-            }
-        });
-    }
-
-    pub fn keep_visible(window: &Window) {
-        on_window(window, |native| {
-            if let Some(screen) = native.screen() {
-                let work = screen.visibleFrame();
-                let mut frame = native.frame();
-                frame.origin.x = frame
-                    .origin
-                    .x
-                    .min(work.origin.x + work.size.width - frame.size.width)
-                    .max(work.origin.x);
-                frame.origin.y = frame
-                    .origin
-                    .y
-                    .min(work.origin.y + work.size.height - frame.size.height)
-                    .max(work.origin.y);
-                native.setFrameOrigin(frame.origin);
-            }
-        });
     }
 }

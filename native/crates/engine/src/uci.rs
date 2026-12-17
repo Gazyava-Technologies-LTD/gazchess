@@ -11,13 +11,6 @@ use std::{
 
 fn executable() -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    #[cfg(target_os = "macos")]
-    if let Some(contents) = exe.parent().and_then(|dir| dir.parent())
-        && contents.ends_with("Contents")
-    {
-        return Ok(contents.join("Helpers/stockfish"));
-    }
-
     let name = if cfg!(windows) {
         "stockfish.exe"
     } else {

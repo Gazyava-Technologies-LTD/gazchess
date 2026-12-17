@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import platform
-import plistlib
 import re
 import shutil
 import subprocess
@@ -63,75 +62,23 @@ def windows_bundle(app, source):
     stockfish(source / "engine", app / "engine", app / "engine/stockfish.exe")
 
 
-def unix_resources(dest, target):
-    copy(ROOT / "LICENSE", dest / "LICENSE")
-    licenses = dest / "licenses"
+def linux_bundle(app):
+    copy(ROOT / "LICENSE", app / "LICENSE")
+    licenses = app / "licenses"
     copy(VISION / "LICENSE", licenses / "LICENSE-onnxruntime.txt")
     copy(VISION / "ThirdPartyNotices.txt", licenses / "ThirdPartyNotices.txt")
     copy(VISION.parent / "assets/LICENSE-fenshot.txt", licenses / "LICENSE-fenshot.txt")
     subprocess.run([
         "pwsh", "-NoProfile", "-File", NATIVE / "rust-notices.ps1",
-        "-Destination", licenses / "rust", "-Target", target,
+        "-Destination", licenses / "rust", "-Target", "x86_64-unknown-linux-gnu",
     ], check=True)
     for name in NOTICES:
-        require(dest / name)
+        require(app / name)
 
-
-def linux_bundle(app):
-    unix_resources(app, "x86_64-unknown-linux-gnu")
     copy(NATIVE / "target/release/gazchess", app / "gazchess", executable=True)
     stockfish(ENGINE, app / "engine", app / "engine/stockfish")
     for library in ("libonnxruntime.so", "libonnxruntime_providers_shared.so"):
         copy(VISION / library, app / library)
-
-
-def mac_icon(app, resources):
-    if not shutil.which("rsvg-convert"):
-        return {}
-    iconset = app.parent / "GazChess.iconset"
-    iconset.mkdir()
-    for points in (16, 32, 128, 256, 512):
-        for factor, suffix in ((1, ""), (2, "@2x")):
-            filename = iconset / f"icon_{points}x{points}{suffix}.png"
-            subprocess.run([
-                "rsvg-convert", "--width", str(points * factor),
-                "--output", filename, NATIVE / "assets/pieces/wn.svg",
-            ], check=True)
-    icon = resources / "GazChess.icns"
-    subprocess.run(["iconutil", "-c", "icns", "-o", icon, iconset], check=True)
-    return {"CFBundleIconFile": require(icon).name}
-
-
-def mac_bundle(app, version):
-    contents = app / "Contents"
-    resources = contents / "Resources"
-    unix_resources(resources, "aarch64-apple-darwin")
-    main = copy(NATIVE / "target/release/gazchess", contents / "MacOS/gazchess", executable=True)
-    helper = contents / "Helpers/stockfish"
-    stockfish(ENGINE, resources / "engine", helper)
-    library = copy(VISION / "libonnxruntime.dylib", contents / "Frameworks/libonnxruntime.dylib")
-    info = {
-        "CFBundleIdentifier": "io.github.gazyava-technologies-ltd.gazchess",
-        "CFBundleName": "GazChess",
-        "CFBundleDisplayName": "GazChess",
-        "CFBundleExecutable": main.name,
-        "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": version,
-        "CFBundleVersion": version,
-        "LSMinimumSystemVersion": "14.0",
-        "NSHighResolutionCapable": True,
-        "NSScreenCaptureUsageDescription":
-            "GazChess reads the chessboard on your screen when you start a session.",
-        **mac_icon(app, resources),
-    }
-    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-    for path in (main, helper, library):
-        subprocess.run(["lipo", path, "-verify_arch", "arm64"], check=True)
-    # Sign from the inside out. This is ad hoc, without a Developer ID.
-    for path in (helper, library, app):
-        subprocess.run(["codesign", "--force", "--sign", "-", path], check=True)
-    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
 
 
 def archive(app, path, system):
@@ -139,13 +86,10 @@ def archive(app, path, system):
         with tarfile.open(path, "w:gz", compresslevel=6) as bundle:
             bundle.add(app, arcname=app.name)
         return
-    if system == "macos":
-        subprocess.run(["ditto", "-c", "-k", "--keepParent", app, path], check=True)
-    else:
-        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            for file in sorted(app.rglob("*")):
-                if file.is_file():
-                    bundle.write(file, file.relative_to(app.parent))
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for file in sorted(app.rglob("*")):
+            if file.is_file():
+                bundle.write(file, file.relative_to(app.parent))
     with zipfile.ZipFile(path) as bundle:
         bad = bundle.testzip()
         if bad is not None:
@@ -163,24 +107,21 @@ def main():
     if not re.fullmatch(r"\d+\.\d+\.\d+", version) or args.version.removeprefix("v") != version:
         parser.error(f"Release version must match native/Cargo.toml ({version})")
 
-    system = platform.system().lower().replace("darwin", "macos")
-    cpu = platform.machine().lower()
-    arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(cpu, cpu)
-    if (system, arch) not in {("windows", "x86_64"), ("linux", "x86_64"), ("macos", "arm64")}:
+    system = platform.system().lower()
+    arch = platform.machine().lower()
+    if system not in {"windows", "linux"} or arch not in {"amd64", "x86_64"}:
         parser.error(f"Unsupported host: {system}-{arch}")
 
     suffix = "tar.gz" if system == "linux" else "zip"
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    asset = out / f"GazChess-v{version}-{system}-{arch}.{suffix}"
+    asset = out / f"GazChess-v{version}-{system}-x86_64.{suffix}"
     with tempfile.TemporaryDirectory(dir=out) as tmp:
-        app = Path(tmp) / ("GazChess.app" if system == "macos" else "GazChess")
+        app = Path(tmp) / "GazChess"
         if system == "windows":
             windows_bundle(app, args.windows_dir)
-        elif system == "linux":
-            linux_bundle(app)
         else:
-            mac_bundle(app, version)
+            linux_bundle(app)
         staged = Path(tmp) / asset.name
         archive(app, staged, system)
         with require(staged).open("rb") as binary:

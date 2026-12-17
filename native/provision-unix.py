@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the pinned CPU runtimes into the local crate directories."""
+"""Install the pinned Linux x86_64 CPU runtimes into the local crate directories."""
 
 import hashlib
 import platform
@@ -14,26 +14,9 @@ ORT_VERSION = "1.32.0"
 MODEL_SHA = "883f6a8e639e6d6b6399b3fda0508ad772e3c6f9cefa2e678a13f27b9fa6248d"
 
 # Digests are the ones published alongside the official GitHub release assets.
-STOCKFISH = {
-    "Linux": (
-        "stockfish-linux-x86-64-universal",
-        "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f",
-    ),
-    "Darwin": (
-        "stockfish-macos-universal",
-        "a1f0e3bcc5a6927a11fe6fc8e54a779754645f3c2bae2cf13420fd1957adaa77",
-    ),
-}
-ONNX = {
-    "Linux": (
-        "linux-x64",
-        "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503",
-    ),
-    "Darwin": (
-        "osx-arm64",
-        "8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043",
-    ),
-}
+STOCKFISH_BINARY = "stockfish-linux-x86-64-universal"
+STOCKFISH_SHA = "9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f"
+ONNX_SHA = "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503"
 
 
 def sha256(file: Path) -> str:
@@ -70,10 +53,9 @@ def copy_member(bundle: tarfile.TarFile, member: tarfile.TarInfo, dest: Path) ->
     dest.chmod(0o755 if member.mode & 0o111 else 0o644)
 
 
-def install_stockfish(system: str) -> None:
-    binary, digest = STOCKFISH[system]
+def install_stockfish() -> None:
     path = archive("official-stockfish/Stockfish/releases/download/sf_19",
-                   f"{binary}.tar.gz", digest)
+                   f"{STOCKFISH_BINARY}.tar.gz", STOCKFISH_SHA)
     dest = ROOT / "crates" / "engine" / "runtime"
     # Keep the distribution's matching sources, scripts, GPL and documentation.
     with tarfile.open(path, "r:gz") as bundle:
@@ -83,26 +65,25 @@ def install_stockfish(system: str) -> None:
             rel = PurePosixPath(member.name).relative_to("stockfish")
             if ".." in rel.parts:
                 raise ValueError(f"Invalid Stockfish path: {member.name}")
-            out = dest / ("stockfish" if str(rel) == binary else rel)
+            out = dest / ("stockfish" if str(rel) == STOCKFISH_BINARY else rel)
             copy_member(bundle, member, out)
     for required in ("stockfish", "Copying.txt", "AUTHORS", "src/Makefile", "scripts/net.sh"):
         if not (dest / required).is_file():
             raise FileNotFoundError(dest / required)
 
 
-def install_onnx(system: str) -> None:
-    flavor, digest = ONNX[system]
-    folder = f"onnxruntime-{flavor}-{ORT_VERSION}"
+def install_onnx() -> None:
+    folder = f"onnxruntime-linux-x64-{ORT_VERSION}"
     path = archive(f"microsoft/onnxruntime/releases/download/v{ORT_VERSION}",
-                   f"{folder}.tgz", digest)
+                   f"{folder}.tgz", ONNX_SHA)
     dest = ROOT / "crates" / "vision" / "runtime"
-    files = {"LICENSE": "LICENSE", "ThirdPartyNotices.txt": "ThirdPartyNotices.txt"}
-    # Read the versioned binary, not a symlink that may break in a release archive.
-    if system == "Darwin":
-        files[f"lib/libonnxruntime.{ORT_VERSION}.dylib"] = "libonnxruntime.dylib"
-    else:
-        files[f"lib/libonnxruntime.so.{ORT_VERSION}"] = "libonnxruntime.so"
-        files["lib/libonnxruntime_providers_shared.so"] = "libonnxruntime_providers_shared.so"
+    # Use the versioned binary, not a symlink that may break in a release archive.
+    files = {
+        "LICENSE": "LICENSE",
+        "ThirdPartyNotices.txt": "ThirdPartyNotices.txt",
+        f"lib/libonnxruntime.so.{ORT_VERSION}": "libonnxruntime.so",
+        "lib/libonnxruntime_providers_shared.so": "libonnxruntime_providers_shared.so",
+    }
     with tarfile.open(path, "r:gz") as bundle:
         for original, filename in files.items():
             copy_member(bundle, bundle.getmember(f"{folder}/{original}"), dest / filename)
@@ -110,12 +91,12 @@ def install_onnx(system: str) -> None:
 
 def main() -> None:
     system, arch = platform.system(), platform.machine()
-    if (system, arch) not in {("Linux", "x86_64"), ("Darwin", "arm64")}:
+    if (system, arch) != ("Linux", "x86_64"):
         raise SystemExit(f"Unsupported runtime target: {system} {arch}")
     if sha256(ROOT / "crates/vision/assets/chess-tiles-v2.onnx") != MODEL_SHA:
         raise ValueError("Incorrect SHA-256 for the Fenshot model")
-    install_stockfish(system)
-    install_onnx(system)
+    install_stockfish()
+    install_onnx()
     print(f"Stockfish 19 and ONNX Runtime {ORT_VERSION} ready for {system} {arch}")
 
 

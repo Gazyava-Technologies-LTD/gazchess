@@ -3,10 +3,10 @@
 mod board;
 mod capture;
 mod fen;
-#[cfg_attr(not(windows), path = "unix_frames.rs")]
+#[cfg_attr(target_os = "linux", path = "unix_frames.rs")]
 mod frames;
 mod picker;
-#[cfg_attr(not(windows), path = "unix_platform.rs")]
+#[cfg_attr(target_os = "linux", path = "unix_platform.rs")]
 mod platform;
 mod smoke;
 mod theme;
@@ -128,7 +128,7 @@ fn options(
             };
     }
     WindowOptions {
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         kind: if layout == Layout::Trainer {
             WindowKind::Normal
         } else {

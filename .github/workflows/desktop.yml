@@ -1,7 +1,7 @@
 name: Desktop
 on:
   push:
-    branches: [main, codex/rewrite-rust-gpui]
+    branches: [main]
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -18,7 +18,6 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_RELEASE_DEBUG: 0
-  MACOSX_DEPLOYMENT_TARGET: '14.0'
 
 jobs:
   package:
@@ -33,8 +32,6 @@ jobs:
             runner: windows-2025
           - platform: linux-x86_64
             runner: ubuntu-24.04
-          - platform: macos-arm64
-            runner: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,9 +44,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libssl-dev libzstd-dev
-      - name: Install macOS icon tools
-        if: runner.os == 'macOS'
-        run: brew install librsvg
       - name: Set up Rust
         shell: bash
         run: |
@@ -63,6 +57,8 @@ jobs:
             ~/.cargo/registry/index
             native/target/release
           key: rust-1.100.1-${{ matrix.platform }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: |
+            rust-1.100.1-${{ matrix.platform }}-
       - name: Check formatting
         run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
       - name: Build Windows bundle with pinned runtimes
@@ -70,7 +66,7 @@ jobs:
         shell: pwsh
         run: ./native/build.ps1
       - name: Build with pinned runtimes
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         run: |
           python native/provision-unix.py
           cargo build --release --locked --manifest-path native/Cargo.toml
@@ -122,7 +118,7 @@ jobs:
           set -euo pipefail
           cd artifacts
           tag="$GITHUB_REF_NAME"
-          files=("GazChess-$tag-windows-x86_64.zip" "GazChess-$tag-linux-x86_64.tar.gz" "GazChess-$tag-macos-arm64.zip")
+          files=("GazChess-$tag-windows-x86_64.zip" "GazChess-$tag-linux-x86_64.tar.gz")
           for file in "${files[@]}"; do
             test -s "$file"
             test "$(sha256sum "$file")" = "$(cat "$file.sha256")"

@@ -10,11 +10,6 @@ fn environment() -> Result<Environment, String> {
     let name =
         std::env::consts::DLL_PREFIX.to_owned() + "onnxruntime" + std::env::consts::DLL_SUFFIX;
     let dll = exe.with_file_name(&name);
-    #[cfg(target_os = "macos")]
-    let dll = match exe.parent().and_then(|dir| dir.parent()) {
-        Some(contents) if contents.ends_with("Contents") => contents.join("Frameworks").join(&name),
-        _ => dll,
-    };
     #[cfg(any(debug_assertions, test))]
     let dll = if dll.is_file() {
         dll

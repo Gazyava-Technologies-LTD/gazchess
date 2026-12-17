@@ -1,6 +1,6 @@
 # GazChess · Rust и GPUI
 
-Нативный виджет для Windows, Linux и macOS. GPUI 0.3 рисует окно, локальный Stockfish 19 ищет ходы, а Fenshot и шаблоны тренажёра читают доску. При запуске захват выключен. Правила игры, анализ и распознавание работают без сети.
+Нативный виджет для Windows и Linux. GPUI 0.3 рисует окно, локальный Stockfish 19 ищет ходы, а Fenshot и шаблоны тренажёра читают доску. При запуске захват выключен. Правила игры, анализ и распознавание работают без сети.
 
 [Управление](../README.md#управление) · [Темы и размеры](../docs/rust-gpui/style-guide.md) · [GitHub Actions](../docs/releasing.md)
 
@@ -17,9 +17,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1
 
 При переносе копируй всю папку `dist\GazChess-Rust`. Рядом с EXE нужны `onnxruntime.dll` и каталог `engine`. Модель и фигуры встроены в EXE. Подпапка `licenses` включает уведомления ONNX, Fenshot и перечень зависимостей Rust. Текст AGPLv3 находится в корне сборки. Исходники и лицензия конкретного Stockfish входят в `engine`. Для пакетов без файла лицензии в архиве Cargo использованы стандартные тексты лицензий. Для `seahash 4.1.0` указаны MIT и авторы из манифеста, отдельного уведомления об авторских правах в архиве нет.
 
-## Linux и macOS
+## Linux
 
-Сборка выполняется на целевой ОС. Используй Rust 1.100.1, Python 3.13 и PowerShell 7 (`pwsh`, для сбора уведомлений о лицензиях). Подготовь [пакеты GPUI для Linux](https://gpui.rs/docs/platforms/linux/) или [Xcode для macOS](https://gpui.rs/docs/platforms/macos/). Список пакетов Ubuntu 24.04 приведён в [Desktop](../.github/workflows/desktop.yml). Для значка macOS установи `librsvg` через Homebrew. Версия ONNX Runtime из комплекта требует Apple Silicon и macOS 14+.
+Используй Rust 1.100.1, Python 3.13 и PowerShell 7 (pwsh, для сбора уведомлений о лицензиях). Установи [системные пакеты GPUI для Linux](https://gpui.rs/docs/platforms/linux/). Список пакетов Ubuntu 24.04 приведён в [Desktop](../.github/workflows/desktop.yml).
 
 ```sh
 python3 native/provision-unix.py
@@ -28,9 +28,9 @@ cargo build --locked --release --manifest-path native/Cargo.toml
 
 Для разработки доступен запуск через `cargo run --locked --manifest-path native/Cargo.toml` после подготовки зависимостей. Бинарник release рассчитан на запуск из готового пакета.
 
-## Упаковка на любой из трёх платформ
+## Упаковка для Windows и Linux
 
-После сборки выполни команды из корня проекта. На Linux и macOS используй `python3`, если команда `python` недоступна.
+После сборки выполни команды из корня проекта. На Linux используй `python3`, если команда `python` недоступна.
 
 ```sh
 python native/package.py --out artifacts
@@ -46,7 +46,7 @@ python native/verify-package.py artifacts
 | [main.rs](src/main.rs), [ui.rs](src/ui.rs), [theme.rs](src/theme.rs) | Состояние двух окон, команды, режимы 342×668, 342×254, 520×506 и палитры из [tokens.json](../docs/rust-gpui/tokens.json). |
 | [board.rs](src/board.rs), [fen.rs](src/fen.rs) | Поле и стрелка с учётом масштаба, координаты, ввод полной позиции. |
 | [platform.rs](src/platform.rs), [unix_platform.rs](src/unix_platform.rs), [picker.rs](src/picker.rs) | Единственный экземпляр приложения, размещение, перевод координат рамки в пиксели монитора. |
-| [frames.rs](src/frames.rs), [unix_frames.rs](src/unix_frames.rs), [capture.rs](src/capture.rs) | Windows Graphics Capture и Direct3D 11, X11 или ScreenCaptureKit. При поиске исключается сам виджет. Для подтверждения нужны два стабильных кадра. |
+| [frames.rs](src/frames.rs), [unix_frames.rs](src/unix_frames.rs), [capture.rs](src/capture.rs) | Windows Graphics Capture с Direct3D 11 или X11. При поиске исключается сам виджет. Для подтверждения нужны два стабильных кадра. |
 | [game](crates/game/src/lib.rs) | Легальные ходы, история, результат, коррекция очереди, отслеживание одного или двух полуходов и локальный бот. |
 | [engine](crates/engine/README.md) | Отдельный процесс Stockfish, UCI, оценка и прогноз за белых. Смена позиции вытесняет старый запрос. |
 | [vision](crates/vision/README.md) | Пересечения сетки, локальные шаблоны, классификация 64 клеток через ONNX, подсветка и ориентация. |
