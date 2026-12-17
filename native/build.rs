@@ -69,7 +69,7 @@ fn main() {
     build_info();
     light_wordmark();
     #[cfg(windows)]
-    {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=assets/gazchess.rc");
         println!("cargo:rerun-if-changed=assets/gazchess.ico");
         embed_resource::compile(
