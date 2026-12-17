@@ -1349,6 +1349,7 @@ impl Render for Workbench {
             })
             .when(self.layout_menu, |d| d.child(self.layout_overlay(cx)))
             .when(self.palette_open(), |d| d.child(self.palette_view(w, cx)))
+            .children(crate::alerts::overlay(cx))
             .child(sizing::edges(self.layout, cx))
     }
 }

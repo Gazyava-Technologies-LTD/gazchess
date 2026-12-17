@@ -159,6 +159,9 @@ pub(crate) fn poll(cx: &mut App) {
         }
     }
     if dirty {
+        if m.job.is_none() && m.note == Some("power.complete") {
+            crate::alerts::post("experience.installed", cx);
+        }
         cx.refresh_windows();
     }
 }

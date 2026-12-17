@@ -443,6 +443,9 @@ pub(crate) fn poll(cx: &mut App) {
         }
     }
     if changed {
+        if state.job.is_none() && state.status == Some("done") {
+            crate::alerts::post("experience.bench", cx);
+        }
         cx.refresh_windows();
     }
 }

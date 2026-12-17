@@ -386,6 +386,9 @@ pub fn reading(
         widget.tentative = turn.unwrap_or(false);
         widget.message.clear();
         if widget.phase != Phase::Live || widget.game.pieces() != pieces {
+            if next.plies() == widget.game.plies() + 1 {
+                crate::audio::movement(&next, cx);
+            }
             widget.game = next;
             widget.phase = Phase::Live;
             widget.refresh();
@@ -516,6 +519,7 @@ pub fn poll(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>)
                 });
             }
             w.minimize_window();
+            cx.defer(crate::alerts::present);
         }
     }
     cx.notify();

@@ -183,6 +183,7 @@ impl Workbench {
             .play
             .start(&self.game, self.side, Instant::now(), cx)
         {
+            crate::audio::emit(crate::audio::Cue::Start, cx);
             self.academy.error = None;
             self.academy.setup = false;
             self.academy.result = None;
@@ -251,11 +252,15 @@ impl Workbench {
         let before = self.game.plies();
         if self.academy.play.tick(&mut self.game, now) {
             if before != self.game.plies() {
+                crate::audio::movement(&self.game, cx);
                 self.academy_changed(cx);
             }
             cx.notify();
         }
         if self.academy.play.finished() && !self.academy.scored {
+            if self.game.outcome().is_none() {
+                crate::audio::emit(crate::audio::Cue::End, cx);
+            }
             self.academy.scored = true;
             self.academy.leaving = false;
             self.academy.promotion = None;
@@ -329,6 +334,7 @@ impl Workbench {
             }
             self.game = next;
         }
+        crate::audio::movement(&self.game, cx);
         self.message.clear();
         if self.layout == Layout::Trainer && self.academy.expanded() {
             self.academy_changed(cx);

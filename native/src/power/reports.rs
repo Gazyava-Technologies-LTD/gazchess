@@ -202,6 +202,9 @@ pub(super) fn poll(cx: &mut App) {
         h.series = None;
         h.revision += 1;
     }
+    if write.is_some() && h.series.is_none() {
+        crate::alerts::post("experience.bench", cx);
+    }
     if let Some((folder, record)) = write {
         let task = cx.background_spawn(async move { save(&folder, &record) });
         cx.spawn(async move |cx| {

@@ -2,7 +2,9 @@
 
 mod about;
 mod academy;
+mod alerts;
 mod art;
+mod audio;
 mod board;
 mod capture;
 mod fen;
@@ -26,6 +28,7 @@ mod study;
 mod tabs;
 mod theme;
 mod theme_store;
+mod tray;
 mod ui;
 mod vision;
 mod vision_benchmark;
@@ -175,6 +178,8 @@ struct Workbench {
     tabs: tabs::Tabs,
     timeline: tabs::Timeline,
     guard: Option<Command>,
+    exit_from_tray: bool,
+    announce_result: bool,
     layout_menu: bool,
     layout_item: usize,
     covered: bool,
@@ -288,6 +293,8 @@ impl Workbench {
             tabs: Default::default(),
             timeline: Default::default(),
             guard: None,
+            exit_from_tray: false,
+            announce_result: false,
             layout_menu: false,
             layout_item: 0,
             covered: false,
@@ -364,6 +371,7 @@ impl Workbench {
         self.selected = None;
         self.dragging = None;
         self.academy.promotion = None;
+        self.announce_result = false;
         self.request += 1;
         self.analysis = Analysis::default();
         if self.layout != Layout::Trainer {
@@ -517,6 +525,11 @@ impl Workbench {
             vision_package::poll(cx);
             vision::poll(self, window, cx);
             recording::poll(cx);
+            alerts::tick(window, cx);
+            if let Some(action) = tray::poll(window, cx) {
+                self.tray_action(action, window, cx);
+                return;
+            }
             vision_benchmark::poll(cx);
         } else {
             self.academy_tick(cx);
@@ -538,12 +551,21 @@ impl Workbench {
             if matches!(self.phase, Phase::Live | Phase::Manual) {
                 self.timeline.record(&self.game, &a);
             }
+            if a.error.is_some() && self.analysis.error.is_none() {
+                alerts::post("experience.engine_error", cx);
+            } else if self.announce_result && a.done {
+                alerts::post("experience.analysed", cx);
+            }
+            if a.done || a.error.is_some() {
+                self.announce_result = false;
+            }
             self.analysis = a;
             cx.notify();
         }
         if self.bot_at.is_some_and(|at| Instant::now() >= at) {
             self.bot_at = None;
             if self.bot_turn() && self.game.bot_move() {
+                audio::movement(&self.game, cx);
                 self.refresh();
                 cx.notify();
             }
@@ -559,6 +581,9 @@ impl Workbench {
                     self.picker = Some((monitor, picker::open(monitor, pixels, cx)));
                 }
                 Event::Lost(msg) => {
+                    if self.phase != Phase::Lost {
+                        alerts::post("experience.lost", cx);
+                    }
                     vision::lost(cx, false, &msg);
                     self.lost(msg)
                 }
@@ -588,6 +613,31 @@ impl Workbench {
         }
     }
 
+    fn tray_action(&mut self, action: tray::Action, w: &mut Window, cx: &mut Context<Self>) {
+        use tray::Action::*;
+        match action {
+            Show => w.activate_window(),
+            New => {
+                if self.phase != Phase::Manual {
+                    self.stop();
+                    vision::reset(cx);
+                }
+                self.resize(Layout::Studio, w);
+                self.change_tab(Command::NewTab, cx);
+            }
+            Train => self.open_trainer(w, cx),
+            OpenPgn => library::open(self, Command::OpenPgn, w, cx),
+            Settings => settings::open(w, cx),
+            About => settings::open_at(w, cx, "about", self.purpose(), false),
+            Updates => settings::open_at(w, cx, "updates", self.purpose(), false),
+            Exit => {
+                self.exit_from_tray = true;
+                self.command(Command::Close, w, cx);
+                self.exit_from_tray = false;
+            }
+        }
+        cx.notify();
+    }
     fn open_trainer(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(t) = self.trainer
             && t.update(cx, |_, w, _| w.activate_window()).is_ok()
@@ -707,6 +757,15 @@ impl Workbench {
                 return;
             }
             Close if self.editor.is_some() => self.editor = None,
+            Close
+                if self.layout != Layout::Trainer
+                    && self.prefs.experience.close_to_tray
+                    && !self.exit_from_tray =>
+            {
+                if !tray::hide(window, cx) {
+                    window.minimize_window();
+                }
+            }
             Close if self.layout != Layout::Trainer && library::hold_exit(cx) => {}
             Close
                 if self.layout != Layout::Trainer
@@ -727,6 +786,10 @@ impl Workbench {
                 window.remove_window();
                 return;
             }
+            Minimize
+                if self.layout != Layout::Trainer
+                    && self.prefs.experience.minimize_to_tray
+                    && tray::hide(window, cx) => {}
             Minimize => window.minimize_window(),
             Compact => {
                 if self.layout == Layout::Compact {
@@ -814,7 +877,10 @@ impl Workbench {
                 self.refresh();
             }
             Analyze if self.phase == Phase::Live => vision::start(self, window, cx, false),
-            Analyze => self.refresh(),
+            Analyze => {
+                self.refresh();
+                self.announce_result = true;
+            }
             Start => vision::start(self, window, cx, false),
             Stop => {
                 self.stop();
@@ -961,6 +1027,9 @@ fn main() {
         power::install(cx);
         study::install(cx);
         library::install(cx);
+        alerts::install(cx);
+        audio::install(cx);
+        tray::install(cx);
         cx.on_app_quit(|cx| {
             let join = gazchess_engine::shutdown();
             cx.background_spawn(async move { join() })

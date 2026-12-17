@@ -1,0 +1,9 @@
+[tray]
+show = "Rādīt GazChess"
+new = "Jauna analīze"
+train = "Sākt treniņu"
+pgn = "Atvērt PGN…"
+settings = "Iestatījumi"
+updates = "Meklēt atjauninājumus"
+about = "Par GazChess"
+exit = "Aizvērt GazChess"

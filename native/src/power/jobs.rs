@@ -193,6 +193,7 @@ fn start(cx: &mut App) {
 fn finish(result: Result<Change, String>, cx: &mut App) {
     let h = cx.global_mut::<Hub>();
     let Some(job) = h.running.take() else { return };
+    let notify = result.is_ok() && matches!(job.action, Action::Install(..) | Action::Add(_));
     h.feedback = Some("power.complete".into());
     h.revision += 1;
     match result {
@@ -243,6 +244,9 @@ fn finish(result: Result<Change, String>, cx: &mut App) {
                 h.failed = Some(job.action.clone());
             }
         }
+    }
+    if notify {
+        crate::alerts::post("experience.installed", cx);
     }
     cx.refresh_windows();
 }

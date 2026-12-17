@@ -271,6 +271,7 @@ pub(crate) fn poll(cx: &mut App) {
     }
     let manager = cx.global_mut::<Manager>();
     let mut refresh = false;
+    let mut installed = false;
     while let Ok(event) = manager.rx.try_recv() {
         match event {
             Done::Load(Ok(p)) => {
@@ -293,6 +294,7 @@ pub(crate) fn poll(cx: &mut App) {
                         } else {
                             manager.library.is_some().then_some("done")
                         };
+                        installed = manager.note == Some("done");
                         manager.library = Some(lib);
                     }
                     Err(key) => manager.note = Some(key),
@@ -300,6 +302,9 @@ pub(crate) fn poll(cx: &mut App) {
             }
         }
         refresh = true;
+    }
+    if installed {
+        crate::alerts::post("experience.installed", cx);
     }
     if refresh {
         cx.refresh_windows();

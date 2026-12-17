@@ -1,0 +1,9 @@
+[tray]
+show = "Відкрити GazChess"
+new = "Новий аналіз"
+train = "Почати тренування"
+pgn = "Відкрити PGN…"
+settings = "Налаштування"
+updates = "Перевірити оновлення"
+about = "Про програму"
+exit = "Вийти з GazChess"

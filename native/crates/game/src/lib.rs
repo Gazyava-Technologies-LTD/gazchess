@@ -149,6 +149,13 @@ impl Game {
         Some(message.into())
     }
 
+    pub fn last_was_capture(&self) -> bool {
+        self.history.last().is_some_and(|(_, m)| m.is_capture())
+    }
+    pub fn last_was_castle(&self) -> bool {
+        self.history.last().is_some_and(|(_, m)| m.is_castle())
+    }
+
     pub fn last_move(&self) -> Option<(usize, usize)> {
         self.history
             .last()

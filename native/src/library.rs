@@ -407,6 +407,9 @@ impl Library {
             }
         }
         if self.review.poll() {
+            if self.review.complete() {
+                crate::alerts::post("experience.analysed", cx);
+            }
             self.persist(cx);
             cx.notify();
         }
@@ -470,6 +473,7 @@ impl Library {
                 }
             }
             Event::Saved(game_id) => {
+                crate::alerts::post("experience.saved", cx);
                 self.notice = Some("saved");
                 if let Some(snapshot) = self.pending.take() {
                     self.resume = Some(snapshot.nodes);

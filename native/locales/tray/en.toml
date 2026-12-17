@@ -1,0 +1,9 @@
+[tray]
+show = "Show GazChess"
+new = "New analysis"
+train = "Start training"
+pgn = "Open PGN…"
+settings = "Settings"
+updates = "Check for updates"
+about = "About GazChess"
+exit = "Quit GazChess"

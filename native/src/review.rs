@@ -103,6 +103,9 @@ impl Review {
     pub(crate) fn busy(&self) -> bool {
         self.engine.is_some()
     }
+    pub(crate) fn complete(&self) -> bool {
+        self.report.as_ref().is_some_and(|r| r.data.complete())
+    }
     pub(crate) fn available(&self) -> bool {
         self.report.is_some()
     }
