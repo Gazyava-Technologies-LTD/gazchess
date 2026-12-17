@@ -84,6 +84,12 @@ impl Game {
         Fen::from_position(&self.state.confirmed(), EnPassantMode::Legal).to_string()
     }
 
+    /// PGN's FEN tag retains the target after a double push even if there is
+    /// no legal capture. Search and repetition keys continue to use fen().
+    pub fn pgn_fen(&self) -> String {
+        Fen::from_position(&self.state.confirmed(), EnPassantMode::Always).to_string()
+    }
+
     pub fn pieces(&self) -> [char; 64] {
         let mut pieces = ['.'; 64];
         for (square, piece) in self.state.chess.board() {

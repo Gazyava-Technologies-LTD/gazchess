@@ -14,6 +14,7 @@ const VERSION: i64 = 1;
 macro_rules! settings_fields {
     ($visit:ident, $prefs:ident) => {
         $visit!("general", $prefs, language);
+        $visit!("library", $prefs, autosave);
         $visit!(
             "capture",
             $prefs.capture,
@@ -235,15 +236,15 @@ impl<'a> Source<'a> {
             for (name, value) in &mut prefs.bindings {
                 self.read("bindings", name, value)?;
             }
-            // Before Workbench the reverse tab shortcut was free. A user's
-            // explicit assignment in an older file takes precedence.
-            if self.section("bindings.previous_tab").is_none()
-                && prefs.bindings.iter().any(|(name, key)| {
-                    name != "previous_tab"
-                        && crate::normalize_binding(key).as_deref() == Some("Ctrl+Shift+Tab")
-                })
-            {
-                prefs.bindings.insert("previous_tab".into(), String::new());
+            // New defaults must not claim a key already assigned in an older profile.
+            for (id, default) in [("previous_tab", "Ctrl+Shift+Tab"), ("library", "Ctrl+L")] {
+                if self.section(&format!("bindings.{id}")).is_none()
+                    && prefs.bindings.iter().any(|(name, key)| {
+                        name != id && crate::normalize_binding(key).as_deref() == Some(default)
+                    })
+                {
+                    prefs.bindings.insert(id.into(), String::new());
+                }
             }
         }
         prefs.validate().map_err(|err| {
@@ -311,6 +312,7 @@ pub(crate) fn import(
     let source = Source::parse(path, text)?;
     let has_settings = [
         "general",
+        "library",
         "appearance",
         "board",
         "engine",

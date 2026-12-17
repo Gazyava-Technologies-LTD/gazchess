@@ -112,8 +112,28 @@ impl Game {
 
     /// Apply one explicitly supplied correction and return canonical SAN.
     pub fn record_notation(&mut self, input: &str) -> Option<String> {
+        if self.outcome().is_some() {
+            return None;
+        }
+        self.record_pgn(input)
+    }
+
+    /// Parse an observed, legal move without assuming that either side has
+    /// claimed an optional draw. Interactive sessions still use record_notation.
+    pub fn record_pgn(&mut self, input: &str) -> Option<String> {
         let token = input.trim().as_bytes();
-        if token.len() > 24 || self.outcome().is_some() {
+        if token.len() > 24
+            || self.state.chess.is_insufficient_material()
+            || self.state.chess.halfmoves() >= 150
+            || self
+                .history
+                .iter()
+                .rev()
+                .take(self.state.chess.halfmoves() as usize)
+                .filter(|(past, _)| past.chess == self.state.chess)
+                .nth(3)
+                .is_some()
+        {
             return None;
         }
         let chess = self.state.confirmed();

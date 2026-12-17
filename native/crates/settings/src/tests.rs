@@ -587,3 +587,19 @@ fn blocked_portable_directory_still_allows_export_elsewhere() {
     drop(store);
     root.close().unwrap();
 }
+
+#[test]
+fn library_is_opt_in_and_does_not_override_an_existing_shortcut() {
+    let prefs = Preferences::default();
+    let path = Path::new("settings.toml");
+    assert!(!prefs.autosave);
+    let enabled = format::import(path, "[library]\nautosave=true", &prefs).unwrap();
+    assert!(enabled.autosave);
+    assert_eq!(
+        format::import(path, &format::exchange(&enabled), &prefs).unwrap(),
+        enabled
+    );
+    let legacy = format::import(path, "[bindings]\nsettings='Ctrl+L'", &prefs).unwrap();
+    assert_eq!(legacy.bindings["settings"], "Ctrl+L");
+    assert_eq!(legacy.bindings["library"], "");
+}

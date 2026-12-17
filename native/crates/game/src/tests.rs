@@ -399,3 +399,25 @@ fn stalemate_fifty_moves_and_mate_take_their_correct_results() {
     assert!(mate.undo());
     assert!(mate.outcome().is_none());
 }
+
+#[test]
+fn archived_games_can_pass_a_claim_but_stop_on_automatic_draw() {
+    let mut game = Game::default();
+    for _ in 0..4 {
+        for san in ["Nf3", "Nf6", "Ng1", "Ng8"] {
+            game.record_pgn(san).unwrap();
+        }
+    }
+    assert!(game.record_pgn("e4").is_none());
+    let mut game = Game::from_fen("7k/8/6K1/8/8/8/8/1Q6 w - - 100 70").unwrap();
+    assert!(game.record_notation("Qb2").is_none());
+    assert!(game.record_pgn("Qb2").is_some());
+}
+
+#[test]
+fn archive_preserves_the_original_double_push_square() {
+    let mut game = Game::default();
+    game.record_pgn("e4").unwrap();
+    assert!(game.pgn_fen().contains(" e3 "));
+    assert!(!game.fen().contains(" e3 "));
+}
