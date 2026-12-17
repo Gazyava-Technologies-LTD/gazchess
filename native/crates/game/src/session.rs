@@ -8,7 +8,7 @@ fn square(cell: usize) -> Square {
     Square::new(cell as u32).flip_vertical()
 }
 
-fn read_board(pieces: [char; 64]) -> Option<Board> {
+pub(super) fn read_board(pieces: [char; 64]) -> Option<Board> {
     let mut board = Board::empty();
     for (cell, ch) in pieces.into_iter().enumerate() {
         if ch != '.' {

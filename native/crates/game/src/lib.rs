@@ -1,5 +1,6 @@
 //! Standard chess for GazChess. Cell indices run from a8 to h1 in every API.
 
+mod line;
 mod session;
 #[cfg(test)]
 mod tests;
