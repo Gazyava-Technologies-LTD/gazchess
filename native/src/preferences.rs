@@ -91,17 +91,18 @@ pub fn install(storage: Store, themes: ThemeStore, cx: &mut App) {
     .detach();
 }
 
-fn publish(cx: &mut App) {
-    let next = store(cx).prefs();
-    if next != current(cx) {
+pub(crate) fn publish(cx: &mut App) {
+    let mut next = store(cx).prefs().clone();
+    crate::config_editor::apply_preview(&mut next, cx);
+    if &next != current(cx) {
         if next.language != current(cx).language {
             set_language(&next.language);
         }
-        let reload = crate::art::changed(current(cx), next);
+        let reload = crate::art::changed(current(cx), &next);
         if next.appearance != current(cx).appearance {
             crate::theme::configure(&next.appearance, cx);
         }
-        cx.set_global(Active(next.clone()));
+        cx.set_global(Active(next));
         if reload {
             crate::art::load(cx);
         }
@@ -115,9 +116,10 @@ pub fn operation(cx: &mut App, f: impl FnOnce(&mut Store)) {
 }
 
 pub fn edit(cx: &mut App, change: impl FnOnce(&mut Preferences)) {
-    let mut next = current(cx).clone();
+    // Saving a separate UI change must never persist an editor preview.
+    let mut next = store(cx).prefs().clone();
     change(&mut next);
-    if &next != current(cx) {
+    if &next != store(cx).prefs() {
         operation(cx, |s| s.change(next));
     }
 }

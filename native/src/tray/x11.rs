@@ -41,6 +41,19 @@ fn atom(c: &RustConnection, name: &[u8]) -> Option<u32> {
         .ok()
         .map(|r| r.atom)
 }
+fn focus_popup(w: &Window) -> bool {
+    let (Some(win), Ok(c)) = (xid(w), platform::connect()) else {
+        return false;
+    };
+    c.set_input_focus(
+        x11rb::protocol::xproto::InputFocus::PARENT,
+        win,
+        CURRENT_TIME,
+    )
+    .ok()
+    .and_then(|r| r.check().ok())
+    .is_some()
+}
 
 pub(super) struct Icon {
     c: RustConnection,
@@ -49,6 +62,8 @@ pub(super) struct Icon {
     main: u32,
     icon: u32,
     owner: u32,
+    selection: u32,
+    last_check: Instant,
     gc: u32,
     pending: Option<Instant>,
     chosen: Receiver<Action>,
@@ -128,6 +143,8 @@ impl Icon {
             screen,
             scale: w.scale_factor(),
             owner,
+            selection: tray,
+            last_check: Instant::now(),
             pending: Some(Instant::now()),
             chosen,
             send,
@@ -192,6 +209,22 @@ impl Icon {
         if redraw {
             self.draw()?;
         }
+        // A panel can relinquish its tray selection without destroying
+        // the embedded window. Avoid leaving the user with no way back.
+        if self.last_check.elapsed() >= Duration::from_secs(2) {
+            self.last_check = Instant::now();
+            if self
+                .c
+                .get_selection_owner(self.selection)
+                .ok()?
+                .reply()
+                .ok()?
+                .owner
+                != self.owner
+            {
+                return None;
+            }
+        }
         if let Some(start) = self.pending {
             if start.elapsed() > Duration::from_secs(2) {
                 return None;
@@ -224,10 +257,9 @@ impl Icon {
             .ok()
             .and_then(|c| c.check().ok())
             .is_none()
+            && let Ok(c) = platform::connect()
         {
-            if let Ok(c) = platform::connect() {
-                let _ = c.map_window(self.main).map(|cookie| cookie.check());
-            }
+            let _ = c.map_window(self.main).map(|cookie| cookie.check());
         }
         let _ = self.c.configure_window(
             self.main,
@@ -242,7 +274,11 @@ pub(super) fn desktop(w: &Window) {
     let (Some(win), Ok(c)) = (xid(w), platform::connect()) else {
         return;
     };
-    let mut hints = WmHints::new();
+    let mut hints = WmHints::get(&c, win)
+        .ok()
+        .and_then(|r| r.reply().ok())
+        .flatten()
+        .unwrap_or_default();
     hints.input = Some(false);
     let _ = hints.set(&c, win);
     if let (Some(kind), Some(notification)) = (
@@ -257,8 +293,11 @@ pub(super) fn desktop(w: &Window) {
             &[notification],
         );
     }
-    let _ = c.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
-    let _ = c.flush();
+    if let Ok(cookie) =
+        c.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE))
+    {
+        let _ = cookie.check();
+    }
     platform::pin(w, true);
 }
 

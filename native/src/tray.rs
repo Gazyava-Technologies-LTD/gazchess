@@ -49,6 +49,7 @@ pub(crate) fn hide(w: &mut Window, cx: &mut App) -> bool {
 }
 
 pub(crate) fn poll(w: &mut Window, cx: &mut App) -> Option<Action> {
+    cx.global::<State>().0.as_ref()?;
     // Menu creation may require access to the App, so keep the tray out
     // of the global borrow for the duration of native event dispatch.
     let mut icon = cx.global_mut::<State>().0.take()?;

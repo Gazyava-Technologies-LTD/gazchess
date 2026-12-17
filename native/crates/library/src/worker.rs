@@ -203,6 +203,9 @@ fn execute(db: &mut Connection, job: &Job, request: Request) -> Result<Event, Er
         Trash(id, yes) => {
             affected(tx.execute("UPDATE games SET trash=?1 WHERE id=?2", params![yes, id])?)?;
         }
+        TrashAll => {
+            tx.execute("UPDATE games SET trash=1 WHERE trash=0", [])?;
+        }
         Purge(id) => {
             affected(tx.execute("DELETE FROM games WHERE id=?1 AND trash=1", [id])?)?;
         }

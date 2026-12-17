@@ -7,6 +7,7 @@ mod art;
 mod audio;
 mod board;
 mod capture;
+mod config_editor;
 mod fen;
 #[cfg_attr(target_os = "linux", path = "unix_frames.rs")]
 mod frames;
@@ -30,6 +31,7 @@ mod theme;
 mod theme_store;
 mod tray;
 mod ui;
+mod updates;
 mod vision;
 mod vision_benchmark;
 mod vision_package;
@@ -525,6 +527,9 @@ impl Workbench {
             vision_package::poll(cx);
             vision::poll(self, window, cx);
             recording::poll(cx);
+            if let Some(message) = updates::poll(cx) {
+                alerts::send(message, cx);
+            }
             alerts::tick(window, cx);
             if let Some(action) = tray::poll(window, cx) {
                 self.tray_action(action, window, cx);
@@ -629,7 +634,10 @@ impl Workbench {
             OpenPgn => library::open(self, Command::OpenPgn, w, cx),
             Settings => settings::open(w, cx),
             About => settings::open_at(w, cx, "about", self.purpose(), false),
-            Updates => settings::open_at(w, cx, "updates", self.purpose(), false),
+            Updates => {
+                updates::check(cx);
+                settings::open_at(w, cx, "updates", self.purpose(), false);
+            }
             Exit => {
                 self.exit_from_tray = true;
                 self.command(Command::Close, w, cx);
@@ -766,7 +774,9 @@ impl Workbench {
                     window.minimize_window();
                 }
             }
-            Close if self.layout != Layout::Trainer && library::hold_exit(cx) => {}
+            Close
+                if self.layout != Layout::Trainer
+                    && (config_editor::hold_exit(cx) || library::hold_exit(cx)) => {}
             Close
                 if self.layout != Layout::Trainer
                     && (0..self.tab_count()).any(|i| self.tab_dirty(i)) =>
@@ -994,6 +1004,38 @@ impl Workbench {
     }
 }
 
+pub(crate) fn request_update_exit(cx: &mut App) -> bool {
+    if config_editor::hold_exit(cx)
+        || library::hold_exit(cx)
+        || power::hub(cx).running.is_some()
+        || power::hub(cx).series.is_some()
+        || vision::busy(cx)
+        || recording::busy(cx)
+        || vision_benchmark::busy(cx)
+    {
+        return false;
+    }
+    if cx
+        .windows()
+        .iter()
+        .filter_map(|h| h.downcast::<Workbench>())
+        .any(|h| {
+            h.read_with(cx, |v, _| {
+                v.guard.is_some()
+                    || v.phase != Phase::Manual
+                    || v.editor.is_some()
+                    || v.timelines().any(|t| t.dirty)
+                    || (v.academy.playing() && v.academy.result().is_none())
+            })
+            .unwrap_or(true)
+        })
+    {
+        return false;
+    }
+    cx.defer(|cx| cx.quit());
+    true
+}
+
 fn main() {
     let start = Instant::now();
     let mode = std::env::args().nth(1);
@@ -1030,6 +1072,7 @@ fn main() {
         alerts::install(cx);
         audio::install(cx);
         tray::install(cx);
+        updates::install(cx, smoke);
         cx.on_app_quit(|cx| {
             let join = gazchess_engine::shutdown();
             cx.background_spawn(async move { join() })
@@ -1062,4 +1105,8 @@ fn main() {
         })
         .detach();
     });
+    if let Some(restart) = updates::after_exit() {
+        drop(_instance);
+        restart();
+    }
 }

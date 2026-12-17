@@ -13,7 +13,7 @@ use crate::{
     preferences, review, study,
     theme::{self, scaled as px},
 };
-pub(crate) use bridge::{Intent, hold_exit, install, open, pump, save_vision};
+pub(crate) use bridge::{Intent, clear_history, hold_exit, install, open, pump, save_vision};
 use gazchess_i18n::tr;
 use gazchess_library::{
     self as db, Event, Filter, Id, Page, PreviewRow, Request, Row, Section, Source,

@@ -100,6 +100,7 @@ pub enum Request {
     },
     Favorite(Id, bool),
     Trash(Id, bool),
+    TrashAll,
     Purge(Id),
     Tags(Id, Vec<String>),
     Collect(Id, String, bool),

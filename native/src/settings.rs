@@ -13,6 +13,7 @@ use gpui::{prelude::*, *};
 pub(crate) mod catalog;
 mod color;
 mod compare;
+mod desktop;
 mod engines;
 mod window;
 use crate::power;
@@ -30,6 +31,7 @@ const SECTIONS: &[&str] = &[
     "vision_benchmark",
     "widget",
     "keybinds",
+    "updates",
     "about",
 ];
 const LANGS: &[(&str, &str)] = &[
@@ -52,6 +54,8 @@ fn matches(query: &str, key: &str) -> bool {
 }
 fn includes(query: &str, section: &str) -> bool {
     if matches(query, section)
+        || (section == "updates" && crate::updates::searchable(query))
+        || desktop::searchable(query, section)
         || display::searchable(query, section)
         || engines::searchable(query, section)
         || window::searchable(query, section)
@@ -174,6 +178,8 @@ pub(crate) enum Control {
     Apply,
     Cancel,
     Folder,
+    Editor,
+    Desktop(desktop::OptionKey),
     Import,
     Export,
     Reload,
@@ -192,7 +198,10 @@ enum Pending {
 fn reset(p: &mut Preferences, section: &str) {
     let d = Preferences::default();
     match section {
-        "general" => p.language = d.language,
+        "general" => {
+            p.language = d.language;
+            desktop::reset_general(p);
+        }
         "appearance" => {
             p.theme = d.theme;
             p.appearance = d.appearance;
@@ -201,6 +210,8 @@ fn reset(p: &mut Preferences, section: &str) {
         "capture" => p.capture = d.capture,
         "widget" => {
             p.always_on_top = d.always_on_top;
+            p.experience.close_to_tray = false;
+            p.experience.minimize_to_tray = false;
             p.remember_position = d.remember_position;
             p.remember_sizes = d.remember_sizes;
             p.snap_distance = d.snap_distance;
@@ -228,6 +239,7 @@ fn conflict(p: &Preferences, action: &str, key: &str) -> Option<String> {
 
 pub(crate) struct Settings {
     search: FocusHandle,
+    cleanup: Option<bool>,
     section: &'static str,
     query: String,
     recording: Option<&'static str>,
@@ -276,6 +288,7 @@ impl Settings {
         Self {
             search,
             section: "general",
+            cleanup: None,
             query: String::new(),
             recording: None,
             pending: None,
@@ -301,6 +314,7 @@ impl Settings {
         }
         self.fonts.dismiss();
         self.section = section;
+        self.cleanup = None;
         if section == "capture" {
             crate::vision::refresh_sources(cx);
         }
@@ -353,6 +367,8 @@ impl Settings {
                 self.query.clear();
                 self.search.focus(w, cx);
             }
+            Desktop(cmd) => desktop::apply(self, cmd, cx),
+            Editor => crate::config_editor::open(w, cx),
             Section(section) => self.select(section, cx),
             Language(lang) => edit(cx, |p| p.language = lang.into()),
             Theme(name) => edit(cx, |p| p.theme = name.into()),
@@ -449,6 +465,9 @@ impl Settings {
                     self.invalid = true;
                 }
             }
+        } else if key == "escape" && self.cleanup.is_some() {
+            self.cleanup = None;
+            cx.notify();
         } else if key == "escape" && self.confirmation_action.is_some() {
             self.confirmation_action = None;
             cx.notify();
@@ -631,6 +650,7 @@ fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
     changes.extend(display::differences(a, b));
     changes.extend(engines::differences(a, b));
     changes.extend(window::differences(a, b));
+    changes.extend(desktop::differences(a, b));
     changes
 }
 
@@ -705,6 +725,10 @@ impl Settings {
                             .child(button(Control::Export, false, cx).child(label("export")))
                             .child(button(Control::Reload, false, cx).child(label("reload"))),
                     );
+                d = d.child(
+                    row().child(button(Control::Editor, false, cx).child(tr("experience.config"))),
+                );
+                d = d.child(desktop::general(self.cleanup, cx));
                 if let Some(path) = store(cx).exported() {
                     d = d.child(small(t).child(format!(
                         "{} · {}",
@@ -740,7 +764,7 @@ impl Settings {
                         );
                     }
                 }
-                d = d.child(self.window_settings(cx));
+                d = d.child(self.window_settings(cx)).child(desktop::tray(cx));
             }
             "engine" => {
                 let mut times = row();
@@ -757,6 +781,7 @@ impl Settings {
                     .child(times)
                     .child(self.engines(cx));
             }
+            "updates" => d = d.child(crate::updates::panel(cx)),
             "components" => d = d.child(self.components(cx)),
             "capture" => d = d.child(crate::vision::panel(cx)),
             "recording" => d = d.child(crate::recording::panel(cx)),
@@ -1053,7 +1078,11 @@ impl Render for Settings {
                         self.confirmation_action.is_none()
                             && !matches!(
                                 self.section,
-                                "benchmark" | "components" | "recording" | "vision_benchmark"
+                                "benchmark"
+                                    | "components"
+                                    | "recording"
+                                    | "vision_benchmark"
+                                    | "updates"
                             ),
                         |d| d.child(button(Control::Reset, false, cx).child(label("reset"))),
                     ),
@@ -1081,7 +1110,7 @@ impl Render for Settings {
                 .flex_row()
                 .flex_1()
                 .min_h_0()
-                .child(nav)
+                .child(nav.id("section-nav").overflow_y_scroll())
                 .child(page),
         )
     }

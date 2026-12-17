@@ -472,3 +472,14 @@ fn parallel_editors_cannot_replace_a_newer_revision() {
     assert_eq!(doc, newer);
     assert_eq!(row.source, Source::Training);
 }
+#[test]
+fn clearing_history_retains_every_game_in_the_trash() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(root.path());
+    let id = save(&db, example());
+    ask(&db, Request::TrashAll);
+    assert_eq!(page(&db, Section::All).total, 0);
+    assert_eq!(page(&db, Section::Trash).games[0].id, id);
+    ask(&db, Request::Trash(id, false));
+    assert_eq!(page(&db, Section::All).total, 1);
+}

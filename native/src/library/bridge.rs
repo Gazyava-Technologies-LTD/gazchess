@@ -53,6 +53,7 @@ pub(super) struct Hub {
     pub ack: Vec<(u64, u64, Id, String)>,
     pub train: Option<Game>,
     pub studio: Option<Timeline>,
+    trash: Option<u64>,
     opening: bool,
     trainer_opening: bool,
     automatic: HashMap<u64, (u64, u64, String)>,
@@ -69,6 +70,7 @@ pub(crate) fn install(cx: &mut App) {
         ack: vec![],
         train: None,
         studio: None,
+        trash: None,
         opening: false,
         trainer_opening: false,
         automatic: HashMap::new(),
@@ -86,6 +88,19 @@ fn handle(cx: &App) -> Option<WindowHandle<Library>> {
     cx.windows().iter().find_map(|h| h.downcast::<Library>())
 }
 
+pub(crate) fn clear_history(cx: &mut App) {
+    if preferences::current(cx).autosave
+        || handle(cx).is_some()
+        || !cx.global::<Hub>().automatic.is_empty()
+    {
+        crate::alerts::post("experience.busy", cx);
+        return;
+    }
+    let h = cx.global_mut::<Hub>();
+    if h.trash.is_none() {
+        h.trash = Some(h.db.send(Request::TrashAll));
+    }
+}
 pub(crate) fn hold_exit(cx: &mut App) -> bool {
     handle(cx).is_some_and(|handle| {
         handle
@@ -251,6 +266,20 @@ pub(crate) fn pump(main: &mut Workbench, w: &mut Window, cx: &mut Context<Workbe
     let mut refresh = false;
     while let Some((id, event)) = cx.global::<Hub>().db.poll() {
         let hub = cx.global_mut::<Hub>();
+        if hub.trash == Some(id) {
+            hub.trash = None;
+            hub.db.send(Request::Puzzles);
+            crate::alerts::post(
+                if event.is_ok() {
+                    "experience.cleared"
+                } else {
+                    "library.error"
+                },
+                cx,
+            );
+            refresh = true;
+            continue;
+        }
         if let Some((stamp, rev, hash)) = hub.automatic.remove(&id) {
             if let Ok(Event::Saved(game)) = event {
                 hub.ack.push((stamp, rev, game, hash));

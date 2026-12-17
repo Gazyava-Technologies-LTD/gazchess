@@ -43,10 +43,23 @@ pub(super) fn open(x: i16, y: i16, scale: f32, send: Sender<Action>, cx: &mut Ap
     };
     cx.open_window(options, move |w, cx| {
         platform::topmost(w, Some(bounds));
-        w.activate_window();
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(w, cx);
+            // Override-redirect popups aren't managed by the window manager.
+            // GPUI may draw its first frame before the X server maps it.
+            cx.spawn_in(w, async move |menu, cx| {
+                for _ in 0..15 {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(32))
+                        .await;
+                    let done = menu.update_in(cx, |_, w, _| super::focus_popup(w));
+                    if !matches!(done, Ok(false)) {
+                        break;
+                    }
+                }
+            })
+            .detach();
             cx.observe_window_activation(w, |_, w, _| {
                 if !w.is_window_active() {
                     w.remove_window();

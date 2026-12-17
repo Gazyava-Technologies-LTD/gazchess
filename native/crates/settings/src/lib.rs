@@ -15,7 +15,7 @@ mod tests;
 pub use capture::CaptureSettings;
 pub use engines::{EngineChoice, EngineSettings, ExternalEngine, TASKS, Task};
 pub use geometry::WindowLayout;
-pub use model::{DEFAULT_BINDINGS, Preferences, Experience, Volume, normalize_binding};
+pub use model::{DEFAULT_BINDINGS, Experience, Preferences, Volume, normalize_binding};
 pub use paths::Paths;
 pub use style::{Appearance, ArrowStyle, BoardStyle, FontStyle};
 
