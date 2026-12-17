@@ -1,0 +1,10 @@
+[commands]
+restore = "Return to previous layout"
+time_limit = "The selected engine profile controls analysis time."
+search = "Search commands"
+empty = "No matching commands"
+recent = "Recent"
+unavailable = "Unavailable here"
+stop_first = "Stop capture first"
+tab_layout = "Open Wide or Studio first"
+clear = "Clear selection and drawings"

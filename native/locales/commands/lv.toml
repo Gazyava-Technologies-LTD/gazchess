@@ -1,0 +1,10 @@
+[commands]
+restore = "Atgriezties iepriekšējā izkārtojumā"
+time_limit = "Analīzes laiku nosaka dzinēja profils."
+search = "Meklēt komandu"
+empty = "Nav atbilstošu komandu"
+recent = "Nesenās"
+unavailable = "Šeit nav pieejams"
+stop_first = "Vispirms apturi tveršanu"
+tab_layout = "Vispirms atver plato skatu vai studiju"
+clear = "Notīrīt atlasi un zīmējumus"

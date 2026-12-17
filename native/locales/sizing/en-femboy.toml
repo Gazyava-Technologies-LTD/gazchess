@@ -1,0 +1,7 @@
+[sizing]
+allow_resize = "Unlock Window Resizing"
+hint = "Tug an edge or corner. You can still swap layouts when resizing is locked."
+remember_sizes = "Remember each layout’s size"
+snap_edges = "Snap to screen edges"
+snap_distance = "Snap distance"
+unit = "px"

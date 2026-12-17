@@ -1,0 +1,9 @@
+[workbench]
+tab = "Game"
+start = "Start"
+variation = "Continuation"
+empty = "Play a move to start the graph."
+plies = "Half-moves"
+missing = "No score yet"
+go = "Go to move"
+selected = "Current position"

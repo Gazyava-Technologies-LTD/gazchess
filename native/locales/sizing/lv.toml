@@ -1,0 +1,7 @@
+[sizing]
+allow_resize = "Atļaut mainīt loga izmēru"
+hint = "Velc loga malu vai stūri. Izkārtojumu var pārslēgt arī tad, kad izmērs ir fiksēts."
+remember_sizes = "Atcerēties katra izkārtojuma izmēru"
+snap_edges = "Piesaistīt logu ekrāna malām"
+snap_distance = "Piesaistes attālums"
+unit = "px"

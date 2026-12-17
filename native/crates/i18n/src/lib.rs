@@ -63,6 +63,14 @@ pub fn tr_en(key: &str) -> &'static str {
     lookup(key, 0)
 }
 
+/// All compiled translations for searching a label without changing the
+/// active locale. Every catalog is verified against English at build time.
+pub fn translations(key: &str) -> &'static [&'static str] {
+    MESSAGES
+        .binary_search_by_key(&key, |(name, _)| *name)
+        .map_or(&[], |i| MESSAGES[i].1.as_slice())
+}
+
 /// Substitute once. Braces in user paths, diagnostics or chess notation are data.
 pub fn tr_format(key: &str, values: &[(&str, &str)]) -> String {
     let mut template = tr(key);
