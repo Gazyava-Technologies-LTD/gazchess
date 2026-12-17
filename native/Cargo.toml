@@ -4,13 +4,16 @@ resolver = "3"
 
 [package]
 name = "gazchess"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
 gpui = "0.3.0"
+pgn-reader = "0.29.2"
+shakmaty = "0.30.3"
+fastrand = "2"
 gazchess-game = { path = "crates/game" }
 gazchess-engine = { path = "crates/engine" }
 gazchess-vision = { path = "crates/vision" }

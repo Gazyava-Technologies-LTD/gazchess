@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod about;
+mod academy;
 mod art;
 mod board;
 mod capture;
@@ -19,6 +20,7 @@ mod recording;
 mod settings;
 mod sizing;
 mod smoke;
+mod study;
 mod tabs;
 mod theme;
 mod theme_store;
@@ -155,6 +157,7 @@ struct Workbench {
     tentative: bool,
     message: String,
     editor: Option<FenEditor>,
+    academy: academy::Training,
     trainer: Option<WindowHandle<Workbench>>,
     side: Option<bool>,
     bot_at: Option<Instant>,
@@ -261,6 +264,7 @@ impl Workbench {
             tentative: false,
             message: String::new(),
             editor: None,
+            academy: Default::default(),
             trainer: None,
             side: Some(true),
             bot_at: None,
@@ -323,7 +327,7 @@ impl Workbench {
     fn sync_engine(&mut self, cx: &mut Context<Self>) {
         let h = power::hub(cx);
         self.engine_revision = h.revision;
-        if self.layout == Layout::Trainer {
+        if self.layout == Layout::Trainer && self.academy.mode != academy::Mode::Free {
             return;
         }
         let suspended = h.series.is_some();
@@ -344,12 +348,13 @@ impl Workbench {
     fn refresh(&mut self) {
         self.selected = None;
         self.dragging = None;
+        self.academy.promotion = None;
         self.request += 1;
         self.analysis = Analysis::default();
         if self.layout != Layout::Trainer {
             self.timeline.track(&self.game);
         }
-        if self.layout != Layout::Trainer {
+        if self.layout != Layout::Trainer || self.academy.mode == academy::Mode::Free {
             let target = &self.plans[usize::from(self.phase != Phase::Manual)];
             self.ms = target.ms;
             if self.selected_plan.as_ref() != Some(target) || self.benchmarking {
@@ -387,6 +392,9 @@ impl Workbench {
     }
 
     fn view_flipped(&self) -> bool {
+        if self.academy.expanded() {
+            return self.flipped;
+        }
         match self.prefs.board.orientation.as_str() {
             "white" => false,
             "black" => true,
@@ -395,22 +403,30 @@ impl Workbench {
     }
 
     fn bot_turn(&self) -> bool {
-        self.layout == Layout::Trainer && self.side.is_some_and(|s| s != self.game.white_turn())
+        self.layout == Layout::Trainer
+            && !self.academy.expanded()
+            && self.side.is_some_and(|s| s != self.game.white_turn())
     }
 
     fn can_move(&self) -> bool {
-        self.phase == Phase::Manual && self.editor.is_none() && !self.bot_turn() && !self.covered
+        self.phase == Phase::Manual
+            && self.editor.is_none()
+            && !self.bot_turn()
+            && !self.covered
+            && self.academy.allows(&self.game)
     }
 
-    fn press(&mut self, i: usize) {
+    fn press(&mut self, i: usize, cx: &mut Context<Self>) {
         if !self.can_move() {
             return;
         }
+        if self.academy.mode == academy::Mode::Editor {
+            self.academy.tools.place(i);
+            return;
+        }
         if let Some(from) = self.selected
-            && self.game.play(from, i)
+            && self.try_move(from, i, None, cx)
         {
-            self.message.clear();
-            self.refresh();
             return;
         }
         self.selected = if self.selected != Some(i) && !self.game.targets(i).is_empty() {
@@ -421,14 +437,12 @@ impl Workbench {
         self.dragging = self.selected;
     }
 
-    fn release(&mut self, i: usize) {
+    fn release(&mut self, i: usize, cx: &mut Context<Self>) {
         if let Some(from) = self.dragging.take()
             && self.can_move()
             && from != i
-            && self.game.play(from, i)
         {
-            self.message.clear();
-            self.refresh();
+            self.try_move(from, i, None, cx);
         }
     }
 
@@ -479,13 +493,16 @@ impl Workbench {
         if self.layout != Layout::Trainer {
             preferences::poll(cx);
             power::poll(cx);
+            study::poll(cx);
             vision_package::poll(cx);
             vision::poll(self, window, cx);
             recording::poll(cx);
             vision_benchmark::poll(cx);
-            if self.engine_revision != power::hub(cx).revision {
-                self.sync_engine(cx);
-            }
+        } else {
+            self.academy_tick(cx);
+        }
+        if self.engine_revision != power::hub(cx).revision {
+            self.sync_engine(cx);
         }
         self.frame.poll(self.layout, window, cx);
         if self.layout != Layout::Trainer {
@@ -584,6 +601,17 @@ impl Workbench {
         platform::pin(window, self.prefs.always_on_top);
     }
 
+    fn accept_fen(&mut self, game: Game, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout == Layout::Trainer {
+            if !self.academy.expanded() {
+                self.enter_academy(window, cx);
+            }
+            self.use_position(game, cx);
+        } else {
+            self.apply_game(game);
+        }
+    }
+
     fn apply_game(&mut self, game: Game) {
         self.marks.clear();
         self.marking = None;
@@ -665,6 +693,14 @@ impl Workbench {
                 }
                 .into()
             }),
+            Reset if self.academy.expanded() => {
+                if self.academy.mode == academy::Mode::Free {
+                    self.game = self.game.at_ply(0).unwrap_or_default();
+                    self.academy_changed(cx);
+                } else {
+                    self.academy_mode(self.academy.mode, cx);
+                }
+            }
             Reset if self.phase == Phase::Manual => {
                 if self.layout == Layout::Trainer {
                     self.waiting_for_start = self.side == Some(false);
@@ -672,6 +708,7 @@ impl Workbench {
                 }
                 self.apply_game(Game::default());
             }
+            Undo if self.academy.expanded() => self.academy_undo(cx),
             Undo if self.layout != Layout::Trainer => self.navigate(PreviousMove),
             Undo if self.phase == Phase::Manual => {
                 if self.game.undo() {
@@ -691,7 +728,7 @@ impl Workbench {
                     Err(e) => self.message = e,
                 }
             }
-            Flip if self.prefs.board.orientation != "auto" => {
+            Flip if !self.academy.expanded() && self.prefs.board.orientation != "auto" => {
                 let current = self.view_flipped();
                 preferences::edit(cx, |p| {
                     p.board.orientation = if current { "white" } else { "black" }.into()
@@ -734,7 +771,7 @@ impl Workbench {
             }
             Apply => {
                 if let Some(game) = self.editor.as_mut().and_then(FenEditor::submit) {
-                    self.apply_game(game);
+                    self.accept_fen(game, window, cx);
                 }
             }
             Cancel if self.editor.is_some() => self.editor = None,
@@ -767,6 +804,18 @@ impl Workbench {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.academy.promotion.is_some() {
+            match k.key.as_str() {
+                "escape" => self.academy.promotion = None,
+                "q" | "r" | "b" | "n" if !event.is_held => {
+                    self.choose_promotion(k.key.as_bytes()[0] as char, cx)
+                }
+                _ => {}
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.palette_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -782,7 +831,7 @@ impl Workbench {
         if let Some(editor) = self.editor.as_mut() {
             if let Some(result) = editor.key(event, cx) {
                 if let Ok(game) = result {
-                    self.apply_game(game);
+                    self.accept_fen(game, window, cx);
                 } else {
                     self.editor = None;
                 }
@@ -841,6 +890,7 @@ fn main() {
     gpui_platform::application().run(move |cx| {
         preferences::install(store, themes, cx);
         power::install(cx);
+        study::install(cx);
         cx.on_app_quit(|cx| {
             let join = gazchess_engine::shutdown();
             cx.background_spawn(async move { join() })

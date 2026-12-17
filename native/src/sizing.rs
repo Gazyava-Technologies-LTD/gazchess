@@ -149,6 +149,7 @@ pub(crate) fn configure(o: &mut WindowOptions, layout: Layout, cx: &App) {
 }
 
 pub(crate) struct Frame {
+    academy: bool,
     layout: Layout,
     policy: Policy,
     sizes: HashMap<Layout, (u16, u16)>,
@@ -173,6 +174,7 @@ impl Frame {
     pub(crate) fn new(layout: Layout, window: &mut Window, cx: &mut Context<Workbench>) -> Self {
         let policy = Policy::new(preferences::current(cx));
         let mut frame = Self {
+            academy: false,
             layout,
             policy,
             sizes: Self::sizes(cx),
@@ -204,7 +206,7 @@ impl Frame {
 
     fn apply(&mut self, w: &mut Window, wanted: Size<Pixels>) {
         let min = self.policy.minimum(self.layout);
-        let work = if self.layout == Layout::Trainer {
+        let work = if self.layout == Layout::Trainer && !self.academy {
             None
         } else {
             self.work
@@ -226,9 +228,18 @@ impl Frame {
         self.settle = Instant::now() + Duration::from_millis(100);
     }
 
+    pub(crate) fn academy(&mut self, open: bool, w: &mut Window) {
+        self.academy = open;
+        self.switch(Layout::Trainer, w);
+    }
+
     pub(crate) fn switch(&mut self, layout: Layout, w: &mut Window) {
         self.layout = layout;
-        let target = self.policy.target(layout, self.sizes.get(&layout).copied());
+        let target = if layout == Layout::Trainer && self.academy {
+            size(scaled(944.), scaled(660.))
+        } else {
+            self.policy.target(layout, self.sizes.get(&layout).copied())
+        };
         self.apply(w, target);
     }
 

@@ -145,8 +145,8 @@ fn action(view: View, cx: &mut AsyncApp, cmd: Command) {
 fn play(view: View, cx: &mut AsyncApp, uci: &str) -> Result<(), String> {
     let (a, b) = board::arrow(uci).unwrap();
     view.update(cx, |s, _, cx| {
-        s.press(a);
-        s.release(b);
+        s.press(a, cx);
+        s.release(b, cx);
         cx.notify();
         if s.game.last_move() == Some((a, b)) {
             Ok(())
@@ -608,7 +608,144 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     log.record(
         "seven layouts, palette, independent positions and analysis, undo/redo and Compact return",
     );
+    academy_round_trip(trainer, cx).await?;
+    log.record("eight Academy modes, mate, PGN round trip, replay to match, underpromotion, branches and bot undo");
     log.record(&main.read_with(cx, |s, _| s.game.fen()).unwrap());
+    Ok(())
+}
+
+async fn academy_round_trip(view: View, cx: &mut AsyncApp) -> Result<(), String> {
+    use academy::Mode;
+    use study::Kind;
+    let go = |mode: Mode, cx: &mut AsyncApp| {
+        view.update(cx, |v, _, cx| v.academy_mode(mode, cx))
+            .unwrap()
+    };
+    let start = |cx: &mut AsyncApp| view.update(cx, |v, _, cx| v.start_match(cx)).unwrap();
+    view.update(cx, |v, w, cx| v.enter_academy(w, cx)).unwrap();
+    wait(view, cx, |v| {
+        v.academy.mode == Mode::Home && v.bot_at.is_none()
+    })
+    .await?;
+    go(Mode::Local, cx);
+    start(cx);
+    play(view, cx, "e2e4")?;
+    action(view, cx, Command::Undo);
+    check_fen(view, cx, &Game::default().fen())?;
+    for m in ["f2f3", "e7e5", "g2g4", "d8h4"] {
+        play(view, cx, m)?;
+    }
+    wait(view, cx, |v| {
+        v.academy.play.finished() && v.academy.result() == Some("0-1")
+    })
+    .await?;
+    let (game, result) = view
+        .read_with(cx, |v, _| (v.game.clone(), v.academy.result()))
+        .unwrap();
+    let recovered = cx
+        .background_spawn(async move { academy::tools::round_trip(&game, result) })
+        .await?;
+    let selected = recovered.at_ply(3).ok_or("lost PGN history")?;
+    let expected = selected.fen();
+    view.update(cx, |v, _, cx| {
+        v.game = recovered;
+        v.academy_mode(Mode::Replay, cx);
+    })
+    .unwrap();
+    check_fen(view, cx, &Game::default().fen())?;
+    view.update(cx, |v, _, cx| v.use_position(selected, cx))
+        .unwrap();
+    check_fen(view, cx, &expected)?;
+    view.update(cx, |v, _, cx| {
+        v.select_side(Some(false));
+        v.start_match(cx);
+        v.press(3, cx);
+        v.press(39, cx);
+    })
+    .unwrap();
+    wait(view, cx, |v| {
+        v.academy.result() == Some("0-1") && v.game.plies() == 1
+    })
+    .await?;
+    go(Mode::Editor, cx);
+    wait(view, cx, |v| v.academy.tools.pieces() == v.game.pieces()).await?;
+    action(view, cx, Command::Fen);
+    for c in "bad".chars() {
+        press_key(view, cx, &c.to_string(), false);
+    }
+    press_key(view, cx, "enter", false);
+    wait(view, cx, |v| v.editor.is_some() && v.game.plies() == 1).await?;
+    press_key(view, cx, "escape", false);
+    action(view, cx, Command::Fen);
+    for c in "7k/P7/8/8/8/8/8/7K w - - 0 1".chars() {
+        press_key(view, cx, &c.to_string(), false);
+    }
+    press_key(view, cx, "enter", false);
+    start(cx);
+    view.update(cx, |v, _, cx| {
+        v.press(8, cx);
+        v.release(0, cx);
+    })
+    .unwrap();
+    wait(view, cx, |v| {
+        v.academy.promotion == Some((8, 0)) && v.game.plies() == 0
+    })
+    .await?;
+    press_key(view, cx, "n", false);
+    wait(view, cx, |v| {
+        v.game.pieces()[0] == 'N' && v.academy.result() == Some("1/2-1/2")
+    })
+    .await?;
+    view.update(cx, |v, _, cx| v.use_position(Game::default(), cx))
+        .unwrap();
+    go(Mode::Free, cx);
+    play(view, cx, "e2e4")?;
+    play(view, cx, "e7e5")?;
+    action(view, cx, Command::Undo);
+    play(view, cx, "c7c5")?;
+    wait(view, cx, |v| {
+        v.academy.lines.len() == 2 && v.analysis.id == v.request && !v.analysis.best.is_empty()
+    })
+    .await?;
+    let until = Instant::now() + Duration::from_secs(8);
+    while !cx.update(|cx| study::ready(cx)) {
+        if Instant::now() >= until {
+            return Err("Academy data unavailable".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(32))
+            .await;
+    }
+    go(Mode::Study(Kind::Puzzle), cx);
+    wait(view, cx, |v| {
+        v.academy.study.can_move() && v.engine.is_none()
+    })
+    .await?;
+    let before = view.read_with(cx, |v, _| v.game.fen()).unwrap();
+    view.update(cx, |v, _, cx| {
+        v.press(57, cx);
+        v.release(49, cx);
+    })
+    .unwrap();
+    check_fen(view, cx, &before)?;
+    play(view, cx, "b1b8")?;
+    wait(view, cx, |v| !v.academy.study.can_move()).await?;
+    go(Mode::Study(Kind::Opening), cx);
+    wait(view, cx, |v| v.academy.study.can_move()).await?;
+    play(view, cx, "e2e4")?;
+    play(view, cx, "e7e5")?;
+    go(Mode::Study(Kind::Endgame), cx);
+    wait(view, cx, |v| {
+        v.academy.playing() && v.academy.error.is_none()
+    })
+    .await?;
+    go(Mode::Bot, cx);
+    start(cx);
+    play(view, cx, "d2d4")?;
+    wait(view, cx, |v| v.game.plies() == 2).await?;
+    action(view, cx, Command::Undo);
+    check_fen(view, cx, &Game::default().fen())?;
+    go(Mode::Home, cx);
     Ok(())
 }
 

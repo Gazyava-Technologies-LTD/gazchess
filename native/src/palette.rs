@@ -145,6 +145,23 @@ impl Availability {
 
 impl Workbench {
     pub(crate) fn unavailable(&self, cmd: Cmd) -> Option<&'static str> {
+        if self.academy.promotion.is_some() && !matches!(cmd, Cmd::Close | Cmd::Minimize) {
+            return Some("commands.unavailable");
+        }
+        if self.academy.expanded()
+            && match cmd {
+                Cmd::Undo => !self.academy.can_undo(),
+                Cmd::PlayAs(_) | Cmd::StartBot => true,
+                Cmd::Reset => matches!(
+                    self.academy.mode,
+                    crate::academy::Mode::Home | crate::academy::Mode::Replay
+                ),
+                Cmd::Fen | Cmd::Paste => self.academy.playing() && !self.academy.play.finished(),
+                _ => false,
+            }
+        {
+            return Some("commands.unavailable");
+        }
         Availability {
             layout: self.layout,
             phase: self.phase,

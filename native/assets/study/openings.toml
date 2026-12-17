@@ -1,0 +1,38 @@
+# GazChess Academy / Gazyava Technologies LTD / AGPL-3.0-only
+# Puzzles and endgames are original exercises. For complete sample games,
+# Stockfish 19 played from teacher-selected opening lines at depths 2 and 5,
+# except the explicit repetition drills. Unfinished lines are marked "*".
+id = "openings"
+version = "1.0.0"
+
+[[games]]
+result = "0-1"
+moves = "e2e4 c7c6 d2d4 d7d5 e4e5 c8f5 c2c4 e7e6 c4c5 b7b6 b2b4 a7a5 g2g4 f5e4 f2f3 d8h4 e1e2 a5b4 f3e4 h4g4 g1f3 d5e4 b1d2 e4f3 d2f3 b6c5 h1g1 g4e4 e2f2 c5d4 f1c4 d4d3 c4d3 e4d5 g1g4 a8a2 a1a2 d5a2 f2g3 g8e7 d1d2 a2d2 c1d2 e7d5 g4c4 f8e7 f3g5 h7h5 c4c6 b8c6 h2h3 d5c7 g5e6 c7e6 d3b5 e8g8 b5c6 g7g5 c6a4 f8b8 d2b4 b8b4 g3h2 b4a4 h2g1 a4a1 g1h2 e6d4 h2g2 d4c2 g2h2 e7c5 h2g2 c5d4 g2f3 d4e5 f3e2 c2e1 h3h4 g5g4 e2d2 g4g3 d2e2 g3g2 e2e3 a1a3 e3e4 a3a5 e4e3 g2g1q e3e2 a5a2 e2d1 e1d3"
+
+[[games]]
+result = "1-0"
+moves = "e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g8f6 b1c3 e7e6 c1f4 d7d6 d4b5 e6e5 f4g5 a7a6 b5a3 c8e6 a3c4 a8c8 c3d5 b7b5 g5f6 g7f6 c4e3 f8h6 e3f5 c6d4 f5d4 e5d4 d1d4 e6d5 e4d5 d8e7 e1d1 e8g8 d4g4 h6g7 f1d3 e7e5 c2c3 e5d5 g4h3 h7h6 h3f5 d5f5 d3f5 c8c4 f5d3 c4c5 h1e1 c5g5 g2g3 g5h5 h2h4 h5c5 e1e7 f8b8 e7a7 f6f5 a2a3 c5c6 d3f5 d6d5 a7d7 d5d4 c3d4 c6c4 d4d5 g7b2 a1a2 b2g7 a2d2 b5b4 a3b4 g7c3 d2c2 c4d4 d1e2 c3b4 e2f3 b4a5 c2c6 b8b6 c6c8 g8g7 f5e6 g7g6 d7f7 h6h5 f3g2 b6e6 d5e6 d4d8 c8c5 a5d2 f7b7 d2e3 f2e3 g6f6 c5h5 d8d3 g2f3 d3e3 f3f2 e3g3 h5h6 g3g6 h6g6 f6g6 b7f7 g6h6 e6e7 a6a5 e7e8q h6h5 f7g7 h5h6 e8h8"
+
+[[games]]
+result = "0-1"
+moves = "d2d4 d7d5 c2c4 d5c4 e2e4 g8f6 e4e5 f6d5 a2a3 b8c6 f1c4 d5b6 c4a2 d8d4 g1f3 d4d1 e1d1 c8g4 c1e3 c6e5 b1d2 e7e6 h2h3 g4f3 g2f3 e5c6 d1c2 e8c8 a1d1 c6d4 c2b1 f8e7 d1g1 e7f6 d2e4 d4f5 e3g5 b6d7 g1c1 f6g5 e4g5 f5d6 a2e6 f7e6 g5e6 d7b6 c1c7 c8b8 h1d1 h8e8 e6g7 b8c7 b2b3 e8e7 g7e6 e7e6 d1c1 c7d7 f3f4 e6e8 b3b4 e8e4 h3h4 e4f4 f2f3 f4c4 c1c4 d6c4 b1a2 d7c8 f3f4 c8b8 h4h5 b8a8 h5h6 c4d2 f4f5 a8b8 a2b2 b6a4 b2c1 d2b3 c1b1 b3d4 b1a2 b7b5 a2b1 b8b7 b1a2 a4c3 a2b2 c3d1 b2a1 d4f5 a3a4 b5a4 b4b5 f5g3 a1b1 a4a3 b1c2 g3f5 c2b3 f5e3 b3b4 a3a2 b5b6 a2a1q b6a7 d8d4 b4c5 a1c3 c5b5 c3b4"
+
+[[games]]
+result = "1-0"
+moves = "e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 e1g1 f6e4 d2d4 f8e7 f1e1 f7f5 d4d5 c6d4 f3d4 e5d4 b1d2 e8g8 d2e4 f5e4 d1d4 e7h4 c1e3 a7a6 b5f1 d7d6 d4e4 c8f5 e4b4 h4f6 b4b7 f5c2 a1c1 a8b8 b7a6 c2g6 b2b3 b8a8 a6e2 d8d7 h2h3 a8a3 e2d2 f8a8 e1e2 g6h5 g2g4 h5g4 h3g4 d7g4 f1g2 a3a2 d2a2 a8a2 e2a2 f6d4 a2a8 g8f7 a8a4 c7c5 d5c6 d6d5 a4d4 g4e4 g2e4 g7g5 e4d3 f7e8 c6c7 e8e7 e3g5 e7f7 c7c8q h7h6 c1c7"
+
+[[games]]
+result = "0-1"
+moves = "e2e4 e7e6 d2d4 d7d5 b1c3 f8b4 e4e5 g8e7 a2a3 b4c3 b2c3 c7c5 a1b1 d8a5 c1d2 b8c6 b1b5 a5c7 b5c5 b7b6 c5b5 c8a6 b5b1 a6f1 e1f1 c6a5 h2h4 a5c4 a3a4 c4d2 d1d2 c7c4 g1e2 c4a4 h1h3 h7h6 h3f3 a8c8 h4h5 e8g8 g2g4 a4a2 b1e1 a7a5 g4g5 g8h7 d2d3 h7h8 g5h6 g7h6 f3f6 e7g8 f6f4 a2a3 e1b1 a5a4 b1b6 a3e7 c3c4 d5c4 d3f3 c8c7 e2c3 a4a3 d4d5 c7a7 d5d6 e7g5 f4c4 a3a2 c3a2 a7a2 c4g4 g5e5 d6d7 g8f6 b6d6 a2a1 f1g2 f6g4 f3f7 e5h2 g2f3 f8f7 f3e4 a1a4 c2c4 h2f4 e4d3 f4d6 d3c2 f7f2 c2b1 d6d1"
+
+[[games]]
+result = "1-0"
+moves = "e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 d2d3 g8f6 b1c3 a7a6 c3d5 f6d5 e4d5 c6e7 f3e5 d7d6 e5f3 b7b5 c4b3 e8g8 e1g1 e7g6 h2h3 a6a5 a2a4 b5b4 d3d4 c5a7 c2c3 b4c3 b2c3 h7h6 f1e1 d8f6 b3c4 a7b6 c4b5 c8f5 a1a2 a8d8 a2e2 f5h3 f3h2 h3c8 d1c2 c8f5 c2a2 f5d7 b5d7 d8d7 h2f1 f6d8 a2b1 d7e7 b1b5 f8e8 f1e3 g6f4 e2d2 e7e4 d2b2 d8g5 b5f1 g5h5 g2g3 f4d5 c1d2 d5f6 g1g2 f6g4 e3g4 e4e1 g4h6 g7h6 d2e1 e8e6 f2f3 h5d5 c3c4 d5d4 b2b5 d4d1 e1f2 d1d2 c4c5 d6c5 f1c4 h6h5 g2f1 e6f6 b5b3 f6e6 b3d3 d2e2 f1g2 e6e3 d3d8 g8g7 c4f4 e3e5 d8d7 e5e7 f4g5 g7f8 d7d5 c5c4 g5h6 f8g8 d5g5"
+
+[[games]]
+result = "1/2-1/2"
+moves = "d2d4 d7d5 c2c4 e7e6 g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8"
+
+[[games]]
+result = "*"
+moves = "e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6"

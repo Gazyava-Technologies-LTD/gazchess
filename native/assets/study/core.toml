@@ -1,0 +1,109 @@
+# GazChess Academy / Gazyava Technologies LTD / AGPL-3.0-only
+# Puzzles and endgames are original exercises. For complete sample games,
+# Stockfish 19 played from teacher-selected opening lines at depths 2 and 5,
+# except the explicit repetition drills. Unfinished lines are marked "*".
+id = "core"
+version = "1.0.0"
+
+[[puzzles]]
+id = "light"
+task = "mate1"
+rating = 650
+fen = "7k/8/6K1/8/8/8/8/1Q6 w - - 0 1"
+lines = ["b1b8"]
+
+[[puzzles]]
+id = "corridor"
+task = "mate1"
+rating = 720
+fen = "4r1k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1"
+lines = ["e8e1"]
+
+[[puzzles]]
+id = "fork"
+task = "fork"
+rating = 900
+fen = "r3k3/7p/8/1N6/8/8/5P2/4K3 w - - 0 1"
+lines = ["b5c7 e8d7 c7a8"]
+
+[[puzzles]]
+id = "pins"
+task = "pin"
+rating = 970
+fen = "4k3/4q3/8/2B5/8/8/8/4R1K1 w - - 0 1"
+lines = ["e1e7","c5e7"]
+
+[[puzzles]]
+id = "escape"
+task = "mate2"
+rating = 1120
+fen = "7k/8/8/5K2/8/8/6Q1/8 w - - 0 1"
+lines = ["f5f6 h8h7 g2g7","f5g6 h8g8 g2a8"]
+
+[[puzzles]]
+id = "draw-away"
+task = "deflect"
+rating = 1280
+fen = "5rk1/5ppp/8/7Q/2B5/8/5PPP/4R1K1 w - - 0 1"
+lines = ["h5f7 f8f7 e1e8"]
+
+[[puzzles]]
+id = "approach"
+task = "mate3"
+rating = 1400
+fen = "7k/8/8/8/3K4/8/6Q1/8 w - - 0 1"
+lines = ["d4e5 h8h7 e5f6 h7h8 g2g7"]
+
+[[puzzles]]
+id = "steps"
+task = "mate4"
+rating = 1620
+fen = "7k/8/8/8/2K5/8/6Q1/8 w - - 0 1"
+lines = ["c4d5 h8h7 d5e6 h7h6 e6f6 h6h5 g2g5","c4d5 h8h7 d5e5 h7h6 e5f6 h6h5 g2g5","c4d4 h8h7 d4e5 h7h6 e5f6 h6h5 g2g5"]
+
+[[endings]]
+name = "rook"
+fen = "7k/8/8/8/3K4/8/8/R7 w - - 0 1"
+win = true
+
+[[endings]]
+name = "hold"
+fen = "8/8/8/8/4k3/4p3/4K3/8 w - - 0 1"
+win = false
+
+[[endings]]
+name = "queen"
+fen = "1q6/8/8/4k3/8/8/8/7K b - - 0 1"
+win = true
+
+[[games]]
+result = "0-1"
+moves = "e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d4 e5d4 c3d4 c5b4 b1d2 d7d5 e4d5 f6d5 e1g1 e8g8 d2e4 c8g4 a2a3 b4e7 c1e3 f8e8 f1e1 d8d7 e3d2 g4f3 d1f3 c6d4 f3h5 c7c6 d2c3 d4e6 g2g3 d5c3 b2c3 g7g6 h5f3 e6g5 e4g5 e7g5 h2h4 g5h6 g1g2 d7f5 f3f5 g6f5 a1b1 b7b5 c4d3 h6f8 e1e8 a8e8 b1b3 a7a5 c3c4 a5a4 b3b1 b5b4 a3b4 f8g7 c4c5 a4a3 d3c4 e8e4 c4a2 e4e2 a2b3 g7d4 g2h3 e2d2 b4b5 c6b5 c5c6 d4b6 b1c1 d2b2 b3d5 b2d2 d5f7 g8f7 c1c3 d2d8 c3b3 d8c8 c6c7 b6c5 b3a3 c8c7 a3b3 b5b4 b3f3 f7e6 f3e3 e6d5 e3f3 d5e5 f3f4 e5e6 f4f3 e6e5 f3f4 c5d4 h3g2 c7c3 f4f3 h7h6 f3e3 d4e3 f2e3 b4b3 g2f3 b3b2 g3g4 b2b1q g4f5 b1f1 f3g4 f1e2 g4h3 c3e3"
+
+[[games]]
+result = "1-0"
+moves = "e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d3 f8c5 b1c3 a7a6 c3d5 f6d5 e4d5 c6e7 f3e5 d7d6 e5f3 b7b5 c4b3 e8g8 e1g1 e7g6 h2h3 a6a5 a2a4 b5b4 d3d4 c5a7 c2c3 b4c3 b2c3 h7h6 f1e1 d8f6 b3c4 a7b6 c4b5 c8f5 a1a2 a8d8 a2e2 f5h3 f3h2 h3c8 d1c2 c8f5 c2a2 f5d7 b5d7 d8d7 h2f1 f6d8 a2b1 d7e7 b1b5 f8e8 f1e3 g6f4 e2d2 e7e4 d2b2 d8g5 b5f1 g5h5 g2g3 f4d5 c1d2 d5f6 g1g2 f6g4 e3g4 e4e1 g4h6 g7h6 d2e1 e8e6 f2f3 h5d5 c3c4 d5d4 b2b5 d4d1 e1f2 d1d2 c4c5 d6c5 f1c4 h6h5 g2f1 e6f6 b5b3 f6e6 b3d3 d2e2 f1g2 e6e3 d3d8 g8g7 c4f4 e3e5 d8d7 e5e7 f4g5 g7f8 d7d5 c5c4 g5h6 f8g8 d5g5"
+
+[[games]]
+result = "0-1"
+moves = "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8c5 a4c6 d7c6 f3e5 f6e4 d1e2 d8h4 e5f3 h4e7 f1e1 c8f5 d2d4 c5d6 g2g4 f5g4 b1d2 f7f5 d2e4 f5e4 e2e4 g4f3 e4e7 d6e7 c1g5 e8c8 e1e7 d8d4 h2h3 d4b4 b2b3 h7h6 e7f7 h6g5 f7f3 g5g4 f3f7 b4e4 h3h4 h8h4 a1d1 b7b5 d1d7 e4e1 g1g2 h4h1 d7c7 c8d8 g2g3 h1g1 g3h4 g1g2 c7a7 d8e8 f7g7 e8f8 g7f7 f8e8 h4g5 g4g3 f2f4 g2e2 g5f6 e2e6 f6f5 e6e7 f7g7 e7a7 g7a7 g3g2 a7a8 e8e7 a8a7 e7d6 c2c4 g2g1r b3b4 b5c4 a7f7 c4c3 f5f6 c3c2 f7b7 c2c1q b7d7 d6d7 f6f5 c1c2 f5f6 c2g6"
+
+[[games]]
+result = "1-0"
+moves = "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 a7a6 c2c4 e7e6 b1c3 g8f6 f1e2 f8e7 c1e3 c8d7 d1d2 b8c6 d4c2 e8g8 e1g1 d8c7 f2f4 c6a5 c2a3 d7c6 d2d4 f8d8 d4b6 c7b6 e3b6 d6d5 c4d5 e6d5 b6a5 d5d4 a5d8 e7c5 g1h1 a8d8 f1d1 d8e8 a3b1 d4c3 b1c3 f6e4 c3e4 e8e4 e2f3 e4e8 f3c6 e8e1 d1e1 b7c6 a2a3 c5f8 g2g4 f7f6 a1d1 a6a5 d1c1 a5a4 c1c3 f8b4 a3b4 h7h6 c3c1 a4a3 e1d1 g8h7 c1b1 a3b2 h1g2 c6c5 b4c5 g7g5 c5c6 h7g7 c6c7 g7g6 f4f5 g6h7 d1d7 h7h8 c7c8q"
+
+[[games]]
+result = "0-1"
+moves = "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 e2e4 f6e4 f1d3 b8c6 c3e4 d5e4 d3e4 c6d4 g1e2 d4e2 d1d8 e8d8 e1e2 c8d7 e4b7 a8b8 b7e4 f7f5 e4c2 d7c6 f2f3 d8e8 b2b3 h7h5 h2h4 e8f7 c1f4 b8c8 a1d1 a7a5 f4d2 f8b4 d2g5 b4e7 e2e3 e7b4 e3e2 g7g6 g5f4 e6e5 f4c1 c8b8 c1d2 h8e8 a2a3 b4a3 d2a5 e5e4 e2f2 e4f3 g2f3 a3c5 f2g3 e8e3 h1f1 b8b7 d1e1 b7a7 e1e3 f5f4 g3g2 f4e3 b3b4 c5d6 c2e4 a7a6 e4c6 a6c6 c4c5 d6f4 f1d1 g6g5 d1d4 e3e2 b4b5 c6c5 h4g5 c5g5 g2f2 f4g3 f2e2 g5e5 e2f1 e5c5 d4b4 h5h4 f1g2 c5c2 g2h3 f7g6 h3g4 g3d6 b4e4 h4h3 g4h3 g6f5 e4e5 d6e5 f3f4 e5f4 a5d2 c2d2 b5b6 d2h2"
+
+[[games]]
+result = "1-0"
+moves = "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 c5d4 c3d4 b8c6 g1f3 c8d7 b1c3 a8c8 h2h4 d8b6 a1b1 g8e7 c1e3 e7f5 f1d3 f5e3 f2e3 c6b4 d3e2 b4c6 e1g1 f8e7 f3g5 c6e5 d4e5 b6e3 g1h1 e7g5 h4g5 e3g5 d1d4 e8g8 h1g1 d7c6 f1f3 f7f6 e5f6 e6e5 d4f2 f8f6 b1f1 d5d4 e2c4 g8h8 c3d5 f6f3 f2f3 c8d8 f3f8 d8f8 f1f8"
+
+[[games]]
+result = "1/2-1/2"
+moves = "e2e4 e7e5 g1f3 b8c6 f3g1 c6b8 g1f3 b8c6 f3g1 c6b8"
+
+[[games]]
+result = "*"
+moves = "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6"

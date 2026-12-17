@@ -1,0 +1,48 @@
+# GazChess Academy / Gazyava Technologies LTD / AGPL-3.0-only
+# Puzzles and endgames are original exercises. For complete sample games,
+# Stockfish 19 played from teacher-selected opening lines at depths 2 and 5,
+# except the explicit repetition drills. Unfinished lines are marked "*".
+id = "tactics"
+version = "1.0.0"
+
+[[puzzles]]
+id = "pair"
+task = "mate1"
+rating = 610
+fen = "6k1/5ppp/8/8/8/8/8/R3R1K1 w - - 0 1"
+lines = ["e1e8","a1a8"]
+
+[[puzzles]]
+id = "dark-fork"
+task = "fork"
+rating = 940
+fen = "4k3/5p2/8/8/1n6/8/7P/R3K3 b - - 0 1"
+lines = ["b4c2 e1d2 c2a1"]
+
+[[puzzles]]
+id = "dark-pin"
+task = "pin"
+rating = 1010
+fen = "4r1k1/8/8/8/2b5/8/4Q3/4K3 b - - 0 1"
+lines = ["e8e2","c4e2"]
+
+[[puzzles]]
+id = "promotion"
+task = "mate2"
+rating = 1100
+fen = "8/1P6/k1K5/8/8/8/8/8 w - - 0 1"
+lines = ["b7b8q a6a5 b8b5"]
+
+[[puzzles]]
+id = "sacrifice"
+task = "deflect"
+rating = 1260
+fen = "5rk1/5ppp/8/8/2B5/5Q2/5PPP/4R1K1 w - - 0 1"
+lines = ["f3f7 f8f7 e1e8"]
+
+[[puzzles]]
+id = "clearance"
+task = "combination"
+rating = 1550
+fen = "3r3k/6pp/8/4N3/2Q5/8/8/5RK1 w - - 0 1"
+lines = ["e5f7 h8g8 f7d8 g8h8 f1f8","e5f7 h8g8 f7h6 g8h8 c4g8 d8g8 h6f7"]

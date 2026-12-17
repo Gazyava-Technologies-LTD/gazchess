@@ -653,7 +653,8 @@ impl Settings {
                     .child(small(t).child(msg("bundled")))
                     .child(small(t).font_family(MONO).child(bytes(stock))),
             )
-            .child(crate::vision_package::panel(cx));
+            .child(crate::vision_package::panel(cx))
+            .child(crate::study::components(cx));
         for pkg in components::catalog() {
             let id = pkg.id;
             let info = hub(cx)

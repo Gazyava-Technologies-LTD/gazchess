@@ -56,6 +56,7 @@ fn includes(query: &str, section: &str) -> bool {
         || engines::searchable(query, section)
         || window::searchable(query, section)
         || (section == "capture" && crate::vision::searchable(query))
+        || (section == "components" && crate::study::searchable(query))
         || (section == "appearance"
             && gazchess_palette::BUILTINS
                 .iter()

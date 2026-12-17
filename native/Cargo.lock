@@ -1653,10 +1653,11 @@ dependencies = [
 
 [[package]]
 name = "gazchess"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "embed-resource",
+ "fastrand",
  "gazchess-components",
  "gazchess-engine",
  "gazchess-game",
@@ -1668,12 +1669,14 @@ dependencies = [
  "gpui_platform",
  "hex",
  "image",
+ "pgn-reader",
  "raw-window-handle",
  "resvg 0.51.0",
  "roxmltree",
  "serde",
  "serde_json",
  "sha2",
+ "shakmaty",
  "sysinfo",
  "tempfile",
  "time",
@@ -3848,6 +3851,17 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "pgn-reader"
+version = "0.29.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fe76207ff5a985677aa23e2abf00bbc688ce6a57fbfa428fad7918900893104"
+dependencies = [
+ "btoi",
+ "memchr",
+ "shakmaty",
+]
 
 [[package]]
 name = "phf"

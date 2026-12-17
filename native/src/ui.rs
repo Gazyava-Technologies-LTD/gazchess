@@ -1,3 +1,4 @@
+mod academy_view;
 mod engine_menu;
 mod work_area;
 use super::*;
@@ -340,6 +341,16 @@ impl Workbench {
                 }
             }
         }
+        if self.academy.mode == academy::Mode::Editor {
+            state.pieces = self.academy.tools.pieces();
+            state.check = None;
+            state.last = None;
+        } else if self.academy.playing()
+            && self.selected.is_none()
+            && let Some((from, to)) = self.academy.play.hint()
+        {
+            state.coach_hint(from, to);
+        }
         state.style = style.clone();
         if !self.prefs.appearance.animations {
             state.style.animation_ms = 0;
@@ -432,19 +443,22 @@ impl Workbench {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |s, _, _, cx| {
-                                    s.press(i);
+                                    s.press(i, cx);
                                     cx.notify();
                                 }),
                             )
                             .on_mouse_up(
                                 MouseButton::Left,
                                 cx.listener(move |s, _, _, cx| {
-                                    s.release(i);
+                                    s.release(i, cx);
                                     cx.notify();
                                 }),
                             )
                     }),
             );
+        }
+        if self.academy.promotion.is_some() {
+            board = board.child(self.promotion_choices(edge, cx));
         }
         if self.covered {
             board = board.child(
@@ -1137,6 +1151,9 @@ impl Workbench {
 
     fn training(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        if self.academy.expanded() {
+            return self.academy_view(w, cx);
+        }
         let mut controls = row(42.).px(px(10.)).gap(px(6.));
         for (side, title) in [
             (Some(true), tr("trainer.white")),
@@ -1169,6 +1186,7 @@ impl Workbench {
             .child(
                 controls
                     .child(space())
+                    .child(self.academy_button(cx))
                     .when(self.waiting_for_start, |d| {
                         d.child(
                             self.button(Cmd::StartBot, tr("trainer.first"), cx)

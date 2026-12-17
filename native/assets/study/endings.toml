@@ -1,0 +1,26 @@
+# GazChess Academy / Gazyava Technologies LTD / AGPL-3.0-only
+# Puzzles and endgames are original exercises. For complete sample games,
+# Stockfish 19 played from teacher-selected opening lines at depths 2 and 5,
+# except the explicit repetition drills. Unfinished lines are marked "*".
+id = "endings"
+version = "1.0.0"
+
+[[endings]]
+name = "promote"
+fen = "8/6k1/8/8/4K3/4P3/8/8 w - - 0 1"
+win = true
+
+[[endings]]
+name = "opposition"
+fen = "8/4k3/4P3/4K3/8/8/8/8 b - - 0 1"
+win = false
+
+[[endings]]
+name = "two_rooks"
+fen = "7k/8/8/8/8/3K4/R7/R7 w - - 0 1"
+win = true
+
+[[endings]]
+name = "bishop"
+fen = "7k/8/8/3K4/8/8/8/1BB5 w - - 0 1"
+win = true
