@@ -100,6 +100,15 @@ impl Game {
         self.state.chess.is_check()
     }
 
+    /// A player unable to deliver mate cannot win on the opponent's flag.
+    pub fn insufficient_material(&self, white: bool) -> bool {
+        self.state.confirmed().has_insufficient_material(if white {
+            Color::White
+        } else {
+            Color::Black
+        })
+    }
+
     pub fn outcome(&self) -> Option<String> {
         let chess = &self.state.chess;
         let message = if chess.is_checkmate() {
@@ -154,6 +163,36 @@ impl Game {
     pub fn play(&mut self, from: usize, to: usize) -> bool {
         let choice = self.manual_moves(from).find(|&(_, target)| target == to);
         let Some((m, _)) = choice else { return false };
+        self.push(m);
+        true
+    }
+
+    pub fn needs_promotion(&self, from: usize, to: usize) -> bool {
+        self.manual_moves(from)
+            .any(|(m, target)| target == to && m.promotion().is_some())
+    }
+
+    /// The caller can preview promotion choices without committing a move or
+    /// switching clocks. Only an explicit, legal promotion changes the game.
+    pub fn promote(&mut self, from: usize, to: usize, piece: char) -> bool {
+        let role = match piece.to_ascii_lowercase() {
+            'q' => Role::Queen,
+            'r' => Role::Rook,
+            'b' => Role::Bishop,
+            'n' => Role::Knight,
+            _ => return false,
+        };
+        if self.outcome().is_some() {
+            return false;
+        }
+        let chess = self.state.confirmed();
+        let Some(m) = chess
+            .legal_moves()
+            .into_iter()
+            .find(|m| m.promotion() == Some(role) && cells(*m, chess.turn()) == (from, to))
+        else {
+            return false;
+        };
         self.push(m);
         true
     }

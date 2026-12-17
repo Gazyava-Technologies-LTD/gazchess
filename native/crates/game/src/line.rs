@@ -42,6 +42,13 @@ impl Game {
                 .take(n)
                 .all(|((_, m), (_, b))| m == b)
     }
+    pub fn uci_line(&self) -> Vec<String> {
+        self.history
+            .iter()
+            .map(|(_, m)| UciMove::from_move(*m, CastlingMode::Standard).to_string())
+            .collect()
+    }
+
     pub fn notation(&self) -> Vec<String> {
         self.history
             .iter()

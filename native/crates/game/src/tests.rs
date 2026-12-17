@@ -347,3 +347,37 @@ fn observed_snapshots_do_not_infer_missing_moves() {
     assert_eq!(game.observe(single, &[], false), Some(false));
     assert!(game.undo());
 }
+
+#[test]
+fn promotion_is_deferred_and_supports_all_four_choices_for_either_side() {
+    for (fen, from, to, upper) in [
+        ("7k/P7/8/8/8/8/8/7K w - - 0 1", 8, 0, true),
+        ("7k/8/8/8/8/8/p7/7K b - - 0 1", 48, 56, false),
+    ] {
+        let mut game = Game::from_fen(fen).unwrap();
+        assert!(game.needs_promotion(from, to));
+        assert!(!game.needs_promotion(from, to + 1));
+        assert!(!game.promote(from, to, 'k'));
+        assert!(!game.promote(from, to + 1, 'n'));
+        assert_eq!(game.fen(), fen);
+        for p in ['q', 'r', 'b', 'n'] {
+            assert!(game.promote(from, to, p));
+            assert_eq!(
+                game.pieces()[to],
+                if upper { p.to_ascii_uppercase() } else { p }
+            );
+            assert!(game.uci_line()[0].ends_with(p));
+            assert!(game.undo());
+            assert_eq!(game.fen(), fen);
+        }
+    }
+}
+
+#[test]
+fn clock_material_and_standard_castling_notation() {
+    let mut game = Game::from_fen("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1").unwrap();
+    assert!(game.insufficient_material(false));
+    assert!(!game.insufficient_material(true));
+    assert!(game.play(60, 62));
+    assert_eq!(game.uci_line(), ["e1g1"]);
+}
