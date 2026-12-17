@@ -910,6 +910,7 @@ impl Settings {
 
 impl Render for Settings {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::measure::settings(self.search.is_focused(w), w, cx);
         let catalog = cx.global_mut::<crate::theme_store::ThemeStore>();
         if let Some(theme) = catalog.preview.take() {
             self.colors = Some(color::ColorEditor::new(theme));
@@ -1067,6 +1068,8 @@ impl Render for Settings {
             nav = nav.child(
                 button(Control::Section(section), active, cx)
                     .h(px(29.))
+                    .px(px(4.))
+                    .gap(px(5.))
                     .justify_start()
                     .border_0()
                     .child(div().h(px(14.)).w(px(2.)).bg(rgb(if active {
@@ -1074,7 +1077,10 @@ impl Render for Settings {
                     } else {
                         t.rule
                     })))
-                    .child(label(section)),
+                    .child(div().flex_1().min_w_0().truncate().child(label(section)))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| crate::ui::Hint(label(section).into())).into()
+                    }),
             );
         }
         let mut page = col().flex_1().min_w_0();

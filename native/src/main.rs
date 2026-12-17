@@ -15,6 +15,7 @@ mod frames;
 mod guide;
 mod layout_editor;
 mod library;
+mod measure;
 mod palette;
 mod picker;
 mod pieces;
@@ -1063,10 +1064,16 @@ fn main() {
         return;
     }
     let smoke = mode.as_deref() == Some("--smoke");
+    let measure = match mode.as_deref() {
+        Some("--measure-ui") => Some(true),
+        Some("--measure-ui-quick") => Some(false),
+        _ => None,
+    };
+    let isolated = smoke || measure.is_some();
     let Some(_instance) = platform::Instance::acquire() else {
         return;
     };
-    let store = if smoke {
+    let store = if isolated {
         gazchess_settings::Store::isolated()
     } else {
         gazchess_settings::Store::open()
@@ -1080,8 +1087,11 @@ fn main() {
         alerts::install(cx);
         audio::install(cx);
         tray::install(cx);
-        updates::install(cx, smoke);
-        guide::install(cx, smoke);
+        updates::install(cx, isolated);
+        guide::install(cx, isolated);
+        if measure.is_some() {
+            measure::install(cx);
+        }
         cx.on_app_quit(|cx| {
             let join = gazchess_engine::shutdown();
             cx.background_spawn(async move { join() })
@@ -1110,6 +1120,8 @@ fn main() {
             });
             if smoke {
                 smoke::run(main, start, cx).await;
+            } else if let Some(full) = measure {
+                measure::run(main, start, full, cx).await;
             }
         })
         .detach();

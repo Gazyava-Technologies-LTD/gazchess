@@ -97,6 +97,7 @@ pub(super) fn general(selection: Option<bool>, cx: &mut Context<Settings>) -> Di
         .child(rule(t))
         .child(
             row()
+                .flex_wrap()
                 .child(msg("notifications"))
                 .child(space())
                 .child(chip(Destination(false), msg("inside"), !desktop, cx))

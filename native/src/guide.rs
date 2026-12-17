@@ -4,7 +4,7 @@ use crate::{
     power, preferences, settings,
     theme::{self, scaled as px},
 };
-use gazchess_i18n::tr;
+use gazchess_i18n::{tr, tr_format};
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -217,6 +217,16 @@ fn msg(key: &str) -> &'static str {
 fn exp(key: &str) -> &'static str {
     tr(&format!("experience.{key}"))
 }
+fn description(key: &str) -> String {
+    if key == "capture" {
+        tr_format(
+            "guide.capture",
+            &[("start", tr("capture.start")), ("stop", tr("capture.stop"))],
+        )
+    } else {
+        msg(key).into()
+    }
+}
 fn link(section: &'static str, cx: &mut Context<Guide>) -> Stateful<Div> {
     button(
         section,
@@ -335,7 +345,7 @@ impl Guide {
                             .child(format!("{} / 5", self.step + 1)),
                     ),
             )
-            .child(div().text_color(rgb(t.subtle)).child(msg(key)));
+            .child(div().text_color(rgb(t.subtle)).child(description(key)));
         let mut actions = row().flex_wrap();
         match key {
             "intro" => {
@@ -439,6 +449,8 @@ impl Guide {
         let t = preferences::theme(cx);
         let mut d = col();
         for (version, key, description) in [
+            ("1.0.0", "changed", msg("narrow").into()),
+            ("1.0.0", "fixed", msg("profiles").into()),
             (
                 "0.10.0",
                 "new",
@@ -653,6 +665,20 @@ pub(crate) async fn smoke(page: Page, cx: &mut AsyncApp) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{Page, VERSION, initial};
+    #[test]
+    fn tour_uses_the_same_session_controls_as_the_widget() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        for language in gazchess_i18n::LANGUAGES {
+            gazchess_i18n::set_language(language);
+            let body = super::description("capture");
+            for key in ["capture.start", "capture.stop"] {
+                assert!(body.contains(super::tr(key)), "{language} {key}");
+            }
+            assert!(!body.contains('{'));
+        }
+        gazchess_i18n::set_language(original);
+    }
     #[test]
     fn first_run_is_distinct_from_upgrades() {
         assert_eq!(initial(None, false), Some(Page::Setup));

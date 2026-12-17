@@ -73,7 +73,7 @@ pub(crate) fn crown(n: f32, scale: f32) -> impl IntoElement {
     .size(px(n))
 }
 
-struct Hint(SharedString);
+pub(crate) struct Hint(pub(crate) SharedString);
 impl Render for Hint {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = preferences::theme(cx);
@@ -185,8 +185,9 @@ impl Workbench {
             .child(icon(path, self.theme.subtle, 14.))
     }
 
-    fn titlebar(&self, scale: f32, cx: &mut Context<Self>) -> Div {
+    fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        let narrow = window.viewport_size().width < px(400.);
         let mode = if self.layout == Layout::Trainer {
             tr("widget.training")
         } else if self.phase == Phase::Manual {
@@ -202,19 +203,35 @@ impl Workbench {
                 row(27.)
                     .flex_1()
                     .pl(px(8.))
-                    .gap(px(7.))
+                    .gap(px(if narrow { 4. } else { 7. }))
                     .window_control_area(WindowControlArea::Drag)
                     .when(cfg!(target_os = "linux"), |d| {
                         d.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                     })
-                    .child(crown(19., scale))
-                    .child(mono("GazChess", 12.))
+                    .child(crown(19., window.scale_factor()))
+                    .child(mono("GazChess", 12.).when(narrow, |d| {
+                        d.text_size(theme::font(1, 12.).1.min(px(12.)))
+                            .flex_shrink_0()
+                    }))
                     .min_w_0()
                     .overflow_hidden()
                     .child(
-                        mono(format!("/ {mode}"), 11.5)
-                            .text_color(rgb(t.subtle))
-                            .truncate(),
+                        mono(
+                            if narrow {
+                                mode.to_owned()
+                            } else {
+                                format!("/ {mode}")
+                            },
+                            11.5,
+                        )
+                        .when(narrow, |d| {
+                            d.text_size(theme::font(1, 11.5).1.min(px(11.5)))
+                        })
+                        .min_w_0()
+                        .text_color(rgb(t.subtle))
+                        .truncate()
+                        .id("widget-mode")
+                        .tooltip(move |_, cx| cx.new(|_| Hint(mode.into())).into()),
                     ),
             )
             .child(self.tool(
@@ -535,6 +552,9 @@ impl Workbench {
         let t = self.theme;
         row(18.)
             .gap(px(7.))
+            .when(self.layout == Layout::Wide, |d| {
+                d.gap(px(3.)).text_size(theme::font(0, 12.).1.min(px(12.)))
+            })
             .text_color(rgb(t.subtle))
             .child(
                 div()
@@ -713,6 +733,10 @@ impl Workbench {
     fn settings(&self, wide: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let live = self.phase == Phase::Live;
+        // Studio can have only 279 px inside its side panel. Reserve the
+        // retry button first, then share the rest between the two selectors.
+        let narrow = !wide && self.layout == Layout::Studio;
+        let spacing = self.prefs.appearance.spacing;
         let mut body = div()
             .flex()
             .items_center()
@@ -720,8 +744,9 @@ impl Workbench {
             .border_color(rgb(t.rule))
             .bg(theme::chrome(&self.prefs.appearance, t.panel, true))
             .h(px(if wide { 114. } else { 56. }))
-            .px(px(12.))
-            .gap(px(self.prefs.appearance.spacing as f32))
+            .px(px(if narrow { 6. } else { 12. }))
+            .gap(px(if narrow { spacing.min(5) } else { spacing } as f32))
+            .when(narrow, |d| d.text_size(theme::font(0, 12.).1.min(px(12.))))
             .justify_between()
             .when(wide, |d| {
                 d.flex_col().items_start().justify_center().child(if live {
@@ -746,12 +771,13 @@ impl Workbench {
                 body = body.child(
                     self.button(cmd, tip, cx)
                         .justify_between()
-                        .px(px(8.))
+                        .px(px(if narrow { 4. } else { 6. }))
                         .bg(rgb(t.editor))
                         .border_1()
                         .border_color(rgb(t.rule))
-                        .w(px(if wide { 151. } else { 134. }))
-                        .child(title)
+                        .when(wide, |d| d.w(px(151.)))
+                        .when(!wide, |d| d.flex_1().min_w_0().max_w(px(151.)))
+                        .child(div().min_w_0().truncate().child(title))
                         .child(icon("M4 6L8 10L12 6", t.subtle, 12.)),
                 );
             }
@@ -775,8 +801,8 @@ impl Workbench {
                     .justify_center()
                     .text_color(rgb(t.accent))
                     .bg(rgb(t.selected))
-                    .child(div().truncate().child(name))
-                    .child(mono(budget, 11.5))
+                    .child(div().min_w_0().truncate().child(name))
+                    .child(mono(budget, 11.5).flex_shrink_0())
                     .id("budget")
                     .cursor_pointer()
                     .on_click(cx.listener(|s, _, w, cx| {
@@ -799,7 +825,7 @@ impl Workbench {
                 );
             }
             body = body
-                .when(!wide, |d| d.child(tr("engine.time")))
+                .when(!wide, |d| d.child(div().min_w_0().child(tr("engine.time"))))
                 .child(segment);
         }
         if wide && !live {
@@ -987,8 +1013,15 @@ impl Workbench {
         }
         if self.phase == Phase::Manual {
             if wide {
+                let brand: SharedString = tr_format(
+                    "widget.brand",
+                    &[("theme", &preferences::theme_name(&self.prefs.theme, cx))],
+                )
+                .into();
                 d = d.child(
                     row(48.)
+                        .min_w_0()
+                        .flex_1()
                         .gap(px(10.))
                         .child(
                             row(42.)
@@ -1002,26 +1035,34 @@ impl Workbench {
                         )
                         .child(
                             col()
+                                .min_w_0()
+                                .flex_1()
                                 .gap(px(4.))
-                                .child(mono(
-                                    tr_format(
-                                        "widget.brand",
-                                        &[(
-                                            "theme",
-                                            &preferences::theme_name(&self.prefs.theme, cx),
-                                        )],
-                                    ),
-                                    14.,
-                                ))
+                                .child(
+                                    mono(brand.clone(), 14.)
+                                        .truncate()
+                                        .id("theme-brand")
+                                        .tooltip(move |_, cx| {
+                                            cx.new(|_| Hint(brand.clone())).into()
+                                        }),
+                                )
                                 .child(label(tr("widget.review")).text_color(rgb(t.subtle))),
                         ),
                 );
             } else if self.layout != Layout::Compact {
                 d = d.child(
                     row(32.)
+                        .min_w_0()
+                        .flex_1()
                         .gap(px(8.))
                         .child(icon(BOARD, t.subtle, 15.))
-                        .child(label(tr("widget.review")).text_color(rgb(t.subtle))),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .line_height(px(16.))
+                                .child(tr("widget.review"))
+                                .text_color(rgb(t.subtle)),
+                        ),
                 );
             } else {
                 d = d
@@ -1246,6 +1287,7 @@ impl Render for Workbench {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.layout != Layout::Trainer {
             crate::developer::frame(w, cx);
+            crate::measure::widget(self.theme.carbon, w, cx);
         }
         let t = self.theme;
         let a = &self.prefs.appearance;
@@ -1345,10 +1387,7 @@ impl Render for Workbench {
                         ),
                 );
         }
-        d = d.child(crate::developer::outline(
-            self.titlebar(w.scale_factor(), cx),
-            cx,
-        ));
+        d = d.child(crate::developer::outline(self.titlebar(w, cx), cx));
         if self.layout == Layout::Trainer {
             return d.child(self.training(w, cx));
         }
