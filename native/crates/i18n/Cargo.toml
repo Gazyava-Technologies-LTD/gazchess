@@ -1,0 +1,15 @@
+[package]
+name = "gazchess-i18n"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+sys-locale = "0.3"
+
+[build-dependencies]
+toml = "1.2"
+
+[dev-dependencies]
+toml = "1.2"

@@ -1,10 +1,10 @@
 [workspace]
-members = ["crates/engine", "crates/game", "crates/vision"]
+members = ["crates/engine", "crates/game", "crates/vision", "crates/settings", "crates/i18n"]
 resolver = "3"
 
 [package]
 name = "gazchess"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
@@ -14,6 +14,9 @@ gpui = "0.3.0"
 gazchess-game = { path = "crates/game" }
 gazchess-engine = { path = "crates/engine" }
 gazchess-vision = { path = "crates/vision" }
+gazchess-settings = { path = "crates/settings" }
+gazchess-i18n = { path = "crates/i18n" }
+ureq = "3"
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 resvg = { version = "0.51", default-features = false }
@@ -32,6 +35,10 @@ windows = { version = "0.62", features = [
   "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture",
   "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_Threading", "Win32_Security"
 ] }
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+time = "0.3"
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"

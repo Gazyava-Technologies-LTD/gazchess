@@ -1,0 +1,329 @@
+//! Persistent preferences, independent of the window system and game state.
+mod disk;
+mod format;
+mod model;
+mod paths;
+
+#[cfg(test)]
+mod tests;
+
+pub use model::{DEFAULT_BINDINGS, Preferences, normalize_binding};
+pub use paths::Paths;
+
+use disk::Disk;
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+enum Request {
+    Save(u64, u64, Preferences),
+    Reload(u64),
+    Position(i32, i32),
+    Import(u64, PathBuf, Preferences),
+    Export(u64, PathBuf, Preferences),
+    Stop,
+}
+
+enum Event {
+    Update(u64, u64, Result<Preferences, String>),
+    Saved(u64, Result<(), String>),
+    Position(Result<(), String>),
+    Preview(u64, Result<Preferences, String>),
+    Exported(u64, Result<PathBuf, String>),
+}
+
+/// The UI owns this snapshot. Only the worker touches files after startup.
+pub struct Store {
+    paths: Paths,
+    prefs: Preferences,
+    position: Option<(i32, i32)>,
+    profile_error: Option<String>,
+    position_error: Option<String>,
+    operation_error: Option<String>,
+    preview: Option<Preferences>,
+    exported: Option<PathBuf>,
+    revision: u64,
+    edit: u64,
+    operation: u64,
+    requests: Sender<Request>,
+    events: Receiver<Event>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Store {
+    pub fn open() -> Self {
+        let paths = std::env::current_exe()
+            .map_err(|e| e.to_string())
+            .and_then(|exe| Paths::discover(&exe));
+        Self::start(paths, None)
+    }
+
+    pub fn isolated() -> Self {
+        match tempfile::tempdir() {
+            Ok(dir) => Self::start(Ok(Paths::unified(dir.path().to_owned(), true)), Some(dir)),
+            Err(e) => Self::start(Err(e.to_string()), None),
+        }
+    }
+
+    fn start(paths: Result<Paths, String>, temporary: Option<tempfile::TempDir>) -> Self {
+        let (requests, rx) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
+        let mut store = Self {
+            paths: Paths::unified(PathBuf::new(), false),
+            prefs: Preferences::default(),
+            position: None,
+            profile_error: None,
+            position_error: None,
+            operation_error: None,
+            preview: None,
+            exported: None,
+            revision: 0,
+            edit: 0,
+            operation: 0,
+            requests,
+            events,
+            worker: None,
+        };
+        let paths = match paths {
+            Ok(paths) => paths,
+            Err(e) => {
+                store.profile_error = Some(e);
+                return store;
+            }
+        };
+        store.paths = paths.clone();
+        let mut disk = Disk::new(paths);
+        let setup = disk.paths.prepare();
+        match disk.load(disk.read()) {
+            Ok(prefs) => {
+                store.profile_error = setup
+                    .and_then(|_| disk.save(&prefs, true))
+                    .and_then(|_| disk.checkpoint(&prefs))
+                    .err();
+                store.prefs = prefs;
+            }
+            Err(e) => {
+                store.prefs = disk.recover();
+                store.profile_error = Some(e);
+            }
+        }
+        store.position = disk.position();
+        match thread::Builder::new()
+            .name("gazchess-settings".into())
+            .spawn(move || {
+                let _temporary = temporary;
+                run(disk, rx, tx);
+            }) {
+            Ok(worker) => store.worker = Some(worker),
+            Err(e) => store.profile_error = Some(e.to_string()),
+        }
+        store
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.paths
+    }
+    pub fn config_dir(&self) -> &Path {
+        &self.paths.config
+    }
+    pub fn portable(&self) -> bool {
+        self.paths.portable
+    }
+    pub fn prefs(&self) -> &Preferences {
+        &self.prefs
+    }
+    pub fn preview(&self) -> Option<&Preferences> {
+        self.preview.as_ref()
+    }
+    pub fn exported(&self) -> Option<&Path> {
+        self.exported.as_deref()
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.operation_error
+            .as_deref()
+            .or(self.profile_error.as_deref())
+            .or(self.position_error.as_deref())
+    }
+
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.position.filter(|_| self.prefs.remember_position)
+    }
+
+    fn send(&mut self, request: Request) {
+        if self.requests.send(request).is_err() && self.profile_error.is_none() {
+            self.profile_error = Some("settings worker unavailable".into());
+        }
+    }
+
+    pub fn set_position(&mut self, x: i32, y: i32) {
+        if self.prefs.remember_position && self.position != Some((x, y)) {
+            self.position = Some((x, y));
+            self.send(Request::Position(x, y));
+        }
+    }
+
+    pub fn change(&mut self, mut prefs: Preferences) {
+        self.cancel_import();
+        if let Err(e) = prefs.validate() {
+            self.operation_error = Some(format!("{}.{}: {}", e.section, e.field, e.reason));
+            return;
+        }
+        if self.prefs != prefs {
+            self.edit += 1;
+            self.prefs = prefs;
+            self.send(Request::Save(self.edit, self.revision, self.prefs.clone()));
+        }
+    }
+
+    pub fn reload(&mut self) {
+        self.cancel_import();
+        self.edit += 1;
+        self.send(Request::Reload(self.edit));
+    }
+
+    pub fn import(&mut self, path: PathBuf) {
+        self.cancel_import();
+        self.send(Request::Import(self.operation, path, self.prefs.clone()));
+    }
+
+    pub fn cancel_import(&mut self) {
+        self.operation += 1;
+        self.operation_error = None;
+        self.preview = None;
+        self.exported = None;
+    }
+
+    pub fn apply_import(&mut self) {
+        if let Some(prefs) = self.preview.take() {
+            self.change(prefs);
+        }
+    }
+
+    pub fn export(&mut self, path: PathBuf) {
+        self.cancel_import();
+        self.send(Request::Export(self.operation, path, self.prefs.clone()));
+    }
+
+    /// Ignore replies to older edits, e.g. an external update queued before a button click.
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                Event::Update(edit, revision, result) if edit == self.edit => {
+                    self.revision = revision;
+                    self.cancel_import();
+                    match result {
+                        Ok(prefs) => {
+                            self.prefs = prefs;
+                            self.profile_error = None;
+                        }
+                        Err(e) => self.profile_error = Some(e),
+                    }
+                }
+                Event::Saved(edit, result) if edit == self.edit => {
+                    self.profile_error = result.err()
+                }
+                Event::Position(result) => self.position_error = result.err(),
+                Event::Preview(id, result) if id == self.operation => match result {
+                    Ok(prefs) => self.preview = Some(prefs),
+                    Err(e) => self.operation_error = Some(e),
+                },
+                Event::Exported(id, result) if id == self.operation => match result {
+                    Ok(path) => self.exported = Some(path),
+                    Err(e) => self.operation_error = Some(e),
+                },
+                _ => continue,
+            }
+            changed = true;
+        }
+        changed
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // FIFO shutdown drains saves before closing the profile.
+        let _ = self.requests.send(Request::Stop);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn run(mut disk: Disk, rx: Receiver<Request>, tx: Sender<Event>) {
+    let interval = Duration::from_millis(350);
+    let mut next = Instant::now() + interval;
+    let mut position = None;
+    let mut edit = 0;
+    // Revision counts external snapshots only. Sequential saves from this UI share a base.
+    let mut revision = 0;
+    let mut unsaved = false;
+    let mut pending = None;
+    loop {
+        let request = rx.recv_timeout(next.saturating_duration_since(Instant::now()));
+        let force = matches!(request, Ok(Request::Reload(_)));
+        match request {
+            Ok(Request::Save(id, base, prefs)) => {
+                edit = id;
+                let result = if base != revision {
+                    Err(format!("{}: external edit", disk.paths.config.display()))
+                } else {
+                    disk.save(&prefs, false)
+                };
+                unsaved = result.is_err();
+                let result = result.and_then(|_| disk.checkpoint(&prefs));
+                let _ = tx.send(Event::Saved(id, result));
+            }
+            Ok(Request::Reload(id)) => edit = id,
+            Ok(Request::Import(id, path, prefs)) => {
+                let _ = tx.send(Event::Preview(id, Disk::import(&path, &prefs)));
+            }
+            Ok(Request::Export(id, path, prefs)) => {
+                let _ = tx.send(Event::Exported(id, disk.export(path, &prefs)));
+            }
+            Ok(Request::Position(x, y)) => position = Some((x, y)),
+            Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                if let Some(point) = position {
+                    let _ = disk.set_position(point);
+                }
+                return;
+            }
+            Err(RecvTimeoutError::Timeout) => (),
+        }
+        if force || Instant::now() >= next {
+            next = Instant::now() + interval;
+            if let Some(point) = position.take() {
+                let _ = tx.send(Event::Position(disk.set_position(point)));
+            }
+            // After a conflict keep the local changes available for export until explicit reload.
+            if !unsaved || force {
+                let files = disk.read();
+                if force || disk.changed(&files) {
+                    // Some editors truncate or unlink a file before replacing its contents.
+                    // Require a second matching read without blocking the request queue.
+                    if !force && pending.as_ref() != Some(&files) {
+                        pending = Some(files);
+                        next = Instant::now() + Duration::from_millis(100);
+                        continue;
+                    }
+                    revision += 1;
+                    let result = disk.load(files);
+                    let checkpoint = if let Ok(prefs) = &result {
+                        unsaved = false;
+                        disk.checkpoint(prefs)
+                    } else {
+                        Ok(())
+                    };
+                    let _ = tx.send(Event::Update(edit, revision, result));
+                    if checkpoint.is_err() {
+                        let _ = tx.send(Event::Saved(edit, checkpoint));
+                    }
+                }
+                pending = None;
+            }
+        }
+    }
+}
