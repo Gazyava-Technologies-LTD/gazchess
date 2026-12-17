@@ -1664,7 +1664,12 @@ dependencies = [
 name = "gazchess-engine"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "serde",
+ "sha2",
  "shakmaty",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

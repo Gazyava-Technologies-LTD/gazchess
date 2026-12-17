@@ -1,17 +1,32 @@
-//! A single off-UI-thread Stockfish instance and a one-slot mailbox in each direction.
+//! A local UCI process and a one-slot mailbox in each direction.
 
+mod benchmark;
+mod options;
+mod platform;
 mod uci;
+
+pub use benchmark::{Benchmark, Measurement, POSITIONS, REPEATS, Report, SUITE};
+pub use options::{Capabilities, Config, UciOption};
+pub use uci::{bundled_path, probe, probe_verified};
 
 #[cfg(test)]
 mod tests;
 
 use std::{
     sync::{Arc, Condvar, Mutex},
-    thread::{self, JoinHandle},
+    thread,
 };
 
 use shakmaty::{CastlingMode, Chess, fen::Fen};
-use uci::Stockfish;
+use uci::Session;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Line {
+    pub number: u32,
+    pub moves: Vec<String>,
+    pub score: String,
+    pub depth: u32,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Analysis {
@@ -22,6 +37,8 @@ pub struct Analysis {
     pub score: String,
     /// White win, draw, Black win, in thousandths.
     pub wdl: [u16; 3],
+    pub has_wdl: bool,
+    pub lines: Vec<Line>,
     pub done: bool,
     pub error: Option<String>,
 }
@@ -61,7 +78,7 @@ impl Mailbox {
             .unwrap()
     }
 
-    // Only the worker removes a pending request, after draining the old bestmove.
+    // Only the worker removes a pending request, after retiring the old search.
     // A replacement or stop invalidates the current result even if the UI reuses an id.
     fn publish(&self, analysis: Analysis) {
         let mut state = self.state.lock().unwrap();
@@ -73,15 +90,10 @@ impl Mailbox {
     fn superseded(&self) -> bool {
         self.state.lock().unwrap().pending.is_some()
     }
-
-    fn quitting(&self) -> bool {
-        matches!(self.state.lock().unwrap().pending, Some(Request::Quit))
-    }
 }
 
 pub struct Engine {
     mailbox: Arc<Mailbox>,
-    worker: Option<JoinHandle<()>>,
 }
 
 impl Default for Engine {
@@ -92,13 +104,14 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Self {
+        Self::configured(Config::default())
+    }
+
+    pub fn configured(config: Config) -> Self {
         let mailbox = Arc::new(Mailbox::default());
         let inbox = mailbox.clone();
-        let worker = thread::spawn(move || run(&inbox));
-        Self {
-            mailbox,
-            worker: Some(worker),
-        }
+        thread::spawn(move || run(&inbox, config));
+        Self { mailbox }
     }
 
     pub fn search(&self, id: u64, fen: String, ms: u32) {
@@ -116,10 +129,9 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        // The worker owns and reaps the process. Replacing a profile in a UI
+        // callback must not wait for pipes, disk I/O, or the engine itself.
         self.mailbox.submit(Request::Quit);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
     }
 }
 
@@ -133,12 +145,15 @@ fn position(fen: &str) -> Option<Chess> {
         .ok()
 }
 
-fn run(mailbox: &Mailbox) {
+fn run(mailbox: &Mailbox, config: Config) {
     let mut engine = None;
     loop {
         let (id, fen, ms) = match mailbox.next() {
             Request::Search { id, fen, ms } => (id, fen, ms),
-            Request::Stop => continue,
+            Request::Stop => {
+                engine = None;
+                continue;
+            }
             Request::Quit => break,
         };
         let fail = |message: &str| {
@@ -153,24 +168,31 @@ fn run(mailbox: &Mailbox) {
             fail("Некорректная позиция FEN");
             continue;
         };
-        let ms = match ms {
-            300 | 900 | 2500 => ms,
-            _ => 900,
-        };
+        let cancelled = || mailbox.superseded();
         if engine.is_none() {
-            match Stockfish::start(mailbox) {
+            match Session::start(&config, &cancelled) {
                 Ok(child) => engine = Some(child),
                 Err(error) => {
-                    fail(&format!("Не удалось запустить Stockfish · {error}"));
+                    fail(&error);
                     continue;
                 }
             }
         }
-        if !mailbox.superseded()
-            && let Err(error) = engine.as_mut().unwrap().search(mailbox, id, &pos, ms)
-        {
-            engine = None;
-            fail(&format!("Stockfish остановился · {error}"));
+        let search =
+            engine
+                .as_mut()
+                .unwrap()
+                .search(id, &pos, ms.clamp(50, 600_000), &cancelled, |a| {
+                    mailbox.publish(a)
+                });
+        match search {
+            Ok((analysis, _)) => mailbox.publish(analysis),
+            Err(error) => {
+                // UCI has no request id. Discarding an interrupted session
+                // prevents a late or duplicate bestmove reaching a new request.
+                engine = None;
+                fail(&error);
+            }
         }
     }
 }

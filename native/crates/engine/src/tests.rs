@@ -1,5 +1,13 @@
-use crate::{Analysis, Engine, Mailbox, Request, position, uci::parse_info};
+use crate::{
+    Analysis, Benchmark, Config, Engine, Mailbox, POSITIONS, REPEATS, Report, Request,
+    bundled_path, position, probe, uci::parse_info,
+};
+use sha2::{Digest, Sha256};
 use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
     thread,
     time::{Duration, Instant},
 };
@@ -33,7 +41,7 @@ fn invalid_or_partial_output_is_ignored() {
     for line in [
         INFO.replace("e2e4", "e2e5"),
         INFO.replace("308", "500"),
-        INFO.replace("wdl", "nodes"),
+        INFO.replace("wdl 308", "wdl ?"),
         INFO.replace("29", "?"),
         "info depth 0 score cp 0".into(),
         "info string NNUE evaluation".into(),
@@ -102,4 +110,292 @@ fn stockfish_returns_only_the_latest_search_and_stops_cleanly() {
     engine.stop();
     thread::sleep(Duration::from_millis(100));
     assert!(engine.poll().is_none());
+}
+
+fn fake(mode: &str) -> (tempfile::TempDir, PathBuf) {
+    static BINARY: OnceLock<Vec<u8>> = OnceLock::new();
+    let target = std::env::current_exe().unwrap();
+    let dir = tempfile::tempdir_in(target.parent().unwrap()).unwrap();
+    let bytes = BINARY.get_or_init(|| {
+        let bin = dir
+            .path()
+            .join(format!("test-uci{}", std::env::consts::EXE_SUFFIX));
+        let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args([
+                "--edition=2024",
+                "-C",
+                "debuginfo=0",
+                "src/tests/fake.rs",
+                "-o",
+            ])
+            .arg(&bin)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::read(bin).unwrap()
+    });
+    let exe = dir
+        .path()
+        .join(format!("{mode}{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&exe, bytes).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    (dir, exe)
+}
+
+fn digest(path: &Path) -> String {
+    use std::fmt::Write as _;
+    let mut hex = String::new();
+    for byte in Sha256::digest(fs::read(path).unwrap()) {
+        write!(hex, "{byte:02X}").unwrap();
+    }
+    hex
+}
+
+fn alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, STILL_ACTIVE},
+            System::Threading::{
+                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        };
+        // SAFETY: query only the test child's exit code and close the obtained handle.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return false;
+            }
+            let mut code = 0;
+            let active = GetExitCodeProcess(process, &mut code) != 0 && code == STILL_ACTIVE as u32;
+            CloseHandle(process);
+            active
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+}
+
+fn wait_for_exit(dir: &Path) {
+    let pid = fs::read_to_string(dir.join("pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let start = Instant::now();
+    while alive(pid) {
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "unreaped UCI process {pid}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn discovery_profiles_and_optional_wdl() {
+    let (dir, path) = fake("configured");
+    let caps = probe(&path).unwrap();
+    assert_eq!(caps.name, "Local Test 1.0");
+    assert_eq!(caps.range("threads"), Some((2, 4)));
+    assert_eq!(caps.range("HUGE"), Some((1, u32::MAX)));
+    assert_eq!(
+        caps.option("Style").unwrap().choices,
+        ["Normal", "Very Aggressive"]
+    );
+    assert!(!caps.supports("Hash"));
+    assert!(!caps.supports("UCI_ShowWDL"));
+    let weights = dir.path().join("local weights.pb.gz");
+    fs::write(&weights, b"example").unwrap();
+    let engine = Engine::configured(Config {
+        expected_sha256: Some(digest(&path)),
+        path: Some(path),
+        threads: 32,
+        hash_mb: 512,
+        multipv: 7,
+        depth: Some(8),
+        weights: Some(weights),
+    });
+    engine.search(9, START.into(), 75);
+    let result = poll_until(&engine, |a| a.done);
+    assert_eq!(result.error, None);
+    assert!(!result.has_wdl);
+    assert_eq!(result.best, "e2e4");
+    assert_eq!(result.score, "+0,36");
+    assert_eq!(result.lines.len(), 2);
+    assert_eq!(result.lines[0].number, 1);
+    assert_eq!(result.lines[0].moves, ["e2e4", "c7c5"]);
+    assert_eq!(result.lines[1].number, 2);
+    assert_eq!(result.lines[1].moves, ["d2d4", "d7d5"]);
+    assert_eq!(result.lines[1].score, "−0,31");
+    drop(engine);
+    wait_for_exit(dir.path());
+}
+
+#[test]
+fn digest_mismatch_never_launches_the_process() {
+    let (dir, path) = fake("bare");
+    assert!(crate::probe_verified(&path, &"00".repeat(32)).is_err());
+    let engine = Engine::configured(Config {
+        path: Some(path),
+        expected_sha256: Some("00".repeat(32)),
+        ..Config::default()
+    });
+    engine.search(7, START.into(), 75);
+    let result = poll_until(&engine, |a| a.done);
+    assert!(result.error.unwrap().contains("SHA-256 mismatch"));
+    assert!(!dir.path().join("pid").exists());
+}
+
+#[test]
+fn no_statistics_does_not_invent_scores() {
+    let (dir, path) = fake("bare");
+    let engine = Engine::configured(Config {
+        path: Some(path),
+        ..Config::default()
+    });
+    engine.search(1, START.into(), 75);
+    let result = poll_until(&engine, |a| a.done);
+    assert_eq!(result.error, None);
+    assert_eq!(result.best, "e2e4");
+    assert!(!result.has_wdl);
+    assert!(result.score.is_empty());
+    assert_eq!(result.depth, 0);
+    drop(engine);
+    wait_for_exit(dir.path());
+}
+
+#[test]
+fn crash_timeout_and_illegal_move_are_terminal_and_reaped() {
+    let (_dir, path) = fake("ready-crash");
+    assert!(probe(&path).is_err());
+    for (mode, error) in [
+        ("crash", "engine disconnected"),
+        ("illegal", "UCI illegal move"),
+        ("hang", "UCI timeout"),
+    ] {
+        let (dir, path) = fake(mode);
+        let engine = Engine::configured(Config {
+            path: Some(path),
+            ..Config::default()
+        });
+        engine.search(3, START.into(), 75);
+        let result = poll_until(&engine, |a| a.done);
+        assert!(result.done && result.best.is_empty());
+        assert!(result.error.unwrap().contains(error));
+        wait_for_exit(dir.path());
+    }
+}
+
+#[test]
+fn replacing_a_search_rejects_delayed_output_even_with_reused_id() {
+    let (dir, path) = fake("late");
+    let engine = Engine::configured(Config {
+        path: Some(path),
+        ..Config::default()
+    });
+    engine.search(5, START.into(), 75);
+    let partial = poll_until(&engine, |_| true);
+    assert!(!partial.done);
+    assert_eq!(partial.best, "e2e4");
+    engine.search(5, FOOLS_MATE.into(), 75);
+    let done = poll_until(&engine, |a| a.done);
+    assert_eq!(done.error, None);
+    assert_eq!(done.best, "d8h4");
+    engine.stop();
+    wait_for_exit(dir.path());
+    assert!(engine.poll().is_none());
+}
+
+fn wait_report(benchmark: &Benchmark) -> Result<Report, String> {
+    let start = Instant::now();
+    loop {
+        if let Some(result) = benchmark.poll() {
+            return result;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30));
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn benchmark_cancels_and_reaps_even_without_a_reply() {
+    let (dir, path) = fake("hang");
+    let benchmark = Benchmark::start(
+        Config {
+            path: Some(path),
+            ..Config::default()
+        },
+        5000,
+    );
+    let start = Instant::now();
+    while !dir.path().join("pid").exists() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(40));
+    benchmark.cancel();
+    assert_eq!(wait_report(&benchmark).unwrap_err(), "UCI cancelled");
+    assert_eq!(benchmark.progress().0, 0);
+    wait_for_exit(dir.path());
+}
+
+#[test]
+#[ignore = "requires provisioned Stockfish"]
+fn stockfish_advertises_and_delivers_independent_variations() {
+    let caps = probe(&bundled_path()).unwrap();
+    assert!(caps.name.contains("Stockfish"));
+    assert!(
+        caps.range("MultiPV")
+            .is_some_and(|(lo, hi)| lo == 1 && hi >= 3)
+    );
+    let engine = Engine::configured(Config {
+        multipv: 3,
+        depth: Some(8),
+        ..Config::default()
+    });
+    engine.search(12, START.into(), 75);
+    let result = poll_until(&engine, |a| a.done);
+    assert_eq!(result.error, None);
+    assert_eq!(result.lines.len(), 3);
+    assert_eq!(result.lines[0].moves[0], result.best);
+    assert!(result.has_wdl);
+    let mut first_moves = std::collections::BTreeSet::new();
+    for (i, line) in result.lines.iter().enumerate() {
+        assert_eq!(line.number, i as u32 + 1);
+        assert_eq!(line.depth, 8);
+        assert!(!line.score.is_empty());
+        assert!(first_moves.insert(&line.moves[0]));
+    }
+}
+
+#[test]
+#[ignore = "requires provisioned Stockfish"]
+fn stockfish_benchmark_records_only_timed_repetitions() {
+    let benchmark = Benchmark::start(
+        Config {
+            depth: Some(1),
+            ..Config::default()
+        },
+        100,
+    );
+    let report = wait_report(&benchmark).unwrap();
+    assert_eq!(report.config.depth, None);
+    let total = POSITIONS.len() * REPEATS as usize;
+    assert_eq!(report.runs.len(), total);
+    assert_eq!(benchmark.progress(), (total, total));
+    assert!(report.peak_bytes.is_some_and(|n| n > 0));
+    assert!(report.cpu_ms.is_some_and(|n| n > 0));
+    assert!(report.depth.is_some_and(|n| n > 1));
+    assert!(report.nps.is_some_and(|n| n > 0));
+    for (i, run) in report.runs.iter().enumerate() {
+        assert_eq!(run.fen, POSITIONS[i % POSITIONS.len()]);
+        assert!(!run.best.is_empty() && run.nodes.is_some_and(|n| n > 0));
+        assert!(run.latency_ms > 0. && run.elapsed_ms >= run.latency_ms);
+    }
 }
