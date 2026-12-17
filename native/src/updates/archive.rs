@@ -478,6 +478,97 @@ mod tests {
         }
     }
 
+    /// For local release qualification, the two environment variables point
+    /// at trusted build outputs, never a path from the update feed. Normal
+    /// unit tests use tiny fixtures and run without an installed application.
+    #[test]
+    fn portable_upgrade_and_downgrade_preserve_the_same_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        let worker = Worker::default();
+        fs::create_dir(base.join("data")).unwrap();
+        let sample_settings = b"# retained\n[general]\nlanguage = 'lv'\n";
+        fs::write(base.join("data/settings.toml"), sample_settings).unwrap();
+        fs::write(base.join("data/library.sqlite3"), b"preserve").unwrap();
+        let inputs =
+            ["GAZCHESS_TEST_PORTABLE_OLD", "GAZCHESS_TEST_PORTABLE_NEW"].map(std::env::var_os);
+        let mut digests = Vec::new();
+        for index in [0, 1, 0] {
+            let stage = if inputs.iter().all(Option::is_none) {
+                let mut stage = Stage::new(base, "sample-").unwrap();
+                stage
+                    .entry(
+                        &format!("GazChess/{EXE}"),
+                        false,
+                        1,
+                        &[index as u8][..],
+                        &worker,
+                    )
+                    .unwrap();
+                stage
+            } else {
+                let path = Path::new(
+                    inputs[index]
+                        .as_ref()
+                        .expect("provide both trusted Portable builds"),
+                );
+                assert!(path.is_absolute());
+                let name = path.file_name().unwrap().to_str().unwrap();
+                let version = name
+                    .strip_prefix("GazChess-v")
+                    .unwrap()
+                    .split_once("-portable-")
+                    .unwrap()
+                    .0;
+                let build = Build {
+                    tag: format!("v{version}"),
+                    version: version.into(),
+                };
+                assert!(build.valid());
+                assert_eq!(name, build.name(true));
+                let sums =
+                    fs::read_to_string(path.with_file_name(format!("{name}.sha256"))).unwrap();
+                let (sha, listed) = sums.trim().split_once("  ").unwrap();
+                assert_eq!(listed, name);
+                let asset = Asset {
+                    name: name.into(),
+                    sha: sha.into(),
+                    size: path.metadata().unwrap().len(),
+                };
+                let file = transfer::verified_file(path, &asset, &worker).unwrap();
+                Stage::prepare(base, file, &build, true, &worker).unwrap()
+            };
+            stage.validate(base, true, &worker).unwrap();
+            stage.replace(base, || Ok(())).unwrap();
+            digests.push(transfer::fingerprint(&base.join(EXE), &worker).unwrap());
+            assert_eq!(
+                fs::read(base.join("data/settings.toml")).unwrap(),
+                sample_settings
+            );
+            assert_eq!(
+                fs::read(base.join("data/library.sqlite3")).unwrap(),
+                b"preserve"
+            );
+            if inputs[index].is_some() {
+                let status = Command::new(base.join(EXE))
+                    .arg("--check-runtime")
+                    .current_dir(base)
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+                eprintln!(
+                    "Verified {} including runtime",
+                    Path::new(inputs[index].as_ref().unwrap())
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                );
+            }
+        }
+        assert_ne!(digests[0], digests[1]);
+        assert_eq!(digests[0], digests[2]);
+    }
+
     #[test]
     fn staged_file_is_checked_again_after_preparation() {
         let dir = tempfile::tempdir().unwrap();
