@@ -253,6 +253,38 @@ pub(crate) fn tick(w: &Window, cx: &mut Context<Workbench>) {
     }
 }
 
+pub(crate) async fn smoke(cx: &mut AsyncApp) -> Result<(), String> {
+    let saved = cx.update(|cx| {
+        dismiss(cx);
+        let saved = preferences::current(cx).experience.clone();
+        preferences::edit(cx, |p| {
+            p.experience.notifications = "in_app".into();
+            p.experience.do_not_disturb = true;
+        });
+        post("experience.note", cx);
+        saved
+    });
+    let silent = cx.update(|cx| cx.global::<Alerts>().message.is_none());
+    cx.update(|cx| {
+        preferences::edit(cx, |p| p.experience.do_not_disturb = false);
+        post("experience.note", cx);
+    });
+    cx.background_executor()
+        .timer(Duration::from_millis(180))
+        .await;
+    let visible = cx.update(|cx| {
+        let visible = overlay(cx).is_some();
+        dismiss(cx);
+        preferences::edit(cx, |p| p.experience = saved);
+        visible
+    });
+    if silent && visible {
+        Ok(())
+    } else {
+        Err(format!("alerts DND={silent}, in-app={visible}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Route, route};

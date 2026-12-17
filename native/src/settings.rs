@@ -498,6 +498,8 @@ impl Settings {
                 w,
                 cx,
             );
+        } else if m.control && m.shift && !m.alt && key.eq_ignore_ascii_case("d") && !e.is_held {
+            crate::developer::open(w, cx);
         } else if m.control && key == "f" {
             self.search.focus(w, cx);
         } else if self.search.is_focused(w) {

@@ -627,7 +627,7 @@ fn ember() -> ThemeFile {
         name: "Ember".into(),
         author: "Gazyava Technologies LTD".into(),
         base: "carbon".into(),
-        palette: palette.repaired(&Default::default()),
+        palette,
     }
 }
 

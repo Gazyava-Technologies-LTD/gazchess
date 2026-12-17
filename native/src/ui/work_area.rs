@@ -570,17 +570,17 @@ impl Workbench {
             work = match self.layout {
                 Layout::Compact => work
                     .justify_center()
-                    .child(self.summary(true))
+                    .child(crate::developer::outline(self.summary(true), cx))
                     .child(self.forecast(false)),
                 Layout::Widget => {
                     let room = (h - 30. - 78. - 52. - 56.).max(146.);
                     let body = col()
                         .w_full()
-                        .child(self.toolbar(cx))
-                        .child(self.summary(false))
+                        .child(crate::developer::outline(self.toolbar(cx), cx))
+                        .child(crate::developer::outline(self.summary(false), cx))
                         .child(self.fitted_board(width, room, w, cx))
-                        .child(self.forecast(false))
-                        .child(self.settings(false, cx));
+                        .child(crate::developer::outline(self.forecast(false), cx))
+                        .child(crate::developer::outline(self.settings(false, cx), cx));
                     work.child(
                         col()
                             .flex_1()
@@ -599,7 +599,7 @@ impl Workbench {
                                 col()
                                     .w(px(side))
                                     .h_full()
-                                    .child(self.toolbar(cx))
+                                    .child(crate::developer::outline(self.toolbar(cx), cx))
                                     .child(self.fitted_board(side, (h - 30.).max(150.), w, cx)),
                             )
                             .child(
@@ -619,12 +619,12 @@ impl Workbench {
                     let body = col()
                         .w_full()
                         .flex_shrink_0()
-                        .child(self.toolbar(cx))
-                        .child(self.summary(false))
+                        .child(crate::developer::outline(self.toolbar(cx), cx))
+                        .child(crate::developer::outline(self.summary(false), cx))
                         .child(self.evaluation())
-                        .child(self.forecast(false))
+                        .child(crate::developer::outline(self.forecast(false), cx))
                         .child(self.details(detail, cx))
-                        .child(self.settings(false, cx));
+                        .child(crate::developer::outline(self.settings(false, cx), cx));
                     work.child(
                         col()
                             .flex_1()
@@ -643,11 +643,11 @@ impl Workbench {
                     let right = col()
                         .flex_shrink_0()
                         .w_full()
-                        .child(self.summary(false))
+                        .child(crate::developer::outline(self.summary(false), cx))
                         .child(self.evaluation())
                         .child(self.graph(graph, cx))
                         .child(self.history(history, cx))
-                        .child(self.settings(false, cx));
+                        .child(crate::developer::outline(self.settings(false, cx), cx));
                     work.child(self.toolbar(cx)).child(
                         row(content)
                             .child(self.fitted_board(board, content, w, cx))
@@ -670,13 +670,16 @@ impl Workbench {
         }
         let mut result = col().flex_1().min_h_0().child(work);
         if wide {
-            result = result.child(self.status(cx));
+            result = result.child(crate::developer::outline(self.status(cx), cx));
         }
         if actions {
-            result = result.child(self.actions(w.scale_factor(), cx));
+            result = result.child(crate::developer::outline(
+                self.actions(w.scale_factor(), cx),
+                cx,
+            ));
         }
         if !wide {
-            result = result.child(self.status(cx));
+            result = result.child(crate::developer::outline(self.status(cx), cx));
         }
         result
     }

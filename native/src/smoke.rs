@@ -259,6 +259,15 @@ async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Re
         control(cx, Control::Guide(page));
         guide::smoke(page, cx).await?;
     }
+    settings
+        .update(cx, |s, w, cx| {
+            let mut shortcut = key("d", true);
+            shortcut.keystroke.modifiers.shift = true;
+            s.key(&shortcut, w, cx);
+        })
+        .map_err(|e| e.to_string())?;
+    crate::developer::smoke(main, cx).await?;
+    crate::alerts::smoke(cx).await?;
     control(cx, Control::Section("updates"));
     crate::updates::smoke(cx).await?;
     control(cx, Control::Section("appearance"));

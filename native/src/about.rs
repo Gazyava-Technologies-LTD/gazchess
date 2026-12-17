@@ -323,7 +323,7 @@ impl About {
 
     fn crown(&mut self, w: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = preferences::theme(cx);
-        let animate = preferences::current(cx).appearance.animations;
+        let animate = preferences::current(cx).appearance.animations && !cx.reduce_motion();
         let progress = self.crown.frame(Instant::now(), animate);
         let mut face = div()
             .id("about-crown")

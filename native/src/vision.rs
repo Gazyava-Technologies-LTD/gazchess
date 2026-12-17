@@ -126,6 +126,19 @@ impl Draft {
     }
 }
 
+pub(crate) fn metrics(cx: &App) -> Option<String> {
+    let d = state(cx).diagnostics.as_ref()?;
+    let confidence = d
+        .reading
+        .confidence
+        .map(|c| format!("{:.1} %", 100. * c.iter().sum::<f32>() / 64.))
+        .unwrap_or_else(|| "—".into());
+    Some(format!(
+        "{} px · {:.1} ms · {confidence}",
+        d.region.side,
+        d.elapsed.as_secs_f64() * 1000.
+    ))
+}
 fn state(cx: &App) -> &State {
     cx.global::<State>()
 }

@@ -8,6 +8,7 @@ mod audio;
 mod board;
 mod capture;
 mod config_editor;
+mod developer;
 mod fen;
 #[cfg_attr(target_os = "linux", path = "unix_frames.rs")]
 mod frames;
@@ -567,6 +568,9 @@ impl Workbench {
             }
             if a.done || a.error.is_some() {
                 self.announce_result = false;
+            }
+            if self.layout != Layout::Trainer {
+                developer::report(&a, cx);
             }
             self.analysis = a;
             cx.notify();

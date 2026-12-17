@@ -7,9 +7,7 @@ publish = false
 
 [dependencies]
 sys-locale = "0.3"
-
-[build-dependencies]
 toml = "1.2"
 
-[dev-dependencies]
+[build-dependencies]
 toml = "1.2"

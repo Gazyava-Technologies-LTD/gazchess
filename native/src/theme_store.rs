@@ -214,6 +214,7 @@ fn export(mut path: PathBuf, theme: &ThemeFile) -> Result<PathBuf> {
 }
 
 enum Request {
+    Refresh,
     Import(u64, PathBuf),
     Save(u64, ThemeFile, Option<String>),
     Export(PathBuf, ThemeFile),
@@ -231,7 +232,7 @@ fn run(root: PathBuf, mut catalog: Catalog, inbox: Receiver<Request>, tx: Sender
     loop {
         let event = match inbox.recv_timeout(INTERVAL) {
             Err(RecvTimeoutError::Disconnected) | Ok(Request::Stop) => return,
-            Err(RecvTimeoutError::Timeout) => {
+            Err(RecvTimeoutError::Timeout) | Ok(Request::Refresh) => {
                 let next = scan(&root, &catalog);
                 if next == catalog {
                     continue;
@@ -328,6 +329,9 @@ impl ThemeStore {
         self.refresh_error();
     }
 
+    pub fn refresh(&mut self) {
+        self.request(Request::Refresh);
+    }
     pub fn import(&mut self, path: PathBuf) {
         self.cancel();
         self.request(Request::Import(self.token, path));

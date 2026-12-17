@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub const LANGUAGES: [&str; 6] = ["en", "ru", "uk", "lv", "be", "en-femboy"];
 pub type Messages = BTreeMap<String, String>;
 

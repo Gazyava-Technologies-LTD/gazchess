@@ -56,7 +56,8 @@ fn lookup(key: &str, index: usize) -> &'static str {
 }
 
 pub fn tr(key: &str) -> &'static str {
-    lookup(key, ACTIVE.load(Ordering::Relaxed))
+    let index = ACTIVE.load(Ordering::Relaxed);
+    preview::message(key, index).unwrap_or_else(|| lookup(key, index))
 }
 
 pub fn tr_en(key: &str) -> &'static str {
@@ -90,8 +91,8 @@ pub fn tr_format(key: &str, values: &[(&str, &str)]) -> String {
     output
 }
 
-#[cfg(test)]
 mod catalog;
+pub mod preview;
 
 #[cfg(test)]
 mod tests;

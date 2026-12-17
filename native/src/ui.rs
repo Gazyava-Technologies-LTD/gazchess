@@ -514,9 +514,12 @@ impl Workbench {
             .flex_shrink_0()
             .text_color(rgb(t.subtle))
             .child(
-                row(frame)
-                    .child(ranks.h_full())
-                    .child(div().size(px(frame)).p(px(pad)).child(board)),
+                row(frame).child(ranks.h_full()).child(
+                    div()
+                        .size(px(frame))
+                        .p(px(pad))
+                        .child(crate::developer::outline(board, cx)),
+                ),
             )
             .child(files)
     }
@@ -1241,6 +1244,9 @@ impl Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.layout != Layout::Trainer {
+            crate::developer::frame(w, cx);
+        }
         let t = self.theme;
         let a = &self.prefs.appearance;
         let (font, size, weight) = theme::font(0, 12.);
@@ -1339,7 +1345,10 @@ impl Render for Workbench {
                         ),
                 );
         }
-        d = d.child(self.titlebar(w.scale_factor(), cx));
+        d = d.child(crate::developer::outline(
+            self.titlebar(w.scale_factor(), cx),
+            cx,
+        ));
         if self.layout == Layout::Trainer {
             return d.child(self.training(w, cx));
         }
