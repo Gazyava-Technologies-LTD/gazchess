@@ -182,6 +182,7 @@ impl Disk {
                         && previous.appearance == prefs.appearance
                         && previous.board == prefs.board
                         && previous.analysis_ms == prefs.analysis_ms
+                        && previous.engines == prefs.engines
                         && previous.always_on_top == prefs.always_on_top
                         && previous.remember_position == prefs.remember_position
                 }

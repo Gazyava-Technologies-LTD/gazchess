@@ -1,4 +1,4 @@
-use crate::{Appearance, BoardStyle};
+use crate::{Appearance, BoardStyle, EngineSettings};
 use std::collections::BTreeMap;
 
 pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
@@ -31,6 +31,7 @@ pub struct Preferences {
     pub appearance: Appearance,
     pub board: BoardStyle,
     pub analysis_ms: u32,
+    pub engines: EngineSettings,
     pub remember_position: bool,
     pub always_on_top: bool,
     pub bindings: BTreeMap<String, String>,
@@ -44,6 +45,7 @@ impl Default for Preferences {
             appearance: Appearance::default(),
             board: BoardStyle::default(),
             analysis_ms: 900,
+            engines: EngineSettings::default(),
             remember_position: true,
             always_on_top: true,
             bindings: DEFAULT_BINDINGS
@@ -111,6 +113,7 @@ pub fn normalize_binding(input: &str) -> Option<String> {
 
 pub(crate) struct Invalid {
     pub section: &'static str,
+    pub index: Option<usize>,
     pub field: &'static str,
     pub reason: String,
 }
@@ -123,9 +126,22 @@ impl Invalid {
     ) -> Self {
         Self {
             section,
+            index: None,
             field,
             reason: reason.into(),
         }
+    }
+
+    pub(crate) fn external(index: usize, field: &'static str, reason: &str) -> Self {
+        Self {
+            index: Some(index),
+            ..Self::new("engine.external", field, reason)
+        }
+    }
+
+    pub(crate) fn message(&self) -> String {
+        let index = self.index.map(|i| format!("[{i}]")).unwrap_or_default();
+        format!("{}{index}.{}: {}", self.section, self.field, self.reason)
     }
 }
 
@@ -143,6 +159,7 @@ impl Preferences {
         }
         self.appearance.validate(&self.theme)?;
         self.board.validate()?;
+        self.engines.validate()?;
         if !matches!(self.analysis_ms, 300 | 900 | 2500) {
             return Err(Invalid::new(
                 "engine",

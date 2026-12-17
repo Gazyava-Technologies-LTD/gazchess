@@ -173,7 +173,7 @@ fn choice(
     }
 }
 
-fn custom_id(value: &str) -> Option<&str> {
+pub(crate) fn custom_id(value: &str) -> Option<&str> {
     value.strip_prefix("user-").filter(|&id| {
         (1..=64).contains(&id.len())
             && id.as_bytes()[0].is_ascii_alphanumeric()

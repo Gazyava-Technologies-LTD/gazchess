@@ -1,5 +1,6 @@
 //! Persistent preferences, independent of the window system and game state.
 mod disk;
+mod engines;
 mod format;
 mod model;
 mod paths;
@@ -8,6 +9,7 @@ mod style;
 #[cfg(test)]
 mod tests;
 
+pub use engines::{EngineChoice, EngineSettings, ExternalEngine, TASKS, Task};
 pub use model::{DEFAULT_BINDINGS, Preferences, normalize_binding};
 pub use paths::Paths;
 pub use style::{Appearance, ArrowStyle, BoardStyle, FontStyle};
@@ -170,7 +172,7 @@ impl Store {
     pub fn change(&mut self, mut prefs: Preferences) {
         self.cancel_import();
         if let Err(e) = prefs.validate() {
-            self.operation_error = Some(format!("{}.{}: {}", e.section, e.field, e.reason));
+            self.operation_error = Some(e.message());
             return;
         }
         if self.prefs != prefs {

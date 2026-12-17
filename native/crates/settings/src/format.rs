@@ -5,6 +5,8 @@ use crate::{
 use std::path::Path;
 use toml_edit::{Document, DocumentMut, Item, Value};
 
+mod engines;
+
 const VERSION: i64 = 1;
 
 // A single field list keeps parsing, in-place editing, checkpoints and exports in sync.
@@ -79,6 +81,7 @@ macro_rules! settings_fields {
             );
         }
         $visit!("engine", $prefs, analysis_ms);
+        $visit!("engine", $prefs.engines, name, profile);
         $visit!("window", $prefs, remember_position, always_on_top);
     };
 }
@@ -172,8 +175,14 @@ impl<'a> Source<'a> {
         diagnostic(self.path, self.doc.raw(), item.span(), reason)
     }
 
+    fn section(&self, section: &str) -> Option<&Item> {
+        section
+            .split('.')
+            .try_fold(self.doc.as_item(), |item, key| item.get(key))
+    }
+
     fn read<T: Scalar>(&self, section: &str, name: &str, target: &mut T) -> Result<(), String> {
-        let Some(table) = self.doc.get(section) else {
+        let Some(table) = self.section(section) else {
             return Ok(());
         };
         if !table.is_table_like() {
@@ -199,6 +208,7 @@ impl<'a> Source<'a> {
                 };
             }
             settings_fields!(read, prefs);
+            self.load_engines(&mut prefs.engines)?;
         }
         if kind != Kind::Settings {
             for (name, value) in &mut prefs.bindings {
@@ -206,15 +216,15 @@ impl<'a> Source<'a> {
             }
         }
         prefs.validate().map_err(|err| {
-            let table = self.doc.get(err.section);
+            let table = self.section(err.section).and_then(|t| match err.index {
+                Some(i) => t.get(i),
+                None => Some(t),
+            });
             let item = table
                 .and_then(|t| t.get(err.field))
                 .or(table)
                 .unwrap_or(self.doc.as_item());
-            self.error(
-                item,
-                &format!("{}.{}: {}", err.section, err.field, err.reason),
-            )
+            self.error(item, &err.message())
         })
     }
 
@@ -247,6 +257,7 @@ pub(crate) fn render(mut doc: DocumentMut, kind: Kind, prefs: &Preferences) -> S
             };
         }
         settings_fields!(write, prefs);
+        engines::write(&mut doc["engine"], &prefs.engines);
     }
     if kind != Kind::Settings {
         doc["bindings"].or_insert(toml_edit::table());
