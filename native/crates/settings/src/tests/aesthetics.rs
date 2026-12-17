@@ -53,6 +53,7 @@ fn all_style_fields_roundtrip_through_files_and_export() {
         theme: "user-harbor".into(),
         appearance: Appearance {
             sommelier: true,
+            allow_resize: true,
             scale: 150,
             ui: font("Имена", 24, 900),
             notation: font("Rīga", 9, 100),

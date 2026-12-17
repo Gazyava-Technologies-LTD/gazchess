@@ -1,6 +1,7 @@
 use crate::{
     Paths, Preferences,
     format::{self, Kind, Source},
+    geometry::Geometry,
 };
 use std::{
     fs,
@@ -167,7 +168,14 @@ impl Disk {
 
     pub fn save(&mut self, prefs: &Preferences, initialize: bool) -> Result<(), String> {
         // Never start from a corrupt or unsupported source, including on first launch.
-        let previous = self.decode()?;
+        let mut previous = self.decode()?;
+        // Key bindings are the only separate document. Comparing the complete
+        // settings snapshot also accounts for newly introduced sections.
+        let keys_unchanged = previous.bindings == prefs.bindings;
+        if !keys_unchanged {
+            previous.bindings.clone_from(&prefs.bindings);
+        }
+        let settings_unchanged = previous == *prefs;
         self.verify()?;
         let files = self.files.as_ref().map_err(Clone::clone)?;
         let mut writes = Vec::new();
@@ -176,17 +184,8 @@ impl Disk {
             let old = files[i].as_deref();
             let source = Source::parse(&path, old.unwrap_or_default())?;
             let unchanged = match kind {
-                Kind::Settings => {
-                    previous.language == prefs.language
-                        && previous.theme == prefs.theme
-                        && previous.appearance == prefs.appearance
-                        && previous.board == prefs.board
-                        && previous.analysis_ms == prefs.analysis_ms
-                        && previous.engines == prefs.engines
-                        && previous.always_on_top == prefs.always_on_top
-                        && previous.remember_position == prefs.remember_position
-                }
-                _ => previous.bindings == prefs.bindings,
+                Kind::Settings => settings_unchanged,
+                _ => keys_unchanged,
             };
             if old.is_some() && (initialize || (!source.legacy() && unchanged)) {
                 continue;
@@ -250,17 +249,15 @@ impl Disk {
         Ok(path)
     }
 
-    pub fn position(&self) -> Option<(i32, i32)> {
-        let text = read(&self.paths.state.join("window.toml")).ok()??;
-        let doc = toml_edit::Document::parse(&text).ok()?;
-        let coordinate = |name| i32::try_from(doc.get(name)?.as_integer()?).ok();
-        Some((coordinate("x")?, coordinate("y")?))
+    pub fn geometry(&self) -> Geometry {
+        read(&self.paths.state.join("window.toml"))
+            .ok()
+            .flatten()
+            .and_then(|text| Geometry::parse(&text))
+            .unwrap_or_default()
     }
 
-    pub fn set_position(&self, (x, y): (i32, i32)) -> Result<(), String> {
-        replace(
-            &self.paths.state.join("window.toml"),
-            &format!("x = {x}\ny = {y}\n"),
-        )
+    pub fn set_geometry(&self, geometry: Geometry) -> Result<(), String> {
+        replace(&self.paths.state.join("window.toml"), &geometry.render())
     }
 }

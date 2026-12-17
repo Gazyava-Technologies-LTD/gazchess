@@ -9,6 +9,55 @@ use shakmaty::{
 };
 
 impl Game {
+    pub fn plies(&self) -> usize {
+        self.history.len()
+    }
+
+    /// The main line is immutable when navigating it. A new move after
+    /// stepping back creates a new continuation at the selected half-move.
+    pub fn at_ply(&self, n: usize) -> Option<Self> {
+        if n > self.plies() {
+            return None;
+        }
+        let state = self.history.get(n).map_or(&self.state, |(s, _)| s);
+        Some(Self {
+            state: state.clone(),
+            history: self.history[..n].to_vec(),
+        })
+    }
+    pub fn same_line_through(&self, other: &Self, n: usize) -> bool {
+        if n > self.plies() || n > other.plies() {
+            return false;
+        }
+        let position = |g: &Self| {
+            g.history
+                .first()
+                .map_or_else(|| g.state.confirmed(), |(s, _)| s.confirmed())
+        };
+        position(self) == position(other)
+            && self
+                .history
+                .iter()
+                .zip(&other.history)
+                .take(n)
+                .all(|((_, m), (_, b))| m == b)
+    }
+    pub fn notation(&self) -> Vec<String> {
+        self.history
+            .iter()
+            .enumerate()
+            .map(|(i, (s, m))| {
+                let number = if s.chess.turn().is_white() {
+                    format!("{}.", s.chess.fullmoves())
+                } else if i == 0 {
+                    format!("{}…", s.chess.fullmoves())
+                } else {
+                    String::new()
+                };
+                format!("{number}{}", SanPlus::from_move(s.confirmed(), *m))
+            })
+            .collect()
+    }
     /// Begin an independent fragment. A photographed position grants no
     /// castling or en passant rights. Exact rights require a user-supplied FEN.
     pub fn from_placement(pieces: [char; 64], white: bool) -> Option<Self> {

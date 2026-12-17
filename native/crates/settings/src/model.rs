@@ -7,6 +7,7 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("new_tab", "Ctrl+T"),
     ("close_tab", "Ctrl+W"),
     ("next_tab", "Ctrl+Tab"),
+    ("previous_tab", "Ctrl+Shift+Tab"),
     ("open_pgn", "Ctrl+O"),
     ("save_game", "Ctrl+S"),
     ("copy_fen", "Ctrl+C"),
@@ -22,6 +23,29 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("first_move", "Home"),
     ("last_move", "End"),
     ("cancel", "Escape"),
+    ("resize_settings", ""),
+    ("layout_menu", ""),
+    ("layout_editor", ""),
+    ("layout_widget", ""),
+    ("layout_compact", ""),
+    ("layout_wide", ""),
+    ("layout_board_only", ""),
+    ("layout_analysis", ""),
+    ("layout_studio", ""),
+    ("layout_custom", ""),
+    ("open_fen", ""),
+    ("reset_position", ""),
+    ("select_board", ""),
+    ("change_turn", ""),
+    ("analyze_again", ""),
+    ("engine_menu", ""),
+    ("time_short", ""),
+    ("time_medium", ""),
+    ("time_long", ""),
+    ("start_training", ""),
+    ("switch_theme", ""),
+    ("minimize_window", ""),
+    ("close_window", ""),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +58,9 @@ pub struct Preferences {
     pub engines: EngineSettings,
     pub capture: crate::CaptureSettings,
     pub remember_position: bool,
+    pub remember_sizes: bool,
+    pub snap_edges: bool,
+    pub snap_distance: u8,
     pub always_on_top: bool,
     pub bindings: BTreeMap<String, String>,
 }
@@ -49,6 +76,9 @@ impl Default for Preferences {
             engines: EngineSettings::default(),
             capture: Default::default(),
             remember_position: true,
+            remember_sizes: true,
+            snap_edges: true,
+            snap_distance: 12,
             always_on_top: true,
             bindings: DEFAULT_BINDINGS
                 .iter()
@@ -163,6 +193,9 @@ impl Preferences {
         self.board.validate()?;
         self.engines.validate()?;
         self.capture.validate()?;
+        if self.snap_distance > 64 {
+            return Err(Invalid::new("window", "snap_distance", "expected 0..64 px"));
+        }
         if !matches!(self.analysis_ms, 300 | 900 | 2500) {
             return Err(Invalid::new(
                 "engine",

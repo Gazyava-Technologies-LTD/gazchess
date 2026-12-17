@@ -3,6 +3,7 @@ mod capture;
 mod disk;
 mod engines;
 mod format;
+mod geometry;
 mod model;
 mod paths;
 mod style;
@@ -12,11 +13,13 @@ mod tests;
 
 pub use capture::CaptureSettings;
 pub use engines::{EngineChoice, EngineSettings, ExternalEngine, TASKS, Task};
+pub use geometry::WindowLayout;
 pub use model::{DEFAULT_BINDINGS, Preferences, normalize_binding};
 pub use paths::Paths;
 pub use style::{Appearance, ArrowStyle, BoardStyle, FontStyle};
 
 use disk::Disk;
+use geometry::Geometry;
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -27,7 +30,7 @@ use std::{
 enum Request {
     Save(u64, u64, Preferences),
     Reload(u64),
-    Position(i32, i32),
+    Position(Geometry),
     Import(u64, PathBuf, Preferences),
     Export(u64, PathBuf, Preferences),
     Stop,
@@ -45,7 +48,7 @@ enum Event {
 pub struct Store {
     paths: Paths,
     prefs: Preferences,
-    position: Option<(i32, i32)>,
+    geometry: Geometry,
     profile_error: Option<String>,
     position_error: Option<String>,
     operation_error: Option<String>,
@@ -80,7 +83,7 @@ impl Store {
         let mut store = Self {
             paths: Paths::unified(PathBuf::new(), false),
             prefs: Preferences::default(),
-            position: None,
+            geometry: Geometry::default(),
             profile_error: None,
             position_error: None,
             operation_error: None,
@@ -116,7 +119,7 @@ impl Store {
                 store.profile_error = Some(e);
             }
         }
-        store.position = disk.position();
+        store.geometry = disk.geometry();
         match thread::Builder::new()
             .name("gazchess-settings".into())
             .spawn(move || {
@@ -155,7 +158,9 @@ impl Store {
     }
 
     pub fn position(&self) -> Option<(i32, i32)> {
-        self.position.filter(|_| self.prefs.remember_position)
+        self.geometry
+            .position
+            .filter(|_| self.prefs.remember_position)
     }
 
     fn send(&mut self, request: Request) {
@@ -165,9 +170,24 @@ impl Store {
     }
 
     pub fn set_position(&mut self, x: i32, y: i32) {
-        if self.prefs.remember_position && self.position != Some((x, y)) {
-            self.position = Some((x, y));
-            self.send(Request::Position(x, y));
+        if self.prefs.remember_position && self.geometry.position != Some((x, y)) {
+            self.geometry.position = Some((x, y));
+            self.send(Request::Position(self.geometry));
+        }
+    }
+
+    /// Dimensions in logical pixels at 100% application scale.
+    pub fn layout_size(&self, layout: WindowLayout) -> Option<(u16, u16)> {
+        self.geometry.sizes[layout as usize].filter(|_| self.prefs.remember_sizes)
+    }
+
+    pub fn set_layout_size(&mut self, layout: WindowLayout, size: (u16, u16)) {
+        if self.prefs.remember_sizes
+            && Geometry::valid(size)
+            && self.layout_size(layout) != Some(size)
+        {
+            self.geometry.sizes[layout as usize] = Some(size);
+            self.send(Request::Position(self.geometry));
         }
     }
 
@@ -290,10 +310,10 @@ fn run(mut disk: Disk, rx: Receiver<Request>, tx: Sender<Event>) {
             Ok(Request::Export(id, path, prefs)) => {
                 let _ = tx.send(Event::Exported(id, disk.export(path, &prefs)));
             }
-            Ok(Request::Position(x, y)) => position = Some((x, y)),
+            Ok(Request::Position(snapshot)) => position = Some(snapshot),
             Ok(Request::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                if let Some(point) = position {
-                    let _ = disk.set_position(point);
+                if let Some(snapshot) = position {
+                    let _ = disk.set_geometry(snapshot);
                 }
                 return;
             }
@@ -301,8 +321,8 @@ fn run(mut disk: Disk, rx: Receiver<Request>, tx: Sender<Event>) {
         }
         if force || Instant::now() >= next {
             next = Instant::now() + interval;
-            if let Some(point) = position.take() {
-                let _ = tx.send(Event::Position(disk.set_position(point)));
+            if let Some(snapshot) = position.take() {
+                let _ = tx.send(Event::Position(disk.set_geometry(snapshot)));
             }
             // After a conflict keep the local changes available for export until explicit reload.
             if !unsaved || force {

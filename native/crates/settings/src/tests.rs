@@ -29,7 +29,7 @@ fn clean_profile_and_isolated_smoke() {
     let store = Store::isolated();
     assert_eq!(store.error(), None);
     assert_eq!(store.prefs(), &Preferences::default());
-    assert_eq!(store.prefs().bindings.len(), 20);
+    assert_eq!(store.prefs().bindings.len(), DEFAULT_BINDINGS.len());
     let dir = store.config_dir().to_owned();
     let text = fs::read_to_string(dir.join("settings.toml")).unwrap();
     assert!(text.contains("schema_version = 1"));
@@ -78,6 +78,93 @@ fn close_drains_edits_and_geometry_separately() {
     store.set_position(0, 0);
     drop(store);
     assert_eq!(open(&dir).position(), None);
+}
+
+#[test]
+fn capture_only_edit_reaches_the_primary_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let mut prefs = store.prefs().clone();
+    prefs.capture.interval_ms = 813;
+    store.change(prefs.clone());
+    drop(store);
+    assert_eq!(open(dir.path()).prefs(), &prefs);
+}
+
+#[test]
+fn all_layout_sizes_survive_coalesced_moves_and_independent_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/window.toml");
+    drop(open(dir.path()));
+    fs::write(&path, "x = -1400\ny = 200\n").unwrap();
+    let mut store = open(dir.path());
+    assert_eq!(store.position(), Some((-1400, 200)));
+    assert!(store.prefs().snap_edges && store.prefs().remember_sizes);
+    assert_eq!(store.prefs().snap_distance, 12);
+    assert!(!store.prefs().appearance.allow_resize);
+    let layouts = [
+        WindowLayout::Widget,
+        WindowLayout::Compact,
+        WindowLayout::Wide,
+        WindowLayout::BoardOnly,
+        WindowLayout::Analysis,
+        WindowLayout::Studio,
+        WindowLayout::Custom,
+    ];
+    for (i, key) in layouts.into_iter().enumerate() {
+        store.set_layout_size(key, (700 + i as u16, 530));
+    }
+    store.set_position(-1250, 30);
+    store.set_layout_size(WindowLayout::Wide, (831, 645));
+    store.set_layout_size(WindowLayout::Wide, (0, 0));
+    drop(store);
+    let mut store = open(dir.path());
+    assert_eq!(store.position(), Some((-1250, 30)));
+    for (i, key) in layouts.into_iter().enumerate() {
+        let expected = if key == WindowLayout::Wide {
+            (831, 645)
+        } else {
+            (700 + i as u16, 530)
+        };
+        assert_eq!(store.layout_size(key), Some(expected));
+    }
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("wide = [831, 645]")
+    );
+    let mut prefs = store.prefs().clone();
+    prefs.remember_sizes = false;
+    prefs.snap_edges = false;
+    prefs.snap_distance = 64;
+    prefs.appearance.allow_resize = true;
+    store.change(prefs.clone());
+    store.set_layout_size(WindowLayout::Wide, (812, 650));
+    store.set_position(60, 70);
+    drop(store);
+    let store = open(dir.path());
+    assert_eq!(store.prefs(), &prefs);
+    assert_eq!(store.position(), Some((60, 70)));
+    assert_eq!(store.layout_size(WindowLayout::Wide), None);
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("wide = [831, 645]")
+    );
+    let exported = format::exchange(&prefs);
+    assert!(!exported.contains("831"));
+    assert_eq!(
+        format::import(Path::new("x.toml"), &exported, &Preferences::default()).unwrap(),
+        prefs
+    );
+    assert!(
+        format::import(
+            Path::new("x.toml"),
+            "[window]\nsnap_distance = 65\n",
+            &prefs
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -162,6 +249,37 @@ fn common_validation_checks_types_ranges_keys_and_line_numbers() {
     });
     assert_eq!(store.prefs(), &prefs);
     assert!(store.error().unwrap().contains("expected 300"));
+}
+
+#[test]
+fn workbench_shortcuts_preserve_old_assignments_and_explicit_conflicts() {
+    let path = Path::new("keybinds.toml");
+    let defaults = Preferences::default();
+    assert_eq!(defaults.bindings["command_palette"], "Ctrl+Shift+P");
+    assert_eq!(defaults.bindings["next_tab"], "Ctrl+Tab");
+    assert_eq!(defaults.bindings["previous_tab"], "Ctrl+Shift+Tab");
+    let old = "[bindings]\nsettings = 'shift+CTRL+tab'\n";
+    let legacy = format::import(path, old, &defaults).unwrap();
+    assert_eq!(legacy.bindings["settings"], "Ctrl+Shift+Tab");
+    assert_eq!(legacy.bindings["previous_tab"], "");
+    assert_eq!(
+        format::import(path, &format::exchange(&legacy), &defaults).unwrap(),
+        legacy
+    );
+    let conflict = format!("{old}previous_tab = 'Ctrl+Shift+Tab'\n");
+    assert!(
+        format::import(path, &conflict, &defaults)
+            .unwrap_err()
+            .contains("conflicts with")
+    );
+    let current = format::import(
+        path,
+        "[bindings]\nlayout_studio = 'Ctrl+F9'\ncommand_palette = ''",
+        &defaults,
+    )
+    .unwrap();
+    assert_eq!(current.bindings["layout_studio"], "Ctrl+F9");
+    assert_eq!(current.bindings["command_palette"], "");
 }
 
 #[test]

@@ -27,6 +27,7 @@ impl Default for FontStyle {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Appearance {
     pub sommelier: bool,
+    pub allow_resize: bool,
     pub scale: u16,
     pub ui: FontStyle,
     pub notation: FontStyle,
@@ -49,6 +50,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             sommelier: false,
+            allow_resize: false,
             scale: 100,
             ui: FontStyle::default(),
             notation: FontStyle::default(),
