@@ -7,15 +7,24 @@ const LABELS: &[u8; 13] = b".KQRBNPkqrbnp";
 
 fn environment() -> Result<Environment, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dll = exe.with_file_name("onnxruntime.dll");
+    let name =
+        std::env::consts::DLL_PREFIX.to_owned() + "onnxruntime" + std::env::consts::DLL_SUFFIX;
+    let dll = exe.with_file_name(&name);
+    #[cfg(target_os = "macos")]
+    let dll = match exe.parent().and_then(|dir| dir.parent()) {
+        Some(contents) if contents.ends_with("Contents") => contents.join("Frameworks").join(&name),
+        _ => dll,
+    };
     #[cfg(any(debug_assertions, test))]
     let dll = if dll.is_file() {
         dll
     } else {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/onnxruntime.dll")
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("runtime")
+            .join(&name)
     };
     if !dll.is_file() {
-        return Err("Не найден onnxruntime.dll. Проверь комплект GazChess.".into());
+        return Err(format!("Не найден {name}. Проверь комплект GazChess."));
     }
     ort::init_from(dll)
         .map_err(|e| format!("ONNX Runtime: {e}"))?
@@ -110,6 +119,18 @@ pub fn classify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the platform ONNX Runtime installed by the provisioning script"]
+    fn onnx_runtime_loads_embedded_model() {
+        let pixels = vec![128; 256 * 256 * 4];
+        let frame = Frame::new(&pixels, 256, 256).unwrap();
+        for _ in 0..2 {
+            let prediction = classify(&mut session().unwrap(), &frame, 0.0).unwrap();
+            assert_eq!(prediction.pieces, ['.'; 64]);
+            assert!(prediction.mean > 0.9);
+        }
+    }
 
     #[test]
     fn tile_order_luma_and_clamped_edges() {

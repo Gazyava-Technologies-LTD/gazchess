@@ -23,6 +23,10 @@ pub fn open(monitor: Monitor, rgba: Vec<u8>, cx: &mut App) -> Receiver<Region> {
     let (choice, rx) = mpsc::channel();
     let picture = to_image(rgba, monitor.width() as u32, monitor.height() as u32);
     let options = WindowOptions {
+        #[cfg(not(windows))]
+        window_bounds: Some(WindowBounds::Windowed(monitor.bounds)),
+        #[cfg(not(windows))]
+        display_id: Some(monitor.display),
         titlebar: None,
         kind: WindowKind::PopUp,
         is_resizable: false,

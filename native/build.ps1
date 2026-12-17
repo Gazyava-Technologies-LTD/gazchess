@@ -1,9 +1,10 @@
 # Windows x64 portable build. Both runtime downloads are pinned by SHA-256.
+param([string]$OutputDirectory = '')
 $ErrorActionPreference = 'Stop'
 $root = [System.IO.Path]::GetDirectoryName($PSScriptRoot)
 $engine = Join-Path $PSScriptRoot 'crates/engine'
 $vision = Join-Path $PSScriptRoot 'crates/vision'
-$output = Join-Path $root 'dist/GazChess-Rust'
+$output = if ($OutputDirectory) { [System.IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $root 'dist/GazChess-Rust' }
 $licenses = Join-Path $output 'licenses'
 $stockfish = Join-Path $output 'engine'
 

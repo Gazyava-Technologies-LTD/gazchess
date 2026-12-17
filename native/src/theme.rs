@@ -3,8 +3,18 @@ use std::sync::LazyLock;
 
 pub const TEXT: u32 = 0xe1e6ef;
 pub const WARN: u32 = 0xe7b578;
+#[cfg(windows)]
 pub const MONO: &str = "Consolas";
+#[cfg(windows)]
 pub const UI: &str = "Segoe UI";
+#[cfg(target_os = "linux")]
+pub const MONO: &str = "DejaVu Sans Mono";
+#[cfg(target_os = "linux")]
+pub const UI: &str = "DejaVu Sans";
+#[cfg(target_os = "macos")]
+pub const MONO: &str = "Menlo";
+#[cfg(target_os = "macos")]
+pub const UI: &str = "Helvetica Neue";
 pub const EDGE: f32 = 312.;
 pub const TRAIN_EDGE: f32 = 544.;
 

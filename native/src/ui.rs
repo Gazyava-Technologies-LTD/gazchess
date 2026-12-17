@@ -147,6 +147,9 @@ impl Workbench {
                     .pl(px(8.))
                     .gap(px(7.))
                     .window_control_area(WindowControlArea::Drag)
+                    .when(cfg!(target_os = "linux"), |d| {
+                        d.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
+                    })
                     .child(knight(19.))
                     .child(mono("gazchess", 12.))
                     .child(mono(format!(" /  {mode}"), 11.5).text_color(rgb(t.subtle))),

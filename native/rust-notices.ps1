@@ -1,7 +1,9 @@
-param([Parameter(Mandatory)][string]$Destination)
+param(
+    [Parameter(Mandatory)][string]$Destination,
+    [string]$Target = 'x86_64-pc-windows-msvc'
+)
 
 $ErrorActionPreference = 'Stop'
-$target = 'x86_64-pc-windows-msvc'
 $manifest = Join-Path $PSScriptRoot 'Cargo.toml'
 $encoding = [Console]::OutputEncoding
 try {
@@ -9,13 +11,13 @@ try {
     [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
     # On a clean machine metadata may need manifests omitted by cargo build.
     $json = cargo metadata --format-version 1 --locked --filter-platform $target --manifest-path $manifest
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot read the locked Windows dependency graph' }
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read the locked dependency graph for $Target" }
     $metadata = $json | ConvertFrom-Json
 
     # Metadata also resolves optional features of other platforms. Restrict its
-    # package list to the active Windows tree, including proc macros and build tools.
+    # package list to the active tree, including proc macros and build tools.
     $tree = cargo tree --locked --offline --target $target --manifest-path $manifest --edges normal,build --prefix none --format '{p}'
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot read the active Windows dependency tree' }
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read the active dependency tree for $Target" }
 } finally {
     [Console]::OutputEncoding = $encoding
 }

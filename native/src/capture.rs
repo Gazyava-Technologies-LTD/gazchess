@@ -58,7 +58,7 @@ fn watch(
     cancel: Receiver<()>,
 ) -> Result<(), String> {
     let mut stream =
-        Stream::start(monitor).map_err(|e| format!("Windows не запустила захват. {e}"))?;
+        Stream::start(monitor).map_err(|e| format!("Не удалось запустить захват. {e}"))?;
     let mut region = if let Mode::Area(area) = mode {
         Some(area)
     } else {
@@ -80,7 +80,7 @@ fn watch(
             .map_err(|e| format!("Захват прерван. {e}"))?
         else {
             if last_frame.elapsed() > Duration::from_secs(5) {
-                return Err("Нет кадров от Windows. Повтори поиск.".into());
+                return Err("Нет кадров с экрана. Повтори поиск.".into());
             }
             if !missed && last_frame.elapsed() > Duration::from_millis(700) {
                 let _ = tx.send(Event::Lost("Нет новых кадров. Жду доску.".into()));

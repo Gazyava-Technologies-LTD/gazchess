@@ -10,12 +10,25 @@ use std::{
 };
 
 fn executable() -> io::Result<PathBuf> {
-    let path = std::env::current_exe()?
-        .with_file_name("engine")
-        .join("stockfish.exe");
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "macos")]
+    if let Some(contents) = exe.parent().and_then(|dir| dir.parent())
+        && contents.ends_with("Contents")
+    {
+        return Ok(contents.join("Helpers/stockfish"));
+    }
+
+    let name = if cfg!(windows) {
+        "stockfish.exe"
+    } else {
+        "stockfish"
+    };
+    let path = exe.with_file_name("engine").join(name);
     #[cfg(any(debug_assertions, test))]
     if !path.is_file() {
-        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runtime/stockfish.exe"));
+        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("runtime")
+            .join(name));
     }
     Ok(path)
 }

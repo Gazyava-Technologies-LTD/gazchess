@@ -2,6 +2,39 @@
 use super::*;
 use std::io::Write;
 
+/// Verify the unpacked distribution without opening a display or recording the desktop.
+pub fn runtime() -> Result<(), String> {
+    let game = Game::default();
+    let img = board::Board::new(&game, None, "", Theme::new(false), false, 544).render();
+    let mut pixels = img.as_bytes(0).ok_or("Board rendering failed")?.to_vec();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let mut reader = gazchess_vision::Recognizer::new()?;
+    if reader.read(&pixels, 544)?.pieces != game.pieces() {
+        return Err("Board mismatch".into());
+    }
+    let engine = Engine::new();
+    let fen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2";
+    engine.search(1, fen.into(), 300);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        if let Some(result) = engine.poll() {
+            if let Some(error) = result.error {
+                return Err(error);
+            }
+            if result.done {
+                if result.best == "d8h4" && result.score == "−M1" {
+                    return Ok(());
+                }
+                return Err(format!("Unexpected analysis: {result:?}"));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err("Timed out waiting for Stockfish".into())
+}
+
 type View = WindowHandle<Workbench>;
 struct Log {
     start: Instant,

@@ -11,7 +11,6 @@ publish = false
 
 [dependencies]
 gpui = "0.3.0"
-gpui_platform = "0.3.0"
 gazchess-game = { path = "crates/game" }
 gazchess-engine = { path = "crates/engine" }
 gazchess-vision = { path = "crates/vision" }
@@ -19,6 +18,18 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 resvg = { version = "0.51", default-features = false }
 raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["x11"] }
+x11rb = { version = "0.13", features = ["randr", "image"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["font-kit", "runtime_shaders"] }
+xcap = { version = "0.10.1", default-features = false }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWindow", "NSView", "NSScreen"] }
+
+[target.'cfg(windows)'.dependencies]
+gpui_platform = "0.3.0"
 windows = { version = "0.62", features = [
   "Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11",
   "Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D",
@@ -32,4 +43,4 @@ debug = 0
 
 [profile.release]
 opt-level = 2
-incremental = true
+incremental = false

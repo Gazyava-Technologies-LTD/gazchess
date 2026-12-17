@@ -1,10 +1,12 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod board;
 mod capture;
 mod fen;
+#[cfg_attr(not(windows), path = "unix_frames.rs")]
 mod frames;
 mod picker;
+#[cfg_attr(not(windows), path = "unix_platform.rs")]
 mod platform;
 mod smoke;
 mod theme;
@@ -126,6 +128,12 @@ fn options(
             };
     }
     WindowOptions {
+        #[cfg(not(windows))]
+        kind: if layout == Layout::Trainer {
+            WindowKind::Normal
+        } else {
+            WindowKind::Floating
+        },
         display_id,
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -479,12 +487,12 @@ impl Workbench {
                 self.refresh();
             }
             Analyze if self.phase == Phase::Live => {
-                self.begin(Monitor::for_window(window), Mode::Auto)
+                self.begin(Monitor::for_window(window, cx), Mode::Auto)
             }
             Analyze => self.refresh(),
-            Start => self.begin(Monitor::for_window(window), Mode::Auto),
+            Start => self.begin(Monitor::for_window(window, cx), Mode::Auto),
             Stop => self.stop(),
-            Pick => self.begin(Monitor::for_window(window), Mode::Preview),
+            Pick => self.begin(Monitor::for_window(window, cx), Mode::Preview),
             Fen if self.phase == Phase::Manual => {
                 self.editor = Some(FenEditor::new(self.game.fen()))
             }
@@ -564,7 +572,15 @@ impl Workbench {
 
 fn main() {
     let start = Instant::now();
-    let smoke = std::env::args().nth(1).as_deref() == Some("--smoke");
+    let mode = std::env::args().nth(1);
+    if mode.as_deref() == Some("--check-runtime") {
+        if let Err(message) = smoke::runtime() {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let smoke = mode.as_deref() == Some("--smoke");
     let Some(_instance) = platform::Instance::acquire() else {
         return;
     };

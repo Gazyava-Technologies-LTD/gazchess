@@ -134,7 +134,7 @@ pub struct Monitor {
     pub widget: usize,
 }
 impl Monitor {
-    pub fn for_window(window: &Window) -> Self {
+    pub fn for_window(window: &Window, _cx: &gpui::App) -> Self {
         unsafe {
             let hwnd = handle(window);
             let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
