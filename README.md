@@ -45,6 +45,8 @@ Windows-сборка без подписи издателя. Сверить за
 
 ## Разработка
 
+[Спецификация продукта](docs/PRODUCT.md) · [Дорожная карта](docs/ROADMAP.md) · [Архитектура](docs/ARCHITECTURE.md) · [Руководство разработчика](docs/DEVELOPMENT.md)
+
 [Проект и тесты](native/README.md) · [Интерфейс](docs/rust-gpui/style-guide.md) · [Публикация релизов](docs/releasing.md)
 
 На Windows из исходников можно запустить [GazChess.cmd](GazChess.cmd). При первом запуске он вызывает [скрипт сборки](native/build.ps1). Исходники всех платформ находятся в `native/`.
