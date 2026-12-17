@@ -1,16 +1,22 @@
 use crate::{Frame, Placement, Rgb, START, delta, has_kings};
+use gazchess_palette::{BUILTINS, Role, builtin};
 use resvg::{tiny_skia, usvg};
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
+#[path = "../../../assets/pieces/glyphs.rs"]
+mod glyphs;
 #[cfg(test)]
 mod tests;
 
-const PALETTES: [[Rgb; 2]; 2] = [
-    [[162, 175, 191], [104, 120, 140]], // Graphite
-    [[164, 168, 173], [101, 106, 115]], // Carbon
-];
-const HIGHLIGHT: [Rgb; 2] = [[190, 215, 250], [246, 202, 186]];
-const SELECTED: [Rgb; 2] = [[145, 195, 255], [238, 179, 164]];
-const CHECK: Rgb = [225, 129, 120];
+static PALETTES: LazyLock<[[Rgb; 2]; BUILTINS.len()]> =
+    LazyLock::new(|| BUILTINS.map(|name| colors(name, [Role::Light, Role::Dark])));
+
+fn colors<const K: usize>(name: &str, roles: [Role; K]) -> [Rgb; K] {
+    let palette = builtin(name).unwrap();
+    roles.map(|role| {
+        let [r, g, b, _] = palette[role].rgba();
+        [r, g, b]
+    })
+}
 const N: usize = 24;
 const INK: f32 = 0.1;
 const MAX_ERROR: f32 = 0.19;
@@ -71,9 +77,17 @@ impl Background {
     }
 
     pub fn local_theme(&self) -> Option<usize> {
+        // Graphite and Paper fall within the same tolerance. Prefer exact matches.
         PALETTES
             .iter()
-            .position(|colors| (0..2).all(|p| delta(self.palette[p], colors[p]) < 5))
+            .enumerate()
+            .filter_map(|(i, colors)| {
+                let error =
+                    delta(self.palette[0], colors[0]).max(delta(self.palette[1], colors[1]));
+                (error < 5).then_some((error, i))
+            })
+            .min()
+            .map(|(_, i)| i)
     }
 
     /// Validate the grid before *any* classifier. An opaque overlay covering
@@ -90,12 +104,16 @@ impl Background {
             if marked.len() > 4 {
                 return None;
             }
+            let [highlight, selected, check] = colors(
+                BUILTINS[theme],
+                [Role::Highlight, Role::BoardSelected, Role::Check],
+            );
             for &i in &marked {
                 let base = PALETTES[theme][parity(i)];
                 let last = std::array::from_fn(|c| {
-                    ((32 * u16::from(base[c]) + 68 * u16::from(HIGHLIGHT[theme][c])) / 100) as u8
+                    ((32 * u16::from(base[c]) + 68 * u16::from(highlight[c])) / 100) as u8
                 });
-                if ![last, SELECTED[theme], CHECK]
+                if ![last, selected, check]
                     .iter()
                     .any(|&color| delta(color, self.cells[i]) < 8)
                 {
@@ -132,13 +150,21 @@ impl Tile {
         let mask = std::array::from_fn(|i| {
             let u = 0.11 + 0.78 * ((i % N) as f32 + 0.5) / N as f32;
             let v = 0.06 + 0.88 * ((i / N) as f32 + 0.5) / N as f32;
-            let rgb = pixel(u, v);
-            let strength = ((delta(bg, rgb) as f32 - 12.0) / 36.0).clamp(0.0, 1.0);
-            let value = (rgb[0] as f32 + rgb[1] as f32 + rgb[2] as f32) / 765.0;
-            ink += strength;
-            light += value * strength;
-            // Removing the background also removes last-move highlights.
-            strength * (2.0 * value - 1.0)
+            // Average over the sample area. A single point can miss a whole
+            // stroke on a small Outline glyph at a fractional monitor scale.
+            let mut weight = 0.0;
+            for dx in [-1.0 / 3.0, 0.0, 1.0 / 3.0] {
+                for dy in [-1.0 / 3.0, 0.0, 1.0 / 3.0] {
+                    let rgb = pixel(u + dx * 0.78 / N as f32, v + dy * 0.88 / N as f32);
+                    let strength = ((delta(bg, rgb) as f32 - 12.0) / 36.0).clamp(0.0, 1.0) / 9.0;
+                    let value = (rgb[0] as f32 + rgb[1] as f32 + rgb[2] as f32) / 765.0;
+                    ink += strength;
+                    light += value * strength;
+                    // Removing the background also removes last-move highlights.
+                    weight += strength * (2.0 * value - 1.0);
+                }
+            }
+            weight
         });
         Self {
             mask,
@@ -164,40 +190,53 @@ fn cells(frame: &Frame<'_>, bg: &Background) -> Vec<Tile> {
 }
 
 pub struct Model {
-    palette: Option<[Rgb; 2]>,
-    templates: Vec<(char, Tile)>,
+    palette: [Rgb; 2],
+    templates: Templates,
+}
+
+struct Templates {
+    area: f32,
+    pieces: Vec<(char, Tile)>,
+}
+
+impl Templates {
+    fn fit(&self, tiles: &[Tile]) -> Option<(Placement, f32)> {
+        let mut pieces = ['.'; 64];
+        let mut sum = 0.0;
+        let mut occupied = 0;
+        for (cell, piece) in tiles.iter().zip(&mut pieces) {
+            if cell.ink < INK * self.area {
+                continue;
+            }
+            let mut best = MAX_ERROR * self.area;
+            for (name, template) in &self.pieces {
+                let error = template.distance(cell);
+                if error < best {
+                    *piece = *name;
+                    best = error;
+                }
+            }
+            if *piece == '.' {
+                return None;
+            }
+            sum += best;
+            occupied += 1;
+        }
+        has_kings(&pieces).then(|| (pieces, sum / (occupied as f32 * self.area)))
+    }
 }
 
 impl Model {
-    fn closest(&self, cell: &Tile) -> Option<char> {
-        if cell.ink < INK {
-            return Some('.');
-        }
-        let mut best = MAX_ERROR;
-        let mut piece = None;
-        for (name, template) in &self.templates {
-            let error = template.distance(cell);
-            if error < best {
-                piece = Some(*name);
-                best = error;
-            }
-        }
-        piece
-    }
-
     pub fn read(&self, frame: &Frame<'_>, bg: &Background) -> Option<Placement> {
-        let colors = self.palette.unwrap_or(bg.palette);
         let matches = (0..64)
-            .filter(|&i| delta(colors[parity(i)], bg.cells[i]) < 24)
+            .filter(|&i| delta(self.palette[parity(i)], bg.cells[i]) < 24)
             .count();
         if matches < 52 {
             return None;
         }
-        let mut pieces = ['.'; 64];
-        for (i, cell) in cells(frame, bg).iter().enumerate() {
-            pieces[i] = self.closest(cell)?;
-        }
-        has_kings(&pieces).then_some(pieces)
+        self.templates
+            .fit(&cells(frame, bg))
+            .map(|(pieces, _)| pieces)
     }
 }
 
@@ -251,8 +290,11 @@ pub fn calibrate(
                 .filter(|(piece, _)| *piece != '.')
                 .collect();
             let model = Model {
-                palette: Some(bg.palette),
-                templates,
+                palette: bg.palette,
+                templates: Templates {
+                    area: 1.0,
+                    pieces: templates,
+                },
             };
             if model.read(frame, bg) == Some(pieces) {
                 return Some((model, pieces));
@@ -263,12 +305,14 @@ pub fn calibrate(
     None
 }
 
+#[cfg(test)]
 macro_rules! piece {
     ($name:literal) => {
         include_bytes!(concat!("../../../assets/pieces/", $name, ".svg")) as &[u8]
     };
 }
 
+#[cfg(test)]
 const ART: [(char, &[u8]); 12] = [
     ('K', piece!("wk")),
     ('Q', piece!("wq")),
@@ -297,29 +341,60 @@ fn render(svg: &[u8], side: u32, bg: Rgb, fraction: f32) -> Result<tiny_skia::Pi
     Ok(pixmap)
 }
 
-fn build_trainer() -> Result<Model, String> {
-    let mut templates = Vec::new();
-    for (name, svg) in ART {
-        let bg = PALETTES[0][0];
-        for fraction in [1.0, 36.0 / 39.0] {
-            let pixmap = render(svg, 78, bg, fraction)?;
-            let tile = Tile::new(bg, |u, v| {
-                let px = pixmap.pixel((u * 78.0) as u32, (v * 78.0) as u32).unwrap();
-                [px.red(), px.green(), px.blue()]
-            });
-            templates.push((name, tile));
-        }
+pub struct Trainer(Vec<Templates>);
+
+impl Trainer {
+    pub fn read(&self, frame: &Frame<'_>, bg: &Background) -> Option<Placement> {
+        let tiles = cells(frame, bg);
+        // Compare whole positions. Mixing individual glyphs from different
+        // sets can turn, for instance, a Pixel bishop into another set's pawn.
+        let (pieces, error, area) = self
+            .0
+            .iter()
+            .filter_map(|style| {
+                let (pieces, score) = style.fit(&tiles)?;
+                Some((pieces, score, style.area))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        // Keep the neural classifier for unfamiliar boards unless the
+        // artwork matches a built-in set very closely.
+        (error < 0.10 && (bg.local_theme().is_some() || error * area < 0.05)).then_some(pieces)
     }
-    Ok(Model {
-        palette: None,
-        templates,
+}
+
+fn build_style(style: &str, fraction: f32) -> Result<Templates, String> {
+    let mut pieces = Vec::with_capacity(12);
+    for (index, name) in "PNBRQKpnbrqk".chars().enumerate() {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">{}</svg>"#,
+            glyphs::draw(style, index)
+        );
+        let bg = PALETTES[0][0];
+        let pixmap = render(svg.as_bytes(), 68, bg, fraction)?;
+        let tile = Tile::new(bg, |u, v| {
+            let px = pixmap.pixel((u * 68.0) as u32, (v * 68.0) as u32).unwrap();
+            [px.red(), px.green(), px.blue()]
+        });
+        pieces.push((name, tile));
+    }
+    Ok(Templates {
+        area: fraction * fraction,
+        pieces,
     })
 }
 
-pub fn trainer() -> Result<&'static Model, String> {
-    static TRAINER: OnceLock<Result<Model, String>> = OnceLock::new();
+pub fn trainer() -> Result<&'static Trainer, String> {
+    static TRAINER: OnceLock<Result<Trainer, String>> = OnceLock::new();
     TRAINER
-        .get_or_init(build_trainer)
+        .get_or_init(|| {
+            let mut models = Vec::new();
+            for (style, _) in glyphs::SETS {
+                for percent in (50..=100).step_by(5) {
+                    models.push(build_style(style, percent as f32 / 100.0)?);
+                }
+            }
+            Ok(Trainer(models))
+        })
         .as_ref()
         .map_err(Clone::clone)
 }

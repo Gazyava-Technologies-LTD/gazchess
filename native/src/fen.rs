@@ -1,21 +1,100 @@
-use crate::theme::{MONO, TEXT, Theme, UI, WARN};
+use crate::theme::{self, Theme, scaled as px};
 use gazchess_game::Game;
 use gazchess_i18n::{tr, tr_format};
 use gpui::{
-    AnyElement, App, ClipboardItem, HighlightStyle, KeyDownEvent, StyledText, div, prelude::*, px,
-    rgb,
+    AnyElement, App, ClipboardItem, Font, HighlightStyle, KeyDownEvent, Pixels, StyledText,
+    TextRun, Window, WindowTextSystem, div, font, prelude::*, rgb,
 };
 use std::ops::Range;
 
-const COLUMNS: usize = 38;
 const MAX_LEN: usize = 150;
+const WIDTH: f32 = 314.;
+// Subtract both panels' padding and borders, plus a little room for overhang.
+const TEXT_WIDTH: f32 = WIDTH - 2. * (8. + 1. + 6. + 1.) - 2.;
 
 /// Single-line ASCII position with soft wraps for the compact widget.
+#[derive(Clone)]
 pub struct FenEditor {
     text: String,
     cursor: usize,
     anchor: usize,
     error: Option<&'static str>,
+}
+
+/// Byte offsets are also character indices because the editor accepts ASCII only.
+/// The trailing blank lets the block caret sit past the final character.
+struct Rows {
+    text: String,
+    x: Vec<Pixels>,
+    ranges: Vec<Range<usize>>,
+    active: usize,
+}
+
+impl Rows {
+    fn measure(editor: &FenEditor, system: &WindowTextSystem) -> Self {
+        let text = format!("{} ", editor.text);
+        let (family, size, weight) = theme::font(1, 12.5);
+        let mut face = font(family);
+        face.weight = weight;
+        let line = system.layout_line(text.clone(), size, &[run(face, text.len())], None);
+        let x = (0..=text.len()).map(|i| line.x_for_index(i)).collect();
+        Self::wrap(text, x, px(TEXT_WIDTH), editor.cursor)
+    }
+
+    fn wrap(text: String, x: Vec<Pixels>, width: Pixels, cursor: usize) -> Self {
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        for i in 1..text.len() {
+            if x[i + 1] - x[start] > width {
+                ranges.push(start..i);
+                start = i;
+            }
+        }
+        ranges.push(start..text.len());
+        let active = ranges.partition_point(|r| r.end <= cursor);
+        Self {
+            text,
+            x,
+            ranges,
+            active,
+        }
+    }
+
+    fn vertical(&self, cursor: usize, down: bool) -> usize {
+        let row = if down {
+            self.active + 1
+        } else if self.active == 0 {
+            return 0;
+        } else {
+            self.active - 1
+        };
+        let Some(target) = self.ranges.get(row) else {
+            return self.text.len() - 1;
+        };
+        let column = self.x[cursor] - self.x[self.ranges[self.active].start];
+        let goal = self.x[target.start] + column;
+        target
+            .clone()
+            .min_by_key(|&i| (self.x[i] - goal).abs())
+            .unwrap_or(target.start)
+    }
+
+    fn visible(&self, count: usize) -> &[Range<usize>] {
+        let count = count.clamp(1, self.ranges.len());
+        let start = self
+            .active
+            .saturating_sub(count / 2)
+            .min(self.ranges.len() - count);
+        &self.ranges[start..start + count]
+    }
+}
+
+fn run(font: Font, len: usize) -> TextRun {
+    TextRun {
+        font,
+        len,
+        ..Default::default()
+    }
 }
 
 impl FenEditor {
@@ -90,8 +169,10 @@ impl FenEditor {
                 self.cursor = match key {
                     "home" => 0,
                     "end" => self.text.len(),
-                    "up" => self.cursor.saturating_sub(COLUMNS),
-                    "down" => (self.cursor + COLUMNS).min(self.text.len()),
+                    "up" | "down" => {
+                        let system = WindowTextSystem::new(cx.text_system().clone());
+                        Rows::measure(self, &system).vertical(self.cursor, key == "down")
+                    }
                     "left" if !mods.shift && !range.is_empty() => range.start,
                     "right" if !mods.shift && !range.is_empty() => range.end,
                     "left" => self.cursor.saturating_sub(1),
@@ -123,19 +204,15 @@ impl FenEditor {
         None
     }
 
-    fn lines(&self, theme: Theme) -> Vec<StyledText> {
-        // A trailing blank lets the block caret sit past the final character.
-        let mut text = self.text.clone();
-        text.push(' ');
+    fn lines(&self, theme: Theme, rows: &Rows, count: usize) -> Vec<StyledText> {
         let mut range = self.selection();
         if range.is_empty() {
             range.end += 1;
         }
-        (0..text.len())
-            .step_by(COLUMNS)
-            .map(|start| {
-                let end = (start + COLUMNS).min(text.len());
-                let row = StyledText::new(text[start..end].to_owned());
+        rows.visible(count)
+            .iter()
+            .map(|&Range { start, end }| {
+                let row = StyledText::new(rows.text[start..end].to_owned());
                 let selected = range.start.max(start)..range.end.min(end);
                 if selected.is_empty() {
                     return row;
@@ -150,75 +227,176 @@ impl FenEditor {
             .collect()
     }
 
-    pub fn view(&self, carbon: bool) -> AnyElement {
-        let theme = Theme::new(carbon);
-        let (footer, tone) = match self.error {
+    pub fn view(&self, theme: Theme) -> AnyElement {
+        Panel {
+            editor: self.clone(),
+            theme,
+        }
+        .into_any_element()
+    }
+}
+
+#[derive(gpui::IntoElement)]
+struct Panel {
+    editor: FenEditor,
+    theme: Theme,
+}
+
+impl RenderOnce for Panel {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self { editor, theme } = self;
+        let system = window.text_system();
+        let (ui, size, weight) = theme::font(0, 12.);
+        let (mono, notation, nw) = theme::font(1, 12.5);
+        let (footer, tone) = match editor.error {
             Some("fen.long") => (
                 tr_format("fen.long", &[("limit", &MAX_LEN.to_string())]),
-                WARN,
+                theme.warning,
             ),
-            Some(key) => (tr(key).to_owned(), WARN),
+            Some(key) => (tr(key).to_owned(), theme.warning),
             None => (tr("fen.keys").to_owned(), theme.subtle),
         };
+        let mut face = font(ui.clone());
+        face.weight = weight;
+        let title = tr("fen.title");
+        let paste = tr("fen.paste");
+        let header_width: Pixels = [title, paste]
+            .into_iter()
+            .map(|s| {
+                system
+                    .layout_line(s, size, &[run(face.clone(), s.len())], None)
+                    .width
+            })
+            .sum();
+        let title_size = size * (px(WIDTH - 30.) / header_width).min(1.);
+        let header_height = (title_size * 1.3).max(px(20.));
+        // Keep the entire translated status in the compact layout, including
+        // the long invalid-position message, without reducing notation size.
+        let mut caption = size * (11.5 / 12.);
+        let footer_height = loop {
+            let line = caption * 1.3;
+            let height = system
+                .shape_text(
+                    footer.clone().into(),
+                    caption,
+                    &[run(face.clone(), footer.len())],
+                    Some(px(WIDTH - 20.)),
+                    None,
+                )
+                .ok()
+                .and_then(|lines| lines.first().map(|l| l.size(line).height))
+                .unwrap_or(line);
+            if height <= px(52.) || caption <= px(10.) {
+                break height.max(px(30.));
+            }
+            caption -= px(1.);
+        };
+        let rows = Rows::measure(&editor, system);
+        let line = (notation * 1.3).max(px(18.));
+        // Reserve room for the action row, margins and panel padding.
+        let room = window.viewport_size().height - px(84.) - header_height - footer_height;
+        let count = (room / line).floor().max(1.) as usize;
+        let count = count.min(rows.ranges.len().max(4));
         div()
             .flex()
             .flex_col()
-            .w(px(314.))
-            .h(px(160.))
+            .flex_shrink_0()
+            .w(px(WIDTH))
             .gap(px(4.))
             .p(px(8.))
-            .border_1()
+            .border(px(1.))
             .border_color(rgb(theme.rule))
             .rounded(px(3.))
             .bg(rgb(theme.panel))
-            .font_family(UI)
-            .text_size(px(12.))
-            .text_color(rgb(TEXT))
+            .font_family(ui)
+            .font_weight(weight)
+            .text_size(title_size)
+            .line_height(header_height)
+            .text_color(rgb(theme.text))
             .child(
                 div()
                     .flex()
                     .justify_between()
                     .items_center()
-                    .h(px(20.))
-                    .child(tr("fen.title"))
-                    .child(div().text_color(rgb(theme.subtle)).child(tr("fen.paste"))),
+                    .h(header_height)
+                    .child(title)
+                    .child(div().text_color(rgb(theme.subtle)).child(paste)),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .h(px(84.))
+                    .h(line * count as f32 + px(12.))
                     .px(px(6.))
                     .py(px(5.))
-                    .border_1()
-                    .border_color(rgb(if self.error.is_some() {
-                        WARN
+                    .border(px(1.))
+                    .border_color(rgb(if editor.error.is_some() {
+                        theme.warning
                     } else {
                         theme.accent
                     }))
                     .rounded(px(2.))
                     .bg(rgb(theme.editor))
-                    .font_family(MONO)
-                    .text_size(px(12.5))
-                    .line_height(px(18.))
+                    .font_family(mono)
+                    .font_weight(nw)
+                    .text_size(notation)
+                    .line_height(line)
                     .whitespace_nowrap()
-                    .children(self.lines(theme)),
+                    .children(editor.lines(theme, &rows, count)),
             )
             .child(
                 div()
-                    .h(px(30.))
-                    .text_size(px(11.5))
-                    .line_height(px(15.))
+                    .h(footer_height)
+                    .text_size(caption)
+                    .line_height(caption * 1.3)
                     .text_color(rgb(tone))
                     .child(footer),
             )
-            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proportional_columns_follow_glyph_positions_and_wrap_boundaries() {
+        // The narrow '1' and the wide 'W' swap places on the next row.
+        let rows = |cursor| {
+            Rows::wrap(
+                "W1P1WP ".into(),
+                [0., 18., 23., 38., 43., 61., 76., 83.].map(px).into(),
+                px(38.),
+                cursor,
+            )
+        };
+        assert_eq!(rows(0).ranges, [0..3, 3..6, 6..7]);
+        assert_eq!(rows(1).vertical(1, true), 5);
+        assert_eq!(rows(5).vertical(5, false), 2);
+        assert_eq!(rows(3).vertical(3, false), 0);
+        assert_eq!(rows(1).vertical(1, false), 0);
+        assert_eq!(rows(6).vertical(6, true), 6);
+        assert_eq!(rows(3).visible(1)[0], 3..6);
+    }
+
+    #[test]
+    fn compact_view_keeps_every_caret_visible_at_maximum_size() {
+        let text = format!("{} ", "W".repeat(MAX_LEN));
+        for zoom in [0.75, 1., 1.5] {
+            let width = px(TEXT_WIDTH * zoom);
+            let x: Vec<_> = (0..=text.len())
+                .map(|i| px(i as f32 * 25. * zoom))
+                .collect();
+            for cursor in 0..=MAX_LEN {
+                let rows = Rows::wrap(text.clone(), x.clone(), width, cursor);
+                let visible = rows.visible(2);
+                assert!(visible.iter().any(|r| r.contains(&cursor)));
+                assert!(visible.iter().all(|r| x[r.end] - x[r.start] <= width));
+                assert_eq!(rows.ranges.first().unwrap().end, 11);
+                assert_eq!(rows.ranges.last().unwrap().end, MAX_LEN + 1);
+            }
+        }
+    }
 
     #[test]
     fn locale_switch_preserves_fen_buffer_selection_and_position() {
@@ -231,7 +409,7 @@ mod tests {
         editor.cursor = 8;
         for code in LANGUAGES {
             set_language(code);
-            let _view = editor.view(false);
+            let _view = editor.view(Theme::new(false));
             assert_eq!(editor.text, fen);
             assert_eq!(editor.selection(), 2..8);
             assert_eq!(editor.submit().unwrap().fen(), fen);

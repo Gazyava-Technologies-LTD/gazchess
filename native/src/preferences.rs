@@ -5,6 +5,9 @@ use gazchess_i18n::set_language;
 use gazchess_settings::{Preferences, Store, normalize_binding};
 use gpui::*;
 
+use crate::theme_store::ThemeStore;
+use gazchess_palette::{Palette, ThemeFile, builtin};
+impl Global for ThemeStore {}
 struct Storage(Store);
 impl Global for Storage {}
 
@@ -23,17 +26,67 @@ pub fn current(cx: &App) -> &Preferences {
     &cx.global::<Active>().0
 }
 
+pub fn palette(id: &str, cx: &App) -> Option<Palette> {
+    builtin(id).or_else(|| cx.global::<ThemeStore>().themes.get(id).map(|t| t.palette))
+}
+pub fn active_file(cx: &App) -> ThemeFile {
+    let id = &current(cx).theme;
+    cx.global::<ThemeStore>()
+        .themes
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| {
+            let base = if builtin(id).is_some() {
+                id.as_str()
+            } else {
+                "graphite"
+            };
+            ThemeFile {
+                name: theme_name(base, cx),
+                author: String::new(),
+                base: base.into(),
+                palette: builtin(base).unwrap(),
+            }
+        })
+}
+pub fn theme_name(id: &str, cx: &App) -> String {
+    match id {
+        "graphite" | "carbon" => gazchess_i18n::tr(&format!("settings.{id}")).into(),
+        "oled" => "OLED".into(),
+        _ => cx
+            .global::<ThemeStore>()
+            .themes
+            .get(id)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| {
+                let mut s = id.to_owned();
+                if let Some(first) = s.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                s
+            }),
+    }
+}
 pub fn theme(cx: &App) -> Theme {
-    Theme::new(current(cx).theme == "carbon")
+    let p = current(cx);
+    let mut colors = palette(&p.theme, cx).unwrap_or_default();
+    if !p.board.linked {
+        colors = colors.with_board(palette(&p.board.theme, cx).unwrap_or_default());
+    }
+    Theme::from_palette(colors, p.theme == "carbon")
 }
 
-pub fn install(storage: Store, cx: &mut App) {
+pub fn install(storage: Store, themes: ThemeStore, cx: &mut App) {
+    cx.set_global(themes);
     set_language(&storage.prefs().language);
+    crate::theme::configure(&storage.prefs().appearance, cx);
     cx.set_global(Active(storage.prefs().clone()));
     cx.set_global(Storage(storage));
+    crate::art::install(cx);
     cx.on_app_quit(|cx| {
         let storage = cx.remove_global::<Storage>();
-        cx.background_spawn(async move { drop(storage) })
+        let themes = cx.remove_global::<ThemeStore>();
+        cx.background_spawn(async move { drop((storage, themes)) })
     })
     .detach();
 }
@@ -44,7 +97,14 @@ fn publish(cx: &mut App) {
         if next.language != current(cx).language {
             set_language(&next.language);
         }
+        let reload = crate::art::changed(current(cx), next);
+        if next.appearance != current(cx).appearance {
+            crate::theme::configure(&next.appearance, cx);
+        }
         cx.set_global(Active(next.clone()));
+        if reload {
+            crate::art::load(cx);
+        }
     }
     cx.refresh_windows();
 }
@@ -63,6 +123,13 @@ pub fn edit(cx: &mut App, change: impl FnOnce(&mut Preferences)) {
 }
 
 pub fn poll(cx: &mut App) {
+    if cx.global_mut::<ThemeStore>().poll() {
+        if let Some(id) = cx.global_mut::<ThemeStore>().saved.take() {
+            edit(cx, |p| p.theme = id);
+        }
+        cx.set_global(Active(current(cx).clone()));
+        cx.refresh_windows();
+    }
     if cx.global_mut::<Storage>().0.poll() {
         publish(cx);
     }

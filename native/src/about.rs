@@ -1,7 +1,7 @@
 //! Local build information and an on-demand, all-or-nothing GitHub contributor list.
 use crate::{
     preferences,
-    theme::{MONO, TEXT, Theme},
+    theme::{MONO, Theme, scaled as px},
 };
 use gazchess_i18n::tr;
 use gpui::{prelude::*, *};
@@ -307,7 +307,7 @@ fn button(
         .cursor_pointer()
         .focusable()
         .tab_stop(true)
-        .hover(move |s| s.bg(rgb(t.selected)).text_color(rgb(TEXT)))
+        .hover(move |s| s.bg(rgb(t.selected)).text_color(rgb(t.text)))
         .active(move |s| s.bg(rgb(t.editor)))
         .focus_visible(move |s| s.border_2().border_color(rgb(t.accent)))
         .on_click(move |_, _, cx| click(cx))
@@ -458,7 +458,7 @@ impl Render for About {
             .gap(px(8.))
             .text_size(px(12.5))
             .line_height(px(18.))
-            .text_color(rgb(TEXT))
+            .text_color(rgb(t.text))
             .child(header)
             .child(info)
             .child(links)

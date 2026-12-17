@@ -99,6 +99,32 @@ pub struct Reading {
     pub uncertain: bool,
 }
 
+fn board(rgba: &[u8], size: usize) -> Result<(Frame<'_>, Background, Vec<usize>), String> {
+    let frame = Frame::new(rgba, size, size)
+        .filter(|_| size >= 8 * 8)
+        .ok_or("Некорректный кадр доски.")?;
+    let background = Background::measure(&frame);
+    let marked = background
+        .checked_marks()
+        .ok_or("Доска перекрыта или сместилась. Проверь рамку.")?;
+    Ok((frame, background, marked))
+}
+
+impl Reading {
+    /// Read built-in trainer artwork alone, without loading the ONNX Runtime.
+    /// Returns None for unknown artwork, invalid frames or obstructed boards.
+    pub fn from_trainer(rgba: &[u8], size: usize, known: &[char; 64]) -> Option<Self> {
+        let (frame, background, marked) = board(rgba, size).ok()?;
+        let pieces = templates::trainer().ok()?.read(&frame, &background)?;
+        Some(Self {
+            flipped: orientation(&pieces, known),
+            pieces,
+            marked,
+            uncertain: false,
+        })
+    }
+}
+
 fn orientation(pieces: &Placement, known: &Placement) -> bool {
     if pieces == known {
         return false;
@@ -151,26 +177,19 @@ impl Recognizer {
     }
 
     pub fn read(&mut self, rgba: &[u8], size: usize) -> Result<Reading, String> {
-        let frame = Frame::new(rgba, size, size)
-            .filter(|_| size >= 8 * 8)
-            .ok_or("Некорректный кадр доски.")?;
-        let background = Background::measure(&frame);
-        let marked = background
-            .checked_marks()
-            .ok_or("Доска перекрыта или сместилась. Проверь рамку.")?;
+        let (frame, background, marked) = board(rgba, size)?;
         let reading = |pieces: Placement, uncertain| Reading {
             flipped: orientation(&pieces, &self.reference),
             pieces,
             marked,
             uncertain,
         };
-        if background.local_theme().is_some() {
-            if let Some(pieces) = templates::trainer()?.read(&frame, &background) {
-                return Ok(reading(pieces, false));
-            }
-        } else if let Some(model) = &self.calibrated
+        if let Some(model) = &self.calibrated
             && let Some(pieces) = model.read(&frame, &background)
         {
+            return Ok(reading(pieces, false));
+        }
+        if let Some(pieces) = templates::trainer()?.read(&frame, &background) {
             return Ok(reading(pieces, false));
         }
 

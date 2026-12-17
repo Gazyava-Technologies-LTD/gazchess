@@ -2,7 +2,8 @@ use crate::{
     board::to_image,
     frames::Region,
     platform::{self, Monitor},
-    theme::UI,
+    preferences,
+    theme::{self, scaled},
 };
 use gazchess_i18n::{tr, tr_format};
 use gpui::{prelude::*, *};
@@ -56,10 +57,9 @@ pub fn open(monitor: Monitor, rgba: Vec<u8>, cx: &mut App) -> Receiver<Region> {
 }
 
 fn square(start: (f32, f32), end: (f32, f32), width: usize, height: usize) -> Region {
-    let (x, y) = (
-        start.0.round().clamp(0., width as f32) as usize,
-        start.1.round().clamp(0., height as f32) as usize,
-    );
+    let clamp = |p: (f32, f32)| (p.0.clamp(0., width as f32), p.1.clamp(0., height as f32));
+    let (start, end) = (clamp(start), clamp(end));
+    let (x, y) = (start.0.round() as usize, start.1.round() as usize);
     let (dx, dy) = (end.0 - start.0, end.1 - start.1);
     let side = (dx.abs().max(dy.abs()).round() as usize)
         .min(if dx < 0. { x } else { width - x })
@@ -71,7 +71,52 @@ fn square(start: (f32, f32), end: (f32, f32), width: usize, height: usize) -> Re
     }
 }
 
+// Both the pointer and the frame live in logical viewport pixels. Map each
+// axis separately: fractional DPI may round the window size by one pixel.
+// The application's font/spacing zoom must never change the selected pixels.
+#[derive(Clone, Copy)]
+struct Projection {
+    width: usize,
+    height: usize,
+    dx: Pixels,
+    dy: Pixels,
+}
+
+impl Projection {
+    fn new(view: Size<Pixels>, width: usize, height: usize) -> Option<Self> {
+        if width == 0 || height == 0 || view.width <= px(0.) || view.height <= px(0.) {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            dx: view.width / width as f32,
+            dy: view.height / height as f32,
+        })
+    }
+
+    fn area(self, start: Point<Pixels>, end: Point<Pixels>) -> Region {
+        let physical = |p: Point<Pixels>| (p.x / self.dx, p.y / self.dy);
+        square(physical(start), physical(end), self.width, self.height)
+    }
+
+    fn bounds(self, area: Region) -> Bounds<Pixels> {
+        Bounds::new(
+            point(self.dx * area.x as f32, self.dy * area.y as f32),
+            size(self.dx * area.side as f32, self.dy * area.side as f32),
+        )
+    }
+}
+
 impl Picker {
+    fn projection(&self, window: &Window) -> Option<Projection> {
+        Projection::new(
+            window.viewport_size(),
+            self.monitor.width(),
+            self.monitor.height(),
+        )
+    }
+
     pub fn finish(
         &mut self,
         start: Point<Pixels>,
@@ -79,41 +124,37 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.anchor = Some(start);
-        self.cursor = end;
-        let scale = f32::from(window.viewport_size().width) / self.monitor.width() as f32;
-        if let Some(a) = self.area(window)
-            && a.side as f32 * scale >= 180.
+        self.anchor = None;
+        if let Some(projection) = self.projection(window)
+            && let a = projection.area(start, end)
+            && projection.bounds(a).size.width >= px(180.)
         {
             let _ = self.choice.send(a);
             window.remove_window();
         } else {
-            self.anchor = None;
             cx.notify();
         }
     }
 
-    fn area(&self, window: &Window) -> Option<Region> {
-        let size = window.viewport_size();
-        let physical = |p: Point<Pixels>| {
-            (
-                f32::from(p.x) / f32::from(size.width) * self.monitor.width() as f32,
-                f32::from(p.y) / f32::from(size.height) * self.monitor.height() as f32,
-            )
-        };
-        Some(square(
-            physical(self.anchor?),
-            physical(self.cursor),
-            self.monitor.width(),
-            self.monitor.height(),
-        ))
+    fn release(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(start) = self.anchor {
+            self.finish(start, e.position, w, cx);
+        }
     }
 }
 
 impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let area = self.area(window);
-        let scale = f32::from(window.viewport_size().width) / self.monitor.width() as f32;
+        let view = window.viewport_size();
+        let projection = self.projection(window);
+        let area = projection
+            .zip(self.anchor)
+            .map(|(p, start)| p.area(start, self.cursor));
+        let frame = projection.zip(area).map(|(p, a)| p.bounds(a));
+        let (family, size, weight) = theme::font(0, 14.);
+        let t = preferences::theme(cx);
+        let inset = scaled(12.).min(view.width.min(view.height) / 8.);
+        let bottom = frame.is_some_and(|b| b.origin.y < view.height - b.bottom());
         let msg = match area {
             Some(a) => {
                 let size = tr_format("capture.size", &[("side", &a.side.to_string())]);
@@ -124,32 +165,38 @@ impl Render for Picker {
         div()
             .size_full()
             .relative()
+            .overflow_hidden()
             .track_focus(&self.focus)
             .cursor(CursorStyle::Crosshair)
             .child(img(self.picture.clone()).size_full())
             .child(
                 div()
                     .absolute()
-                    .top(px(12.))
-                    .left(px(16.))
-                    .px(px(14.))
-                    .py(px(8.))
-                    .font_family(UI)
-                    .text_size(px(14.))
-                    .bg(rgb(0x191c20))
-                    .text_color(rgb(0xf4f3ed))
+                    .when(bottom, |d| d.bottom(inset))
+                    .when(!bottom, |d| d.top(inset))
+                    .left(inset)
+                    .max_w(view.width - inset * 2.)
+                    .px(scaled(14.))
+                    .py(scaled(8.))
+                    .font_family(family)
+                    .font_weight(weight)
+                    .text_size(size)
+                    .line_height(size * 1.3)
+                    .bg(rgb(t.chrome))
+                    .text_color(rgb(t.text))
                     .child(msg),
             )
-            .when_some(area, |d, a| {
+            .when_some(frame, |d, b| {
                 d.child(
                     div()
                         .absolute()
-                        .left(px(a.x as f32 * scale))
-                        .top(px(a.y as f32 * scale))
-                        .size(px(a.side as f32 * scale))
-                        .border_2()
-                        .border_color(rgb(0x91c3ff))
-                        .bg(rgba(0x91c3ff18)),
+                        .left(b.origin.x)
+                        .top(b.origin.y)
+                        .w(b.size.width)
+                        .h(b.size.height)
+                        .border(scaled(2.))
+                        .border_color(rgb(t.accent))
+                        .bg(rgba(t.accent << 8 | 0x18)),
                 )
             })
             .on_key_down(cx.listener(|_, e: &KeyDownEvent, w, _| {
@@ -172,20 +219,47 @@ impl Render for Picker {
                     cx.notify();
                 }
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|s, e: &MouseUpEvent, w, cx| {
-                    if let Some(start) = s.anchor {
-                        s.finish(start, e.position, w, cx);
-                    }
-                }),
-            )
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::square;
+    use super::{Projection, Region, point, px, size, square};
+
+    #[test]
+    fn fractional_dpi_round_trips_the_selected_physical_pixels() {
+        let p = Projection::new(size(px(1365.), px(768.)), 2048, 1152).unwrap();
+        let a = Region {
+            x: 1348,
+            y: 452,
+            side: 700,
+        };
+        let frame = p.bounds(a);
+        assert_eq!(p.area(frame.origin, frame.bottom_right()), a);
+        assert_eq!(p.area(frame.bottom_right(), frame.origin), a);
+        assert!((frame.right() - px(1365.)).abs() < px(0.001));
+        assert!((frame.bottom() - px(768.)).abs() < px(0.001));
+    }
+
+    #[test]
+    fn offscreen_pointer_is_clamped_and_zero_view_is_ignored() {
+        let p = Projection::new(size(px(960.), px(540.)), 1920, 1080).unwrap();
+        let outside = point(px(-200.), px(-300.));
+        let inside = point(px(150.), px(150.));
+        let top_left = Region {
+            x: 0,
+            y: 0,
+            side: 300,
+        };
+        assert_eq!(p.area(outside, inside), top_left);
+        assert_eq!(p.area(inside, outside), top_left);
+        assert_eq!(p.area(outside, point(px(-50.), px(-20.))).side, 0);
+        assert!(Projection::new(size(px(960.), px(0.)), 1920, 1080).is_none());
+        assert!(Projection::new(size(px(960.), px(540.)), 0, 1080).is_none());
+    }
+
     #[test]
     fn drag_both_ways_and_clamp() {
         let a = square((120., 140.), (900., 920.), 1920, 1080);

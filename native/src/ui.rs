@@ -5,8 +5,9 @@ use gazchess_i18n::{
     messages::{Notice, notice, outcome},
     tr, tr_format,
 };
+use gazchess_palette::Role;
 use std::sync::Arc;
-use theme::{EDGE, MONO, TEXT, TRAIN_EDGE, UI, WARN};
+use theme::{EDGE, TRAIN_EDGE, UI, scaled as px};
 
 fn row(h: f32) -> Div {
     div()
@@ -20,11 +21,16 @@ fn col() -> Div {
     div().flex().flex_col()
 }
 fn mono(text: impl Into<SharedString>, n: f32) -> Div {
+    let text = text.into();
+    let numeric =
+        text.chars().any(|c| c.is_ascii_digit()) && !text.chars().any(|c| c.is_ascii_alphabetic());
+    let (font, size, weight) = theme::font(if numeric { 2 } else { 1 }, n);
     div()
-        .font_family(MONO)
-        .text_size(px(n))
+        .font_family(font)
+        .font_weight(weight)
+        .text_size(size)
         .line_height(px(n + 4.))
-        .child(text.into())
+        .child(text)
 }
 fn label(text: impl Into<SharedString>) -> Div {
     div().whitespace_nowrap().child(text.into())
@@ -65,18 +71,19 @@ pub(crate) fn crown(n: f32, scale: f32) -> impl IntoElement {
 
 struct Hint(SharedString);
 impl Render for Hint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = preferences::theme(cx);
         div()
             .max_w(px(310.))
             .px(px(8.))
             .py(px(4.))
-            .bg(rgb(0x16191e))
+            .bg(rgb(t.panel))
             .font_family(UI)
             .text_size(px(12.))
             .border_1()
-            .border_color(rgb(0x414854))
+            .border_color(rgb(t.rule))
             .rounded(px(3.))
-            .text_color(rgb(TEXT))
+            .text_color(rgb(t.text))
             .child(self.0.clone())
     }
 }
@@ -156,9 +163,9 @@ impl Workbench {
             .cursor_pointer()
             .focusable()
             .tab_stop(true)
-            .hover(move |s| s.bg(rgb(t.selected)).text_color(rgb(TEXT)))
-            .active(move |s| s.bg(rgb(t.editor)))
-            .focus_visible(|s| s.border_2().border_color(rgb(0x96c1fa)))
+            .hover(move |s| s.bg(rgb(t.color(Role::Hover))).text_color(rgb(t.text)))
+            .active(move |s| s.bg(rgb(t.color(Role::Pressed))))
+            .focus_visible(move |s| s.border_2().border_color(rgb(t.color(Role::Focus))))
             .tooltip(move |_, cx| cx.new(|_| Hint(tip.clone())).into())
             .on_click(cx.listener(move |s, _, w, cx| s.command(cmd, w, cx)))
             .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
@@ -194,7 +201,7 @@ impl Workbench {
             tr("widget.session")
         };
         row(28.)
-            .bg(rgb(t.chrome))
+            .bg(theme::chrome(&self.prefs.appearance, t.chrome, false))
             .border_b_1()
             .border_color(rgb(t.rule))
             .child(
@@ -213,7 +220,7 @@ impl Workbench {
             .child(if preferences::store(cx).error().is_some() {
                 self.button(Cmd::Settings, tr("settings.failure"), cx)
                     .w(px(28.))
-                    .child(icon(SETTINGS, WARN, 14.))
+                    .child(icon(SETTINGS, t.warning, 14.))
             } else {
                 self.tool(Cmd::Settings, SETTINGS, tr("widget.settings"), cx)
             })
@@ -251,7 +258,7 @@ impl Workbench {
         let t = self.theme;
         let manual = self.phase == Phase::Manual;
         row(30.)
-            .bg(rgb(t.panel))
+            .bg(theme::chrome(&self.prefs.appearance, t.panel, true))
             .px(px(4.))
             .border_b_1()
             .border_color(rgb(t.rule))
@@ -300,10 +307,14 @@ impl Workbench {
         let t = self.theme;
         let training = self.layout == Layout::Trainer;
         let edge = if training { TRAIN_EDGE } else { EDGE };
+        let frame = edge;
+        let style = &self.prefs.board;
+        let pad = style.padding as f32;
+        let edge = frame - 2. * pad;
         let tile = edge / 8.;
-        let flipped = self.flipped;
-        let n = (edge * window.scale_factor()).round() as u32;
-        let state = board::Board::new(
+        let flipped = self.view_flipped();
+        let n = (f32::from(px(edge)) * window.scale_factor()).round() as u32;
+        let mut state = board::Board::new(
             &self.game,
             self.selected,
             &self.analysis.best,
@@ -311,38 +322,110 @@ impl Workbench {
             flipped,
             n,
         );
+        state.style = style.clone();
+        if !self.prefs.appearance.animations {
+            state.style.animation_ms = 0;
+        }
+        let art = cx.global::<art::Art>();
+        if let Some(set) =
+            pieces::Set::builtin(&style.pieces).or_else(|| art.sets.get(&style.pieces).cloned())
+        {
+            state.set = set;
+        }
+        state.texture = art.texture.clone();
+        state.marks = self.marks.clone();
         let picture = self.cache.image(state, window);
         let mut board = div()
             .relative()
             .size(px(edge))
             .child(img(picture).size_full());
-        if self.can_move() {
-            for cell in 0..64 {
-                let i = board::index(cell, flipped);
-                board = board.child(
-                    div()
-                        .absolute()
-                        .left(px((cell % 8) as f32 * tile))
-                        .top(px((cell / 8) as f32 * tile))
-                        .size(px(tile))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgba(0xffffff15)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |s, _, _, cx| {
-                                s.press(i);
-                                cx.notify();
-                            }),
+        let outside = style.coordinates == "outside";
+        let inside = style.coordinates == "inside";
+        for cell in 0..64 {
+            let i = board::index(cell, flipped);
+            board = board.child(
+                div()
+                    .absolute()
+                    .left(px((cell % 8) as f32 * tile))
+                    .top(px((cell / 8) as f32 * tile))
+                    .size(px(tile))
+                    .when(inside && (cell % 8 == 0 || cell >= 56), |b| {
+                        let mut tag = String::new();
+                        if cell % 8 == 0 {
+                            tag.push(char::from(b'8' - (i / 8) as u8));
+                        }
+                        if cell >= 56 {
+                            tag.push(char::from(b'a' + (i % 8) as u8));
+                        }
+                        b.child(
+                            mono(tag, 9.)
+                                .absolute()
+                                .bottom(px(1.))
+                                .left(px(2.))
+                                .text_color(rgb(if (cell / 8 + cell % 8) % 2 == 0 {
+                                    t.dark
+                                } else {
+                                    t.light
+                                })),
                         )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(move |s, _, _, cx| {
-                                s.release(i);
+                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                            let color = if e.modifiers.shift {
+                                0xf17668
+                            } else if e.modifiers.control {
+                                0x70baff
+                            } else if e.modifiers.alt {
+                                0xe8c252
+                            } else {
+                                0x47ac73
+                            };
+                            s.marking = Some((i, color));
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(move |s, _, _, cx| {
+                            if let Some((from, color)) = s.marking.take() {
+                                let mark = board::Mark {
+                                    from,
+                                    to: i,
+                                    color,
+                                    square: s.prefs.board.annotation == "square",
+                                };
+                                if let Some(at) = s.marks.iter().position(|m| *m == mark) {
+                                    s.marks.remove(at);
+                                } else {
+                                    if s.marks.len() >= 128 {
+                                        s.marks.remove(0);
+                                    }
+                                    s.marks.push(mark);
+                                }
                                 cx.notify();
-                            }),
-                        ),
-                );
-            }
+                            }
+                        }),
+                    )
+                    .when(self.can_move(), |b| {
+                        b.cursor_pointer()
+                            .hover(|s| s.bg(rgba(0xffffff15)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, _, cx| {
+                                    s.press(i);
+                                    cx.notify();
+                                }),
+                            )
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, _, cx| {
+                                    s.release(i);
+                                    cx.notify();
+                                }),
+                            )
+                    }),
+            );
         }
         if self.covered {
             board = board.child(
@@ -357,7 +440,9 @@ impl Workbench {
         }
         let mut ranks = col().w(px(15.)).items_center();
         let mut files = row(22.).pl(px(15.));
-        for n in 0..8u8 {
+        ranks = ranks.pt(px(pad));
+        files = files.pl(px(15. + pad));
+        for n in 0..if outside { 8u8 } else { 0 } {
             let rank = if flipped { n + 1 } else { 8 - n };
             let file = if flipped { b'h' - n } else { b'a' + n };
             ranks = ranks.child(row(tile).child(mono(rank.to_string(), 10.5)));
@@ -369,10 +454,14 @@ impl Workbench {
             );
         }
         col()
-            .h(px(edge + 22.))
+            .h(px(frame + 22.))
             .flex_shrink_0()
             .text_color(rgb(t.subtle))
-            .child(row(edge).child(ranks).child(board))
+            .child(
+                row(frame)
+                    .child(ranks.h_full())
+                    .child(div().size(px(frame)).p(px(pad)).child(board)),
+            )
             .child(files)
     }
 
@@ -402,10 +491,10 @@ impl Workbench {
             )
             .child(self.turn_name())
             .when(self.tentative, |d| {
-                d.child(label("?").text_color(rgb(WARN)))
+                d.child(label("?").text_color(rgb(t.warning)))
             })
             .when(self.game.is_check(), |d| {
-                d.child(label(tr("game.check")).text_color(rgb(WARN)))
+                d.child(label(tr("game.check")).text_color(rgb(t.warning)))
             })
     }
 
@@ -430,7 +519,7 @@ impl Workbench {
             return label(tr("settings.paused")).text_color(rgb(t.subtle));
         }
         if self.analysis.error.is_some() {
-            return label(tr("engine.error")).text_color(rgb(WARN));
+            return label(tr("engine.error")).text_color(rgb(t.warning));
         }
         if board::arrow(uci).is_none() {
             return label(tr("engine.thinking"))
@@ -495,9 +584,9 @@ impl Workbench {
             .justify_between()
             .when(wide, |d| d.flex_col().gap(px(1.)));
         for (i, (name, color)) in [
-            (tr("game.white"), 0xe6ebf0),
-            (tr("game.draw"), 0x63707e),
-            (tr("game.black"), 0x0e1014),
+            (tr("game.white"), t.color(Role::White)),
+            (tr("game.draw"), t.color(Role::Draw)),
+            (tr("game.black"), t.color(Role::Black)),
         ]
         .into_iter()
         .enumerate()
@@ -544,10 +633,10 @@ impl Workbench {
             .items_center()
             .border_t_1()
             .border_color(rgb(t.rule))
-            .bg(rgb(t.panel))
+            .bg(theme::chrome(&self.prefs.appearance, t.panel, true))
             .h(px(if wide { 114. } else { 56. }))
             .px(px(12.))
-            .gap(px(8.))
+            .gap(px(self.prefs.appearance.spacing as f32))
             .justify_between()
             .when(wide, |d| {
                 d.flex_col().items_start().justify_center().child(if live {
@@ -561,7 +650,7 @@ impl Workbench {
                 (Cmd::Turn, self.turn_name(), tr("game.turn")),
                 (
                     Cmd::Flip,
-                    if self.flipped {
+                    if self.view_flipped() {
                         tr("game.black_bottom")
                     } else {
                         tr("game.white_bottom")
@@ -605,7 +694,7 @@ impl Workbench {
                 self.button(Cmd::Flip, tr("widget.flip"), cx)
                     .gap(px(8.))
                     .child(icon(FLIP, t.subtle, 14.))
-                    .child(if self.flipped {
+                    .child(if self.view_flipped() {
                         tr("game.black_bottom")
                     } else {
                         tr("game.white_bottom")
@@ -800,11 +889,7 @@ impl Workbench {
                                         "widget.brand",
                                         &[(
                                             "theme",
-                                            if t.carbon {
-                                                tr("settings.carbon")
-                                            } else {
-                                                tr("settings.graphite")
-                                            },
+                                            &preferences::theme_name(&self.prefs.theme, cx),
                                         )],
                                     ),
                                     14.,
@@ -864,17 +949,21 @@ impl Workbench {
         } else {
             tr("capture.disabled")
         });
-        let mut color = if active { 0x93c29e } else { 0xacb7c8 };
+        let mut color = if active {
+            t.color(Role::Capture)
+        } else {
+            t.color(Role::Idle)
+        };
         if self.phase == Phase::Lost {
-            color = WARN;
+            color = t.warning;
         } else if let Some(error) = self.analysis.error.as_deref() {
             status = notice(error, false);
-            color = WARN;
+            color = t.warning;
         } else if !self.message.is_empty() {
             status = notice(&self.message, false);
         } else if self.tentative {
             status = Notice::plain(tr("capture.check_turn"));
-            color = WARN;
+            color = t.warning;
         }
         let long = status.text.chars().count() > 28;
         let hint = SharedString::from(status.hint);
@@ -891,7 +980,7 @@ impl Workbench {
                     .rounded_full()
                     .border_1()
                     .border_color(rgb(color))
-                    .when(active || color == WARN, |d| d.bg(rgb(color))),
+                    .when(active || color == t.warning, |d| d.bg(rgb(color))),
             )
             .child(
                 label(status.text)
@@ -924,14 +1013,14 @@ impl Workbench {
             .child(
                 row(18.)
                     .gap(px(9.))
-                    .text_color(rgb(if lost { WARN } else { t.accent }))
+                    .text_color(rgb(if lost { t.warning } else { t.accent }))
                     .child(icon(
                         if lost {
                             "M8 1.5L15 14H1ZM8 6V9M8 11V11.5"
                         } else {
                             SCREEN
                         },
-                        if lost { WARN } else { t.accent },
+                        if lost { t.warning } else { t.accent },
                         15.,
                     ))
                     .child(if lost {
@@ -1029,29 +1118,52 @@ impl Workbench {
 impl Render for Workbench {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
+        let a = &self.prefs.appearance;
+        let (font, size, weight) = theme::font(0, 12.);
         let mut d = col()
             .size_full()
             .relative()
-            .bg(rgb(t.editor))
-            .font_family(UI)
-            .text_size(px(12.))
-            .line_height(px(17.))
-            .text_color(rgb(TEXT))
+            .overflow_hidden()
+            .rounded(px(a.radius as f32))
+            .opacity(a.opacity as f32 / 100.)
+            .when(a.shadows, |d| d.shadow_lg())
+            .bg(theme::surface(a, t.editor))
+            .font_family(font)
+            .font_weight(weight)
+            .text_size(size.min(px(15.)))
+            .line_height(size.clamp(px(17.), px(19.)))
+            .text_color(rgb(t.text))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|s, _, _, _| s.dragging = None),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|s, _, _, _| s.marking = None),
             );
+        if let Some(bg) = cx.global::<art::Art>().background.clone() {
+            d = d.child(
+                img(bg)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .opacity(a.image_opacity as f32 / 100.),
+            );
+        }
         if let Some(editor) = &self.editor {
             return d
                 .justify_center()
                 .items_center()
                 .gap(px(6.))
-                .child(editor.view(t.carbon))
+                .child(editor.view(t))
                 .child(
                     row(28.)
                         .w(px(314.))
+                        .text_size(size.min(px(12.)))
                         .justify_between()
                         .child(
                             self.button(Cmd::Cancel, tr("fen.cancel"), cx)

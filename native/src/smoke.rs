@@ -255,6 +255,36 @@ async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Re
         return Err(format!("wrong settings size {viewport:?}"));
     }
     control(cx, Control::Section("appearance"));
+    // Each preset updates both windows without changing the session, even
+    // with an independent board palette, a custom arrow and a different set.
+    let original = cx.update(|cx| preferences::current(cx).board.clone());
+    cx.update(|cx| {
+        preferences::edit(cx, |p| {
+            p.board.linked = false;
+            p.board.theme = "carbon".into();
+            p.board.pieces = "pixel".into();
+            p.board.arrows[0].color = "#FF8844".into();
+        })
+    });
+    let carbon = Theme::new(true);
+    for id in gazchess_palette::BUILTINS {
+        control(cx, Control::Theme(id));
+        let expected =
+            gazchess_palette::builtin(id).unwrap()[gazchess_palette::Role::Background].rgb24();
+        for view in [main, trainer] {
+            wait(view, cx, |v| {
+                v.theme.editor == expected
+                    && v.theme.light == carbon.light
+                    && v.prefs.board.pieces == "pixel"
+                    && v.prefs.board.arrows[0].color == "#FF8844"
+            })
+            .await?;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(85))
+            .await;
+    }
+    cx.update(|cx| preferences::edit(cx, |p| p.board = original));
     control(cx, Control::Theme("carbon"));
     wait(trainer, cx, |v| v.theme.carbon).await?;
     control(cx, Control::Section("engine"));
@@ -349,7 +379,7 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     wait(main, cx, |s| !s.analysis.best.is_empty()).await?;
     log.record("first session arrow");
     settings_round_trip(main, trainer, cx).await?;
-    log.record("Settings, six locales, theme, time and remapped shortcut in session");
+    log.record("Settings, six locales, nine palettes, Pixel, independent board, time and remapped shortcut in session");
     play(trainer, cx, "d7c6")?;
     log.record("dxc6");
     wait(main, cx, |s| {

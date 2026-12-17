@@ -1655,6 +1655,7 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "ureq",
  "windows 0.62.2",
+ "windows-version",
  "x11rb",
  "zip",
 ]
@@ -1703,6 +1704,7 @@ dependencies = [
 name = "gazchess-vision"
 version = "0.1.0"
 dependencies = [
+ "gazchess-palette",
  "image",
  "ort",
  "resvg 0.51.0",

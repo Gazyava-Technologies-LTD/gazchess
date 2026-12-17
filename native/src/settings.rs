@@ -3,16 +3,20 @@
 use crate::{
     about::About,
     preferences::{self, ACTIONS, current, edit, operation, store, theme},
-    theme::{MONO, TEXT, Theme, UI, WARN},
+    theme::{MONO, Theme, scaled as px},
     ui::crown,
 };
 use gazchess_i18n::{analysis_time, tr, tr_en};
 use gazchess_settings::{Preferences, Store};
 use gpui::{prelude::*, *};
 
+mod catalog;
+mod color;
+pub(crate) mod display;
 const SECTIONS: &[&str] = &[
     "general",
     "appearance",
+    "board",
     "engine",
     "widget",
     "keybinds",
@@ -37,7 +41,13 @@ fn matches(query: &str, key: &str) -> bool {
         .any(|name| name.to_lowercase().contains(query))
 }
 fn includes(query: &str, section: &str) -> bool {
-    if matches(query, section) {
+    if matches(query, section)
+        || display::searchable(query, section)
+        || (section == "appearance"
+            && gazchess_palette::BUILTINS
+                .iter()
+                .any(|id| id.contains(query)))
+    {
         return true;
     }
     let keys: &[&str] = match section {
@@ -96,6 +106,7 @@ pub fn open(w: &Window, cx: &mut App) {
             traffic_light_position: None,
         }),
         is_resizable: false,
+        window_background: crate::theme::backdrop(&current(cx).appearance),
         ..Default::default()
     };
     cx.set_global(Opening(true));
@@ -142,7 +153,11 @@ fn reset(p: &mut Preferences, section: &str) {
     let d = Preferences::default();
     match section {
         "general" => p.language = d.language,
-        "appearance" => p.theme = d.theme,
+        "appearance" => {
+            p.theme = d.theme;
+            p.appearance = d.appearance;
+        }
+        "board" => p.board = d.board,
         "widget" => {
             p.always_on_top = d.always_on_top;
             p.remember_position = d.remember_position;
@@ -170,6 +185,13 @@ pub(crate) struct Settings {
     pending: Option<Pending>,
     invalid: bool,
     file_error: Option<String>,
+    fonts: display::FontPicker,
+    colors: Option<color::ColorEditor>,
+    set_preview: Option<(crate::pieces::Set, std::sync::Arc<RenderImage>)>,
+    ticket: u64,
+    installing: bool,
+    art_error: Option<String>,
+    saving: Option<String>,
     about: Option<Entity<About>>,
 }
 impl Settings {
@@ -178,6 +200,12 @@ impl Settings {
         search.focus(w, cx);
         cx.observe_global_in::<preferences::Active>(w, |s, w, cx| {
             w.set_window_title(&title());
+            let sz = size(px(720.), px(520.));
+            if w.viewport_size() != sz {
+                w.resize(sz);
+                crate::platform::keep_visible(w);
+            }
+            crate::theme::effects(w, &current(cx).appearance);
             s.pending = None;
             s.choose_match(cx);
             cx.notify();
@@ -186,6 +214,7 @@ impl Settings {
         cx.on_release(|_, cx| {
             if preferences::installed(cx) {
                 operation(cx, Store::cancel_import);
+                cx.global_mut::<crate::theme_store::ThemeStore>().cancel();
             }
         })
         .detach();
@@ -197,11 +226,22 @@ impl Settings {
             pending: None,
             invalid: false,
             file_error: None,
+            fonts: Default::default(),
+            colors: None,
+            set_preview: None,
+            ticket: 0,
+            installing: false,
+            art_error: None,
+            saving: None,
             about: None,
         }
     }
 
     fn select(&mut self, section: &'static str, cx: &mut Context<Self>) {
+        if let Some(e) = &mut self.colors {
+            e.stop_edit();
+        }
+        self.fonts.dismiss();
         self.section = section;
         self.invalid = false;
         self.recording = None;
@@ -264,7 +304,10 @@ impl Settings {
             }
             Unbind(action) => self.assign(action, String::new(), cx),
             Apply => match self.pending.take() {
-                Some(Pending::Reset(section)) => edit(cx, |p| reset(p, section)),
+                Some(Pending::Reset(section)) => {
+                    self.dismiss_preview(cx);
+                    edit(cx, |p| reset(p, section))
+                }
                 Some(Pending::Replace { action, other, key }) => edit(cx, |p| {
                     p.bindings.insert(other, String::new());
                     p.bindings.insert(action.into(), key);
@@ -323,6 +366,10 @@ impl Settings {
     }
 
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.section == "appearance" && self.editor_key(e, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let k = &e.keystroke;
         let key = k.key.as_str();
         let m = k.modifiers;
@@ -347,6 +394,11 @@ impl Settings {
             if !e.is_held && key == "escape" {
                 self.act(Control::Cancel, w, cx);
             }
+        } else if key == "escape"
+            && !e.is_held
+            && (self.fonts.dismiss() || self.dismiss_preview(cx))
+        {
+            cx.notify();
         } else if key == "escape" && !e.is_held {
             self.act(
                 if self.query.is_empty() {
@@ -415,16 +467,26 @@ fn button(action: Control, active: bool, cx: &mut Context<Settings>) -> Stateful
         .justify_center()
         .rounded(px(3.))
         .whitespace_nowrap()
-        .border_1()
-        .bg(rgb(if active { t.selected } else { t.panel }))
+        .border(px(current(cx).appearance.border as f32))
+        .bg(rgb(if active {
+            t.selected
+        } else {
+            t.color(gazchess_palette::Role::Button)
+        }))
         .border_color(rgb(if active { t.accent } else { t.rule }))
         .id(SharedString::from(format!("{action:?}")))
         .focusable()
         .tab_stop(true)
         .cursor_pointer()
-        .hover(move |b| b.bg(rgb(t.selected)).border_color(rgb(t.subtle)))
-        .active(move |b| b.bg(rgb(t.chrome)))
-        .focus_visible(move |b| b.border_2().border_color(rgb(t.accent)))
+        .hover(move |b| {
+            b.bg(rgb(t.color(gazchess_palette::Role::Hover)))
+                .border_color(rgb(t.subtle))
+        })
+        .active(move |b| b.bg(rgb(t.color(gazchess_palette::Role::Pressed))))
+        .focus_visible(move |b| {
+            b.border_2()
+                .border_color(rgb(t.color(gazchess_palette::Role::Focus)))
+        })
         .on_click(cx.listener(move |s, _, w, cx| s.act(action, w, cx)))
         .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
             if matches!(e.keystroke.key.as_str(), "enter" | "space") {
@@ -482,7 +544,7 @@ fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
         show_language(&a.language),
         show_language(&b.language),
     );
-    field("theme", label(&a.theme), label(&b.theme));
+    field("theme", &a.theme, &b.theme);
     field(
         "time",
         &analysis_time(a.analysis_ms),
@@ -497,6 +559,7 @@ fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
     for (name, value) in &b.bindings {
         field(name, a.bindings.get(name).map_or("", String::as_str), value);
     }
+    changes.extend(display::differences(a, b));
     changes
 }
 
@@ -504,7 +567,9 @@ impl Settings {
     fn page(&self, q: &str, cx: &mut Context<Self>) -> Div {
         let t = theme(cx);
         let p = current(cx).clone();
-        let mut d = col().gap(px(12.)).flex_shrink_0();
+        let mut d = col()
+            .gap(px(4. + p.appearance.spacing as f32))
+            .flex_shrink_0();
         if !includes(q, self.section) {
             return d.child(small(t).child(label("empty")));
         }
@@ -574,49 +639,8 @@ impl Settings {
                     )));
                 }
             }
-            "appearance" => {
-                d = d.child(heading("theme", Control::Theme("graphite"), cx));
-                let mut choices = row();
-                for name in ["graphite", "carbon"] {
-                    let colors = Theme::new(name == "carbon");
-                    let mut board = col();
-                    for i in 0..4 {
-                        let mut line = row().gap_0();
-                        for j in 0..4 {
-                            line = line.child(div().size(px(13.)).bg(rgb(if (i + j) % 2 == 0 {
-                                colors.light
-                            } else {
-                                colors.dark
-                            })));
-                        }
-                        board = board.child(line);
-                    }
-                    choices = choices.child(
-                        button(Control::Theme(name), p.theme == name, cx)
-                            .w(px(224.))
-                            .h(px(76.))
-                            .bg(rgb(colors.editor))
-                            .gap(px(12.))
-                            .justify_start()
-                            .child(board)
-                            .child(
-                                col().gap(px(6.)).child(label(name)).child(
-                                    row().gap(px(2.)).children(
-                                        [
-                                            colors.chrome,
-                                            colors.rule,
-                                            colors.subtle,
-                                            colors.accent,
-                                            colors.arrow,
-                                        ]
-                                        .map(|c| div().size(px(16.)).bg(rgb(c))),
-                                    ),
-                                ),
-                            ),
-                    );
-                }
-                d = d.child(choices);
-            }
+            "appearance" => d = d.child(self.styles(cx)),
+            "board" => d = d.child(self.board_page(cx)),
             "widget" => {
                 for (key, value, change, default) in [
                     (
@@ -660,7 +684,7 @@ impl Settings {
             "keybinds" => {
                 d = d.gap(px(6.)).child(small(t).child(label("keys_help")));
                 if self.invalid {
-                    d = d.child(div().text_color(rgb(WARN)).child(label("invalid")));
+                    d = d.child(div().text_color(rgb(t.warning)).child(label("invalid")));
                 }
                 for &action in ACTIONS {
                     if !show(action) {
@@ -764,20 +788,38 @@ impl Settings {
 
 impl Render for Settings {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let catalog = cx.global_mut::<crate::theme_store::ThemeStore>();
+        if let Some(theme) = catalog.preview.take() {
+            self.colors = Some(color::ColorEditor::new(theme));
+            self.saving = None;
+        } else if !catalog.saving
+            && let Some(previous) = self.saving.take()
+            && previous != current(cx).theme
+        {
+            self.colors = None;
+        }
         let t = theme(cx);
         let q = self.query.trim().to_lowercase();
+        let a = current(cx).appearance.clone();
+        let (font, size, weight) = crate::theme::font(0, 12.5);
         let mut root = col()
             .size_full()
-            .bg(rgb(t.editor))
-            .font_family(UI)
-            .text_size(px(12.5))
-            .line_height(px(17.))
-            .text_color(rgb(TEXT))
+            .bg(crate::theme::surface(&a, t.editor))
+            .rounded(px(a.radius as f32))
+            .opacity(a.opacity as f32 / 100.)
+            .overflow_hidden()
+            .when(a.shadows, |d| d.shadow_lg())
+            .font_family(font)
+            .font_weight(weight)
+            .text_size(size.min(px(16.)))
+            .line_height(size.clamp(px(17.), px(20.)))
+            .text_color(rgb(t.text))
+            .on_drop(cx.listener(|s, f: &ExternalPaths, _, cx| s.drop_file(f, cx)))
             .on_key_down(cx.listener(Self::key))
             .child(
                 row()
                     .h(px(28.))
-                    .bg(rgb(t.chrome))
+                    .bg(crate::theme::chrome(&a, t.chrome, false))
                     .border_b_1()
                     .border_color(rgb(t.rule))
                     .child(
@@ -809,12 +851,17 @@ impl Render for Settings {
                 .track_focus(&self.search)
                 .child(self.confirmation(cx).flex_1().min_h_0());
         }
-        let focused = self.search.is_focused(w) && self.recording.is_none();
+        let focused = self.search.is_focused(w)
+            && self.recording.is_none()
+            && !self
+                .colors
+                .as_ref()
+                .is_some_and(color::ColorEditor::editing);
         let mut search = row()
             .h(px(44.))
             .px(px(12.))
-            .bg(rgb(t.panel))
-            .border_b_1()
+            .bg(crate::theme::chrome(&a, t.panel, true))
+            .border_b(px(a.border as f32))
             .border_color(rgb(t.rule));
         search = search.child(
             row()
@@ -831,6 +878,9 @@ impl Render for Settings {
                 .cursor_text()
                 .on_click(cx.listener(|s, _, w, cx| {
                     s.recording = None;
+                    if let Some(e) = &mut s.colors {
+                        e.stop_edit();
+                    }
                     s.search.focus(w, cx);
                     cx.notify();
                 }))
@@ -838,7 +888,7 @@ impl Render for Settings {
                     div()
                         .flex_1()
                         .truncate()
-                        .text_color(rgb(if q.is_empty() { t.subtle } else { TEXT }))
+                        .text_color(rgb(if q.is_empty() { t.subtle } else { t.text }))
                         .child(if self.query.is_empty() {
                             label("search").to_owned()
                         } else {
@@ -866,7 +916,7 @@ impl Render for Settings {
                         col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_color(rgb(WARN)).child(label("failure")))
+                            .child(div().text_color(rgb(t.warning)).child(label("failure")))
                             .child(
                                 small(t)
                                     .id("settings-error")
@@ -884,8 +934,8 @@ impl Render for Settings {
             .p(px(8.))
             .w(px(166.))
             .flex_shrink_0()
-            .bg(rgb(t.panel))
-            .border_r_1()
+            .bg(crate::theme::chrome(&a, t.panel, true))
+            .border_r(px(a.border as f32))
             .border_color(rgb(t.rule));
         for &section in SECTIONS.iter().filter(|s| includes(&q, s)) {
             if section == "about" {
@@ -927,7 +977,12 @@ impl Render for Settings {
                 .min_h_0()
                 .px(px(16.))
                 .py(px(12.))
-                .id(self.section)
+                .id(SharedString::from(format!(
+                    "{}-{}-{}",
+                    self.section,
+                    self.colors.is_some(),
+                    self.set_preview.is_some()
+                )))
                 .overflow_y_scroll()
                 .child(self.page(&q, cx)),
         );

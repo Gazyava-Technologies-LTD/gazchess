@@ -1,18 +1,21 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod about;
+mod art;
 mod board;
 mod capture;
 mod fen;
 #[cfg_attr(target_os = "linux", path = "unix_frames.rs")]
 mod frames;
 mod picker;
+mod pieces;
 #[cfg_attr(target_os = "linux", path = "unix_platform.rs")]
 mod platform;
 mod preferences;
 mod settings;
 mod smoke;
 mod theme;
+mod theme_store;
 mod ui;
 
 use capture::{Capture, Event, Mode};
@@ -48,7 +51,7 @@ impl Layout {
             Self::Wide => (520., 506.),
             Self::Trainer => (580., 660.),
         };
-        size(px(w), px(h))
+        size(theme::scaled(w), theme::scaled(h))
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,6 +100,8 @@ struct Workbench {
     dragging: Option<usize>,
     flipped: bool,
     cache: board::Cache,
+    marks: Vec<board::Mark>,
+    marking: Option<(usize, u32)>,
     engine: Option<Engine>,
     analysis: Analysis,
     paused: bool,
@@ -159,6 +164,7 @@ fn options(
             traffic_light_position: None,
         }),
         is_resizable: false,
+        window_background: theme::backdrop(&preferences::current(cx).appearance),
         ..Default::default()
     }
 }
@@ -186,6 +192,8 @@ impl Workbench {
             dragging: None,
             flipped: false,
             cache: Default::default(),
+            marks: vec![],
+            marking: None,
             engine: (!training).then(Engine::new),
             analysis: Default::default(),
             paused: false,
@@ -228,9 +236,15 @@ impl Workbench {
 
     fn apply_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let next = preferences::current(cx).clone();
-        if self.prefs.theme != next.theme {
+        if self.prefs.appearance != next.appearance {
+            theme::effects(w, &next.appearance);
+            if self.prefs.appearance.scale != next.appearance.scale {
+                w.resize(self.layout.size());
+                self.fit_after_resize = true;
+            }
+        }
+        if self.theme != preferences::theme(cx) {
             self.theme = preferences::theme(cx);
-            self.cache = Default::default();
         }
         if self.layout == Layout::Trainer {
             w.set_window_title(gazchess_i18n::tr("trainer.window"));
@@ -267,6 +281,14 @@ impl Workbench {
         }
         self.bot_at = (self.bot_turn() && !self.waiting_for_start && self.game.outcome().is_none())
             .then(|| Instant::now() + Duration::from_millis(850));
+    }
+
+    fn view_flipped(&self) -> bool {
+        match self.prefs.board.orientation.as_str() {
+            "white" => false,
+            "black" => true,
+            _ => self.flipped,
+        }
     }
 
     fn bot_turn(&self) -> bool {
@@ -469,6 +491,8 @@ impl Workbench {
     }
 
     fn apply_game(&mut self, game: Game) {
+        self.marks.clear();
+        self.marking = None;
         self.game = game;
         self.editor = None;
         self.tentative = false;
@@ -536,6 +560,12 @@ impl Workbench {
                     }
                     Err(e) => self.message = e,
                 }
+            }
+            Flip if self.prefs.board.orientation != "auto" => {
+                let current = self.view_flipped();
+                preferences::edit(cx, |p| {
+                    p.board.orientation = if current { "white" } else { "black" }.into()
+                });
             }
             Flip => {
                 if let Some(reading) = self.reading.take() {
@@ -637,6 +667,8 @@ impl Workbench {
             }
             "cancel" if self.phase == Phase::Searching => Command::Stop,
             "cancel" => {
+                self.marks.clear();
+                self.marking = None;
                 self.selected = None;
                 self.dragging = None;
                 cx.notify();
@@ -682,8 +714,9 @@ fn main() {
     } else {
         gazchess_settings::Store::open()
     };
+    let themes = theme_store::ThemeStore::new(store.config_dir().join("themes"));
     gpui_platform::application().run(move |cx| {
-        preferences::install(store, cx);
+        preferences::install(store, themes, cx);
         let mut opts = options(Layout::Widget, cx.primary_display(), cx);
         preferences::restore(&mut opts, cx);
         let open = cx.open_window(opts, |w, cx| {
