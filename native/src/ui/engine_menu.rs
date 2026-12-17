@@ -129,6 +129,18 @@ impl Geometry {
                 list: 170.,
                 preview: 154.,
             },
+            Layout::Studio => Self {
+                bottom: 26.,
+                height: 425.,
+                list: 238.,
+                preview: 264.,
+            },
+            Layout::BoardOnly | Layout::Analysis | Layout::Custom => Self {
+                bottom: 26.,
+                height: 320.,
+                list: 170.,
+                preview: 154.,
+            },
             Layout::Widget | Layout::Trainer => Self {
                 bottom: 26.,
                 height: 425.,
@@ -276,7 +288,7 @@ impl Workbench {
                     .text_color(rgb(t.subtle))
                     .child(if open { "▾" } else { "▴" }),
             )
-            .on_click(cx.listener(|s, _, w, cx| s.toggle_engine_menu(w, cx)))
+            .on_click(cx.listener(|s, _, w, cx| s.command(crate::Command::EngineMenu, w, cx)))
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.modifiers == Modifiers::default()
                     && matches!(e.keystroke.key.as_str(), "enter" | "space" | "up")
@@ -289,12 +301,16 @@ impl Workbench {
             }))
     }
 
-    pub(super) fn menu_overlay(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn menu_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let Some(menu) = &self.engine_menu else {
             return div();
         };
         let entries = power::entries(cx);
-        let geometry = Geometry::for_layout(self.layout);
+        let mut geometry = Geometry::for_layout(self.layout);
+        let height = f32::from(window.viewport_size().height) / f32::from(px(1.));
+        geometry.height = geometry
+            .height
+            .min((height - geometry.bottom - 6.).max(216.));
         let t = self.theme;
         let choice = preferences::current(cx).engines.choice(self.purpose());
         let profile = choice.profile.clone();
@@ -686,7 +702,7 @@ mod tests {
 
     #[test]
     fn chooser_and_longest_panel_fit_each_widget_layout() {
-        for layout in [Layout::Widget, Layout::Wide, Layout::Compact] {
+        for layout in Layout::ALL {
             let g = Geometry::for_layout(layout);
             let view = layout.size();
             assert!(px(g.bottom + g.height + 6.) <= view.height);

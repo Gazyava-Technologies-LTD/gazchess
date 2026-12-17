@@ -803,6 +803,7 @@ impl Settings {
         let mut page = col()
             .flex_shrink_0()
             .gap(px(7.))
+            .child(self.unlock_resize(ui.cx))
             .child(group(text("typography"), ui.t))
             .child(ui.number("scale", (75, 150, 5), "%", |p| &mut p.appearance.scale));
         for (index, key) in FONTS.into_iter().enumerate() {

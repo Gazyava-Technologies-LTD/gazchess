@@ -604,8 +604,97 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     .await?;
     engine_round_trip(main, cx).await?;
     log.record("UCI approval, MultiPV, switch, unlink, benchmark cancellation and completion");
+    workbench_round_trip(main, cx).await?;
+    log.record(
+        "seven layouts, palette, independent positions and analysis, undo/redo and Compact return",
+    );
     log.record(&main.read_with(cx, |s, _| s.game.fen()).unwrap());
     Ok(())
+}
+
+async fn workbench_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), String> {
+    let original = main.read_with(cx, |v, _| v.game.fen()).unwrap();
+    let mut hotkey = key("p", true);
+    hotkey.keystroke.modifiers.shift = true;
+    main.update(cx, |v, w, cx| v.key(&hotkey, w, cx)).unwrap();
+    wait(main, cx, Workbench::palette_open).await?;
+    for c in "studio".chars() {
+        press_key(main, cx, &c.to_string(), false);
+    }
+    press_key(main, cx, "enter", false);
+    wait(main, cx, |v| {
+        !v.palette_open() && v.layout == Layout::Studio
+    })
+    .await?;
+    action(main, cx, Command::Time(300));
+    wait(main, cx, |v| v.ms == 300).await?;
+    action(main, cx, Command::Pause);
+    press_key(main, cx, "t", true);
+    wait(main, cx, |v| {
+        v.tab_count() == 2 && v.game.plies() == 0 && !v.paused
+    })
+    .await?;
+    action(main, cx, Command::Time(900));
+    play(main, cx, "d2d4")?;
+    wait(main, cx, |v| {
+        v.analysis.done
+            && v.ms == 900
+            && v.analysis.id == v.request
+            && v.timeline.scores.get(1).is_some_and(Option::is_some)
+    })
+    .await?;
+    let second = main.read_with(cx, |v, _| v.game.fen()).unwrap();
+    press_key(main, cx, "left", false);
+    wait(main, cx, |v| v.game.plies() == 0 && v.has_next()).await?;
+    press_key(main, cx, "right", false);
+    wait(main, cx, |v| v.game.fen() == second && !v.has_next()).await?;
+    press_key(main, cx, "tab", true);
+    wait(main, cx, |v| {
+        v.game.fen() == original && v.ms == 300 && v.paused && v.analysis.best.is_empty()
+    })
+    .await?;
+    action(main, cx, Command::Compact);
+    action(main, cx, Command::Compact);
+    wait(main, cx, |v| {
+        v.layout == Layout::Studio && v.tab_count() == 2
+    })
+    .await?;
+    for layout in Layout::ALL {
+        action(main, cx, Command::Layout(layout));
+        cx.background_executor()
+            .timer(Duration::from_millis(160))
+            .await;
+        wait(main, cx, |v| {
+            v.layout == layout && v.game.fen() == original && v.paused && v.tab_count() == 2
+        })
+        .await?;
+        let actual = main.update(cx, |_, w, _| w.viewport_size()).unwrap();
+        if actual.width < px(312.) || actual.height < px(230.) {
+            return Err(format!("invalid size {actual:?} for {layout:?}"));
+        }
+    }
+    action(main, cx, Command::Layout(Layout::Wide));
+    press_key(main, cx, "tab", true);
+    wait(main, cx, |v| {
+        v.game.fen() == second
+            && !v.paused
+            && v.ms == 900
+            && v.analysis.id == v.request
+            && !v.analysis.best.is_empty()
+    })
+    .await?;
+    press_key(main, cx, "w", true);
+    wait(main, cx, |v| {
+        v.game.fen() == original && v.tab_count() == 1 && v.paused
+    })
+    .await?;
+    action(main, cx, Command::Pause);
+    action(main, cx, Command::Time(900));
+    action(main, cx, Command::Layout(Layout::Widget));
+    wait(main, cx, |v| {
+        v.ms == 900 && !v.paused && !v.analysis.best.is_empty()
+    })
+    .await
 }
 
 fn platform_setup(trainer: View, cx: &mut AsyncApp) {

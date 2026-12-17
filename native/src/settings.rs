@@ -14,6 +14,7 @@ pub(crate) mod catalog;
 mod color;
 mod compare;
 mod engines;
+mod window;
 use crate::power;
 use gazchess_settings::Task as EngineTask;
 pub(crate) mod display;
@@ -45,14 +46,15 @@ fn label(k: &str) -> &'static str {
 }
 fn matches(query: &str, key: &str) -> bool {
     let k = format!("settings.{key}");
-    [key, tr(&k), tr_en(&k)]
-        .iter()
+    std::iter::once(key)
+        .chain(gazchess_i18n::translations(&k).iter().copied())
         .any(|name| name.to_lowercase().contains(query))
 }
 fn includes(query: &str, section: &str) -> bool {
     if matches(query, section)
         || display::searchable(query, section)
         || engines::searchable(query, section)
+        || window::searchable(query, section)
         || (section == "capture" && crate::vision::searchable(query))
         || (section == "appearance"
             && gazchess_palette::BUILTINS
@@ -199,6 +201,9 @@ fn reset(p: &mut Preferences, section: &str) {
         "widget" => {
             p.always_on_top = d.always_on_top;
             p.remember_position = d.remember_position;
+            p.remember_sizes = d.remember_sizes;
+            p.snap_distance = d.snap_distance;
+            p.snap_edges = d.snap_edges;
         }
         "engine" => {
             p.analysis_ms = d.analysis_ms;
@@ -624,6 +629,7 @@ fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
     changes.extend(crate::vision::differences(&a.capture, &b.capture));
     changes.extend(display::differences(a, b));
     changes.extend(engines::differences(a, b));
+    changes.extend(window::differences(a, b));
     changes
 }
 
@@ -733,6 +739,7 @@ impl Settings {
                         );
                     }
                 }
+                d = d.child(self.window_settings(cx));
             }
             "engine" => {
                 let mut times = row();

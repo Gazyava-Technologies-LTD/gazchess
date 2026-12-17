@@ -7,6 +7,8 @@ mod capture;
 mod fen;
 #[cfg_attr(target_os = "linux", path = "unix_frames.rs")]
 mod frames;
+mod layout_editor;
+mod palette;
 mod picker;
 mod pieces;
 #[cfg_attr(target_os = "linux", path = "unix_platform.rs")]
@@ -15,7 +17,9 @@ mod power;
 mod preferences;
 mod recording;
 mod settings;
+mod sizing;
 mod smoke;
+mod tabs;
 mod theme;
 mod theme_store;
 mod ui;
@@ -41,11 +45,15 @@ use theme::Theme;
 #[cfg(test)]
 static LOCALE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 enum Layout {
     Widget,
     Compact,
     Wide,
+    BoardOnly,
+    Analysis,
+    Studio,
+    Custom,
     Trainer,
 }
 
@@ -56,6 +64,10 @@ impl Layout {
             Self::Compact => (342., 254.),
             Self::Wide => (520., 506.),
             Self::Trainer => (580., 660.),
+            Self::BoardOnly => (452., 508.),
+            Self::Analysis => (440., 554.),
+            Self::Studio => (820., 646.),
+            Self::Custom => (424., 694.),
         };
         size(theme::scaled(w), theme::scaled(h))
     }
@@ -70,6 +82,23 @@ enum Phase {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Command {
+    Layout(Layout),
+    LayoutMenu,
+    LayoutEditor,
+    Palette,
+    ResizeSettings,
+    EngineMenu,
+    NewTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    Tab(usize),
+    PreviousMove,
+    NextMove,
+    FirstMove,
+    LastMove,
+    Redo,
+    Paste,
     Settings,
     Close,
     Minimize,
@@ -130,7 +159,12 @@ struct Workbench {
     side: Option<bool>,
     bot_at: Option<Instant>,
     waiting_for_start: bool,
-    fit_after_resize: bool,
+    frame: sizing::Frame,
+    palette: palette::Palette,
+    tabs: tabs::Tabs,
+    timeline: tabs::Timeline,
+    layout_menu: bool,
+    layout_item: usize,
     covered: bool,
 }
 
@@ -153,7 +187,7 @@ fn options(
                 spare - px(32.).min(spare)
             };
     }
-    WindowOptions {
+    let mut opts = WindowOptions {
         #[cfg(target_os = "linux")]
         kind: if layout == Layout::Trainer || !preferences::current(cx).always_on_top {
             WindowKind::Normal
@@ -177,7 +211,9 @@ fn options(
         is_resizable: false,
         window_background: theme::backdrop(&preferences::current(cx).appearance),
         ..Default::default()
-    }
+    };
+    sizing::configure(&mut opts, layout, cx);
+    opts
 }
 
 impl Workbench {
@@ -186,8 +222,6 @@ impl Workbench {
         let prefs = preferences::current(cx).clone();
         if !training {
             platform::pin(window, prefs.always_on_top);
-            cx.observe_window_bounds(window, |_, w, cx| preferences::save_position(w, cx))
-                .detach();
         }
         cx.observe_global_in::<preferences::Active>(window, Self::apply_settings)
             .detach();
@@ -231,7 +265,12 @@ impl Workbench {
             side: Some(true),
             bot_at: None,
             waiting_for_start: false,
-            fit_after_resize: false,
+            frame: sizing::Frame::new(layout, window, cx),
+            palette: Default::default(),
+            tabs: Default::default(),
+            timeline: Default::default(),
+            layout_menu: false,
+            layout_item: 0,
             covered: false,
         };
         this.refresh();
@@ -257,10 +296,6 @@ impl Workbench {
         let next = preferences::current(cx).clone();
         if self.prefs.appearance != next.appearance {
             theme::effects(w, &next.appearance);
-            if self.prefs.appearance.scale != next.appearance.scale {
-                w.resize(self.layout.size());
-                self.fit_after_resize = true;
-            }
         }
         if self.theme != preferences::theme(cx) {
             self.theme = preferences::theme(cx);
@@ -270,9 +305,6 @@ impl Workbench {
         } else {
             if self.prefs.always_on_top != next.always_on_top {
                 platform::pin(w, next.always_on_top);
-            }
-            if !self.prefs.remember_position && next.remember_position {
-                preferences::save_position(w, cx);
             }
         }
         self.prefs = next;
@@ -314,6 +346,9 @@ impl Workbench {
         self.dragging = None;
         self.request += 1;
         self.analysis = Analysis::default();
+        if self.layout != Layout::Trainer {
+            self.timeline.track(&self.game);
+        }
         if self.layout != Layout::Trainer {
             let target = &self.plans[usize::from(self.phase != Phase::Manual)];
             self.ms = target.ms;
@@ -452,13 +487,20 @@ impl Workbench {
                 self.sync_engine(cx);
             }
         }
-        if self.fit_after_resize && window.viewport_size() == self.layout.size() {
-            self.fit_after_resize = false;
-            platform::keep_visible(window);
+        self.frame.poll(self.layout, window, cx);
+        if self.layout != Layout::Trainer {
+            layout_editor::poll(cx);
+            if layout_editor::take_apply(cx) {
+                self.resize(Layout::Custom, window);
+                cx.notify();
+            }
         }
         if let Some(a) = self.engine.as_ref().and_then(Engine::poll)
             && a.id == self.request
         {
+            if matches!(self.phase, Phase::Live | Phase::Manual) {
+                self.timeline.record(&self.game, &a);
+            }
             self.analysis = a;
             cx.notify();
         }
@@ -534,9 +576,11 @@ impl Workbench {
     }
 
     fn resize(&mut self, layout: Layout, window: &mut Window) {
+        if layout == Layout::Compact && self.layout != Layout::Compact {
+            self.before_compact = self.layout;
+        }
         self.layout = layout;
-        self.fit_after_resize = true;
-        window.resize(layout.size());
+        self.frame.switch(layout, window);
         platform::pin(window, self.prefs.always_on_top);
     }
 
@@ -544,6 +588,7 @@ impl Workbench {
         self.marks.clear();
         self.marking = None;
         self.game = game;
+        self.timeline = Default::default();
         self.editor = None;
         self.tentative = false;
         self.message.clear();
@@ -551,8 +596,42 @@ impl Workbench {
     }
 
     fn command(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::Layout;
         use Command::*;
+        if !self.available(cmd) {
+            return;
+        }
+        self.remember_command(cmd);
+        if cmd != LayoutMenu {
+            self.layout_menu = false;
+        }
         match cmd {
+            LayoutMenu => {
+                self.layout_item = self.layout.index();
+                self.layout_menu = !self.layout_menu;
+                self.engine_menu = None;
+            }
+            Command::Layout(Layout::Compact) if self.layout == Layout::Compact => {
+                self.resize(self.before_compact, window)
+            }
+            Command::Layout(layout) => self.resize(layout, window),
+            LayoutEditor => {
+                layout_editor::open(window, cx);
+                return;
+            }
+            ResizeSettings => {
+                settings::open_at(window, cx, "appearance", self.purpose(), false);
+                return;
+            }
+            Palette => self.open_palette(),
+            EngineMenu => self.toggle_engine_menu(window, cx),
+            Tab(_) | NextTab | PreviousTab | NewTab | CloseTab => self.change_tab(cmd, cx),
+            Redo | FirstMove | PreviousMove | NextMove | LastMove => self.navigate(cmd),
+            Paste => {
+                let mut e = FenEditor::new(self.game.fen());
+                e.paste(cx);
+                self.editor = Some(e);
+            }
             Settings => {
                 settings::open(window, cx);
                 return;
@@ -593,6 +672,7 @@ impl Workbench {
                 }
                 self.apply_game(Game::default());
             }
+            Undo if self.layout != Layout::Trainer => self.navigate(PreviousMove),
             Undo if self.phase == Phase::Manual => {
                 if self.game.undo() {
                     if self.bot_turn() {
@@ -657,7 +737,17 @@ impl Workbench {
                     self.apply_game(game);
                 }
             }
-            Cancel => self.editor = None,
+            Cancel if self.editor.is_some() => self.editor = None,
+            Cancel if self.phase == Phase::Searching => {
+                self.stop();
+                vision::reset(cx);
+            }
+            Cancel => {
+                self.marks.clear();
+                self.marking = None;
+                self.selected = None;
+                self.dragging = None;
+            }
             Train => self.open_trainer(window, cx),
             StartBot => {
                 self.waiting_for_start = false;
@@ -677,6 +767,14 @@ impl Workbench {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.palette_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.layout_menu && self.layout_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.engine_menu.is_some() && self.menu_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -706,44 +804,9 @@ impl Workbench {
         let Some(action) = preferences::assigned(&self.prefs, k) else {
             return;
         };
-        let command = match action {
-            "settings" => Command::Settings,
-            "copy_fen" => Command::Copy,
-            "paste_fen" if self.phase == Phase::Manual => {
-                let mut editor = FenEditor::new(self.game.fen());
-                editor.paste(cx);
-                self.editor = Some(editor);
-                cx.notify();
-                return;
-            }
-            "undo" => Command::Undo,
-            "flip_board" => Command::Flip,
-            "pause_analysis"
-                if self.layout != Layout::Trainer
-                    && matches!(self.phase, Phase::Manual | Phase::Live) =>
-            {
-                Command::Pause
-            }
-            "cancel" if self.phase == Phase::Searching => Command::Stop,
-            "cancel" => {
-                self.marks.clear();
-                self.marking = None;
-                self.selected = None;
-                self.dragging = None;
-                cx.notify();
-                return;
-            }
-            "toggle_capture" if self.layout != Layout::Trainer => {
-                if self.phase == Phase::Manual {
-                    Command::Start
-                } else {
-                    Command::Stop
-                }
-            }
-            "retry_capture" if matches!(self.phase, Phase::Lost | Phase::Live) => Command::Start,
-            _ => return,
-        };
-        self.command(command, window, cx);
+        if let Some(command) = self.shortcut_command(action) {
+            self.command(command, window, cx);
+        }
     }
 }
 
@@ -778,12 +841,17 @@ fn main() {
     gpui_platform::application().run(move |cx| {
         preferences::install(store, themes, cx);
         power::install(cx);
+        cx.on_app_quit(|cx| {
+            let join = gazchess_engine::shutdown();
+            cx.background_spawn(async move { join() })
+        })
+        .detach();
         vision_package::install(cx);
         vision::install(cx);
         vision_benchmark::install(cx);
         recording::install(cx);
-        let mut opts = options(Layout::Widget, cx.primary_display(), cx);
-        preferences::restore(&mut opts, cx);
+        layout_editor::install(cx);
+        let opts = options(Layout::Widget, cx.primary_display(), cx);
         let open = cx.open_window(opts, |w, cx| {
             cx.new(|cx| Workbench::new(Layout::Widget, preferences::theme(cx), w, cx))
         });

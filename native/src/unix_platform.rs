@@ -1,6 +1,6 @@
 //! GPUI screen coordinates are logical pixels. X11 captures root-window pixels.
 use gazchess_i18n::tr_format;
-use gpui::{App, Bounds, DisplayId, Pixels, Window, point, px, size};
+use gpui::{App, Bounds, DisplayId, Pixels, Size, Window, point, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::fs::{File, OpenOptions, TryLockError};
 use x11rb::rust_connection::RustConnection;
@@ -271,6 +271,7 @@ pub(crate) fn connect() -> Result<RustConnection, String> {
 }
 
 pub use x11::{keep_visible, pin, sources, topmost};
+pub(crate) use x11::{limits, settle};
 
 mod x11 {
     use super::*;
@@ -598,26 +599,104 @@ mod x11 {
         let _ = conn.flush();
     }
 
-    pub fn keep_visible(window: &Window) {
+    pub(crate) fn limits(
+        window: &Window,
+        min: Size<Pixels>,
+        fixed: Option<Size<Pixels>>,
+        _snap: u8,
+    ) {
+        use x11rb::properties::WmSizeHints;
         let Some(win) = xid(window) else { return };
         let Ok((conn, _)) = x11rb::connect(None) else {
             return;
         };
-        let Some((monitor, widget)) = from_connection(&conn, win) else {
-            return;
+        let mut hints = WmSizeHints::get_normal_hints(&conn, win)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .flatten()
+            .unwrap_or_default();
+        let physical = |s: Size<Pixels>| {
+            let dimension =
+                |p: Pixels| (f32::from(p) * window.scale_factor()).round().max(1.) as i32;
+            (dimension(s.width), dimension(s.height))
         };
-        let monitor = monitor.rect;
-        let x = widget
-            .x
-            .min(monitor.x + monitor.width - widget.width)
-            .max(monitor.x);
-        let y = widget
-            .y
-            .min(monitor.y + monitor.height - widget.height)
-            .max(monitor.y);
+        // GPUI supplies a maximum texture size. Keep it across lock / unlock
+        // cycles even though a locked window needs both hints to be identical.
+        thread_local! {
+            static MAX: std::cell::Cell<Option<(i32,i32)>> = const {std::cell::Cell::new(None)};
+        }
+        if MAX.get().is_none() {
+            MAX.set(hints.max_size);
+        }
+        hints.min_size = Some(physical(fixed.unwrap_or(min)));
+        hints.max_size = fixed.map(physical).or_else(|| MAX.get());
+        let _ = hints.set_normal_hints(&conn, win);
+        let _ = conn.flush();
+    }
+
+    fn work_area(conn: &RustConnection, m: Monitor) -> Option<Rect> {
+        let values = |name: &[u8]| {
+            let atom = atom(conn, name)?;
+            let reply = conn
+                .get_property(false, m.root, atom, AtomEnum::CARDINAL, 0, 4096)
+                .ok()?
+                .reply()
+                .ok()?;
+            Some(reply.value32()?.collect::<Vec<_>>())
+        };
+        let current = values(b"_NET_CURRENT_DESKTOP")
+            .and_then(|v| v.first().copied())
+            .unwrap_or(0);
+        let offset = usize::try_from(current).ok()?.checked_mul(4)?;
+        let work = values(b"_NET_WORKAREA")?;
+        let &[x, y, w, h] = work.get(offset..offset + 4)? else {
+            return None;
+        };
+        let left = m.rect.x.max(x as i32);
+        let top = m.rect.y.max(y as i32);
+        let right = (m.rect.x + m.rect.width).min((x as i32).checked_add(i32::try_from(w).ok()?)?);
+        let bottom =
+            (m.rect.y + m.rect.height).min((y as i32).checked_add(i32::try_from(h).ok()?)?);
+        (left < right && top < bottom).then(|| Rect {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        })
+    }
+
+    pub(crate) fn settle(window: &Window, distance: u8) -> Option<Size<Pixels>> {
+        use crate::sizing::snap_axis;
+        let win = xid(window)?;
+        let (conn, _) = x11rb::connect(None).ok()?;
+        let (m, widget) = from_connection(&conn, win)?;
+        let monitor = work_area(&conn, m).unwrap_or(m.rect);
+        let scale = window.scale_factor();
+        let snap = (f32::from(distance) * scale).round() as i32;
+        let x = snap_axis(
+            widget.x,
+            widget.width,
+            monitor.x,
+            monitor.x + monitor.width,
+            snap,
+            true,
+        );
+        let y = snap_axis(
+            widget.y,
+            widget.height,
+            monitor.y,
+            monitor.y + monitor.height,
+            snap,
+            true,
+        );
         if x != widget.x || y != widget.y {
             let _ = conn.configure_window(win, &ConfigureWindowAux::new().x(x).y(y));
             let _ = conn.flush();
         }
+        Some(monitor.bounds(scale).size)
+    }
+
+    pub fn keep_visible(window: &Window) {
+        settle(window, 0);
     }
 }

@@ -1,4 +1,5 @@
 mod engine_menu;
+mod work_area;
 use super::*;
 use Command as Cmd;
 pub(super) use engine_menu::EngineMenu;
@@ -132,26 +133,16 @@ fn percentages(wdl: [u16; 3]) -> [u16; 3] {
 }
 
 impl Workbench {
-    fn caption_key(&self, cmd: Cmd) -> String {
-        match cmd {
-            Cmd::Settings => self.shortcut("settings"),
-            Cmd::Copy if self.editor.is_none() => self.shortcut("copy_fen"),
-            Cmd::Fen => self.shortcut("paste_fen"),
-            Cmd::Undo => self.shortcut("undo"),
-            Cmd::Flip => self.shortcut("flip_board"),
-            Cmd::Start if self.phase == Phase::Lost => self.shortcut("retry_capture"),
-            Cmd::Analyze if self.paused => self.shortcut("pause_analysis"),
-            Cmd::Analyze if self.phase == Phase::Live => self.shortcut("retry_capture"),
-            Cmd::Start | Cmd::Stop => self.shortcut("toggle_capture"),
-            Cmd::Apply => "Enter".into(),
-            Cmd::Cancel => "Esc".into(),
-            _ => String::new(),
-        }
-    }
-
     fn button(&self, cmd: Cmd, tip: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
-        let key = self.caption_key(cmd);
+        if let Some(reason) = self.unavailable(cmd) {
+            return row(28.)
+                .justify_center()
+                .opacity(0.55)
+                .id(SharedString::from(format!("disabled-{cmd:?}")))
+                .tooltip(move |_, cx| cx.new(|_| Hint(reason.into())).into());
+        }
+        let key = self.command_hint(cmd);
         let tip = if key.is_empty() {
             SharedString::from(tip)
         } else {
@@ -237,7 +228,7 @@ impl Workbench {
                 cx,
             ))
             .when(self.layout != Layout::Trainer, |d| {
-                d.child(self.tool(Cmd::Wide, WIDE, tr("widget.wide"), cx))
+                d.child(self.tool(Cmd::LayoutMenu, WIDE, tr("settings.layout_menu"), cx))
                     .child(self.tool(
                         Cmd::Compact,
                         if self.layout == Layout::Compact {
@@ -278,17 +269,22 @@ impl Workbench {
                         .child(mono(self.screen_number(), 11.)),
                 )
             })
-            .child(
-                row(30.)
-                    .w(px(94.))
-                    .justify_center()
-                    .gap(px(8.))
-                    .bg(rgb(t.editor))
-                    .border_t_1()
-                    .border_color(rgb(t.accent))
-                    .child(icon(BOARD, t.accent, 13.))
-                    .child(tr("widget.board")),
-            )
+            .when(matches!(self.layout, Layout::Wide | Layout::Studio), |d| {
+                d.child(self.tab_strip(cx))
+            })
+            .when(!matches!(self.layout, Layout::Wide | Layout::Studio), |d| {
+                d.child(
+                    row(30.)
+                        .w(px(94.))
+                        .justify_center()
+                        .gap(px(8.))
+                        .bg(rgb(t.editor))
+                        .border_t_1()
+                        .border_color(rgb(t.accent))
+                        .child(icon(BOARD, t.accent, 13.))
+                        .child(tr("widget.board")),
+                )
+            })
             .when(manual, |d| {
                 d.child(
                     self.button(Cmd::Fen, tr("fen.open"), cx)
@@ -296,7 +292,9 @@ impl Workbench {
                         .child(mono("FEN", 12.)),
                 )
             })
-            .child(space())
+            .when(!matches!(self.layout, Layout::Wide | Layout::Studio), |d| {
+                d.child(space())
+            })
             .child(self.tool(Cmd::Copy, COPY, tr("settings.copy_fen"), cx))
             .when(manual && self.layout != Layout::Wide, |d| {
                 d.child(self.tool(Cmd::Flip, FLIP, tr("widget.flip"), cx))
@@ -306,16 +304,26 @@ impl Workbench {
     }
 
     fn board_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.board_at(
+            if self.layout == Layout::Trainer {
+                TRAIN_EDGE
+            } else {
+                EDGE
+            },
+            window,
+            cx,
+        )
+    }
+    fn board_at(&mut self, frame: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let training = self.layout == Layout::Trainer;
-        let edge = if training { TRAIN_EDGE } else { EDGE };
-        let frame = edge;
         let style = &self.prefs.board;
         let pad = style.padding as f32;
         let edge = frame - 2. * pad;
         let tile = edge / 8.;
         let flipped = self.view_flipped();
         let n = (f32::from(px(edge)) * window.scale_factor()).round() as u32;
+        let device = window.scale_factor();
+        let step = |i: usize| gpui::px((n as f32 * i as f32 / 8.).round() / device);
         let mut state = board::Board::new(
             &self.game,
             self.selected,
@@ -356,9 +364,10 @@ impl Workbench {
             board = board.child(
                 div()
                     .absolute()
-                    .left(px((cell % 8) as f32 * tile))
-                    .top(px((cell / 8) as f32 * tile))
-                    .size(px(tile))
+                    .left(step(cell % 8))
+                    .top(step(cell / 8))
+                    .w(step(cell % 8 + 1) - step(cell % 8))
+                    .h(step(cell / 8 + 1) - step(cell / 8))
                     .when(inside && (cell % 8 == 0 || cell >= 56), |b| {
                         let mut tag = String::new();
                         if cell % 8 == 0 {
@@ -841,7 +850,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let stop = cmd == Cmd::Stop;
-        let key = self.caption_key(cmd);
+        let key = self.command_hint(cmd);
         let stacked = key.chars().count() > 2;
         let (bg, line, fg, keybg, keyline, hover, press) = if stop {
             (
@@ -967,7 +976,7 @@ impl Workbench {
                                 .child(label(tr("widget.review")).text_color(rgb(t.subtle))),
                         ),
                 );
-            } else if self.layout == Layout::Widget {
+            } else if self.layout != Layout::Compact {
                 d = d.child(
                     row(32.)
                         .gap(px(8.))
@@ -1260,55 +1269,16 @@ impl Render for Workbench {
                 );
         }
         d = d.child(self.titlebar(w.scale_factor(), cx));
-        let waiting = matches!(self.phase, Phase::Searching | Phase::Lost);
-        match self.layout {
-            Layout::Trainer => return d.child(self.training(w, cx)),
-            Layout::Compact => {
-                d = if waiting {
-                    d.child(self.waiting(136.))
-                } else {
-                    d.child(self.summary(true)).child(self.forecast(false))
-                };
-            }
-            Layout::Widget => {
-                d = d.child(self.toolbar(cx));
-                d = if waiting {
-                    d.child(self.waiting(520.))
-                } else {
-                    d.child(self.summary(false))
-                        .child(self.board_view(w, cx))
-                        .child(self.forecast(false))
-                        .child(self.settings(false, cx))
-                };
-            }
-            Layout::Wide => {
-                d = if waiting {
-                    d.child(self.waiting(380.))
-                } else {
-                    d.child(
-                        row(380.)
-                            .child(
-                                col()
-                                    .w(px(344.))
-                                    .child(self.toolbar(cx))
-                                    .child(self.board_view(w, cx).mt(px(12.)).ml(px(6.))),
-                            )
-                            .child(self.side_panel(cx)),
-                    )
-                };
-                return d
-                    .child(self.status(cx))
-                    .child(self.actions(w.scale_factor(), cx))
-                    .when(self.engine_menu.is_some(), |d| {
-                        d.child(self.menu_overlay(cx))
-                    });
-            }
+        if self.layout == Layout::Trainer {
+            return d.child(self.training(w, cx));
         }
-        d.child(self.actions(w.scale_factor(), cx))
-            .child(self.status(cx))
+        d.child(self.work_area(w, cx))
             .when(self.engine_menu.is_some(), |d| {
-                d.child(self.menu_overlay(cx))
+                d.child(self.menu_overlay(w, cx))
             })
+            .when(self.layout_menu, |d| d.child(self.layout_overlay(cx)))
+            .when(self.palette_open(), |d| d.child(self.palette_view(w, cx)))
+            .child(sizing::edges(self.layout, cx))
     }
 }
 

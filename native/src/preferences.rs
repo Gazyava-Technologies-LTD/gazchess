@@ -139,16 +139,19 @@ pub fn save_position(w: &Window, cx: &mut App) {
     if !current(cx).remember_position {
         return;
     }
+    // A native edge snap can happen inside the GPUI update that delivered a
+    // move. Read the resulting client point instead of the previous event.
+    #[cfg(windows)]
+    let origin = crate::platform::client_origin(w);
+    #[cfg(target_os = "linux")]
     let origin = w.bounds().origin;
-    // Minimized Windows windows may report a special off-screen origin.
-    if !cx.displays().iter().any(|d| d.bounds().contains(&origin)) {
-        return;
-    }
     let xy = (
         f32::from(origin.x).round() as i32,
         f32::from(origin.y).round() as i32,
     );
-    if store(cx).position() != Some(xy) {
+    if store(cx).position() != Some(xy)
+        && cx.displays().iter().any(|d| d.bounds().contains(&origin))
+    {
         cx.global_mut::<Storage>().0.set_position(xy.0, xy.1);
     }
 }
@@ -160,8 +163,8 @@ fn clamp_to_screen(p: Point<Pixels>, size: Size<Pixels>, screen: Bounds<Pixels>)
     )
 }
 
-pub fn restore(options: &mut WindowOptions, cx: &App) {
-    if !current(cx).remember_position {
+pub fn restore(options: &mut WindowOptions, layout: Layout, cx: &App) {
+    if layout == Layout::Trainer || !current(cx).remember_position {
         return;
     }
     let Some((x, y)) = store(cx).position() else {
@@ -172,7 +175,10 @@ pub fn restore(options: &mut WindowOptions, cx: &App) {
     let Some(display) = displays.iter().find(|d| d.bounds().contains(&p)) else {
         return;
     };
-    let sz = Layout::Widget.size();
+    let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
+        return;
+    };
+    let sz = bounds.size;
     let origin = clamp_to_screen(p, sz, display.visible_bounds());
     options.display_id = Some(display.id());
     options.window_bounds = Some(WindowBounds::Windowed(Bounds { origin, size: sz }));
@@ -219,17 +225,7 @@ pub fn binding(k: &Keystroke) -> Option<String> {
     normalize_binding(&chord)
 }
 
-pub const ACTIONS: &[&str] = &[
-    "settings",
-    "copy_fen",
-    "paste_fen",
-    "undo",
-    "flip_board",
-    "toggle_capture",
-    "retry_capture",
-    "pause_analysis",
-    "cancel",
-];
+pub(crate) use crate::palette::ACTIONS;
 
 pub fn assigned(p: &Preferences, k: &Keystroke) -> Option<&'static str> {
     let chord = binding(k)?;
@@ -257,6 +253,33 @@ mod tests {
             clamp_to_screen(point(px(0.), px(0.)), size(px(1500.), px(800.)), display),
             display.origin
         );
+    }
+
+    #[test]
+    fn workbench_bindings_leave_plain_tab_for_focus_and_follow_user_edits() {
+        let mut prefs = Preferences::default();
+        let mut stroke = Keystroke {
+            key: "tab".into(),
+            ..Default::default()
+        };
+        assert_eq!(assigned(&prefs, &stroke), None);
+        stroke.modifiers.shift = true;
+        assert_eq!(assigned(&prefs, &stroke), None);
+        stroke.modifiers.control = true;
+        assert_eq!(assigned(&prefs, &stroke), Some("previous_tab"));
+        stroke.modifiers.shift = false;
+        assert_eq!(assigned(&prefs, &stroke), Some("next_tab"));
+        stroke.key = "comma".into();
+        assert_eq!(assigned(&prefs, &stroke), Some("settings"));
+        stroke.key = "з".into();
+        stroke.modifiers.shift = true;
+        assert_eq!(assigned(&prefs, &stroke), Some("command_palette"));
+        prefs.bindings.insert("command_palette".into(), "".into());
+        assert_eq!(assigned(&prefs, &stroke), None);
+        prefs
+            .bindings
+            .insert("layout_studio".into(), "Ctrl+Shift+P".into());
+        assert_eq!(assigned(&prefs, &stroke), Some("layout_studio"));
     }
 
     #[test]
