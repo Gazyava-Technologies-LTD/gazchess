@@ -1,6 +1,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// An opponent limit is scoped to one game. Analysis and benchmarks never
+/// inherit an opponent's settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Strength {
+    #[default]
+    Maximum,
+    Elo(u32),
+    Skill(u32),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -44,6 +54,32 @@ pub struct UciOption {
 }
 
 impl Capabilities {
+    pub fn elo_range(&self) -> Option<(u32, u32)> {
+        self.option("UCI_LimitStrength")
+            .filter(|o| o.kind == "check")?;
+        self.range("UCI_Elo")
+    }
+
+    pub(super) fn set_strength(&self, strength: Strength) -> Result<String, String> {
+        let (option, value, range) = match strength {
+            Strength::Maximum => return Ok(String::new()),
+            Strength::Elo(value) => ("UCI_Elo", value, self.elo_range()),
+            Strength::Skill(value) => ("Skill Level", value, self.range("Skill Level")),
+        };
+        let (lo, hi) = range.ok_or_else(|| format!("UCI startup · {option} not supported"))?;
+        let mut commands = String::new();
+        if matches!(strength, Strength::Elo(_)) {
+            let name = &self.option("UCI_LimitStrength").unwrap().name;
+            commands.push_str(&format!("setoption name {name} value true\n"));
+        }
+        let name = &self.option(option).unwrap().name;
+        commands.push_str(&format!(
+            "setoption name {name} value {}\n",
+            value.clamp(lo, hi)
+        ));
+        Ok(commands)
+    }
+
     pub fn option(&self, name: &str) -> Option<&UciOption> {
         self.options
             .iter()

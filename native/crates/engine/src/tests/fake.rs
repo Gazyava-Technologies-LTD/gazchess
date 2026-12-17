@@ -14,6 +14,8 @@ fn main() {
     let mut weights = false;
     let mut depth = false;
     let mut second = false;
+    let mut limit = false;
+    let mut rating = false;
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         match line.as_str() {
             "uci" => {
@@ -25,6 +27,10 @@ fn main() {
                     "option name Style type combo default Normal var Normal var Very Aggressive"
                 );
                 println!("option name WeightsFile type string default <empty>");
+                if mode == "rating" {
+                    println!("option name UCI_LimitStrength type check default false");
+                    println!("option name UCI_Elo type spin default 1700 min 1200 max 2300");
+                }
                 println!("uciok");
             }
             "isready" if mode == "ready-crash" => return,
@@ -34,11 +40,16 @@ fn main() {
             "setoption name Threads value 2" => (),
             "setoption name MultiPV value 2" => multipv = 2,
             "setoption name MultiPV value 1" => (),
+            "setoption name UCI_LimitStrength value true" if mode == "rating" => limit = true,
+            "setoption name UCI_Elo value 1200" if mode == "rating" && limit => rating = true,
             s if s.starts_with("setoption name WeightsFile value ") => {
                 weights = s.ends_with("local weights.pb.gz")
             }
             s if s.starts_with("position fen ") => second = s.contains(" b KQkq"),
             s if s.starts_with("go ") => {
+                if mode == "rating" && !rating {
+                    return;
+                }
                 if mode == "crash" {
                     return;
                 }

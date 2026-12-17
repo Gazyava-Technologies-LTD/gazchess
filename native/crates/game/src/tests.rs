@@ -381,3 +381,19 @@ fn clock_material_and_standard_castling_notation() {
     assert!(game.play(60, 62));
     assert_eq!(game.uci_line(), ["e1g1"]);
 }
+
+#[test]
+fn stalemate_fifty_moves_and_mate_take_their_correct_results() {
+    let stale = Game::from_fen("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1").unwrap();
+    assert!(stale.outcome().is_some() && !stale.is_check());
+    assert!(stale.to_pgn().trim_end().ends_with("1/2-1/2"));
+    let mut draw = Game::from_fen("7k/8/6K1/8/8/8/8/1Q6 w - - 99 70").unwrap();
+    let mut mate = draw.clone();
+    draw.record_notation("b1b2").unwrap();
+    assert!(draw.to_pgn().trim_end().ends_with("1/2-1/2"));
+    assert!(draw.record_notation("h8g8").is_none());
+    mate.record_notation("b1b8").unwrap();
+    assert!(mate.to_pgn().trim_end().ends_with("1-0"));
+    assert!(mate.undo());
+    assert!(mate.outcome().is_none());
+}

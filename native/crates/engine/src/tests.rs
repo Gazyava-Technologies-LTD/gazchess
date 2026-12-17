@@ -155,6 +155,39 @@ fn digest(path: &Path) -> String {
     hex
 }
 
+#[test]
+fn opponent_limits_require_typed_options_and_are_clamped_to_the_verified_engine() {
+    use crate::{Capabilities, Strength, UciOption};
+    let mut caps = Capabilities::default();
+    caps.options.push(
+        UciOption::parse("option name UCI_Elo type spin default 1800 min 1400 max 2300").unwrap(),
+    );
+    assert_eq!(caps.elo_range(), None);
+    assert!(caps.set_strength(Strength::Elo(1800)).is_err());
+    caps.options.push(
+        UciOption::parse("option name Skill Level type spin default 20 min 0 max 20").unwrap(),
+    );
+    assert_eq!(
+        caps.set_strength(Strength::Skill(42)).unwrap(),
+        "setoption name Skill Level value 20\n"
+    );
+    assert_eq!(caps.set_strength(Strength::Maximum).unwrap(), "");
+    let (_root, path) = fake("rating");
+    assert_eq!(probe(&path).unwrap().elo_range(), Some((1200, 2300)));
+    let engine = Engine::opponent(
+        Config {
+            expected_sha256: Some(digest(&path)),
+            path: Some(path),
+            ..Default::default()
+        },
+        Strength::Elo(1),
+    );
+    engine.search(42, START.into(), 75);
+    let reply = poll_until(&engine, |reply| reply.done);
+    assert_eq!(reply.error, None);
+    assert_eq!(reply.best, "e2e4");
+}
+
 fn alive(pid: u32) -> bool {
     #[cfg(windows)]
     {

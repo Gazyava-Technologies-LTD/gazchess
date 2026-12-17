@@ -6,7 +6,7 @@ mod platform;
 mod uci;
 
 pub use benchmark::{Benchmark, Measurement, POSITIONS, REPEATS, Report, SUITE};
-pub use options::{Capabilities, Config, UciOption};
+pub use options::{Capabilities, Config, Strength, UciOption};
 pub use uci::{bundled_path, probe, probe_verified};
 
 #[cfg(test)]
@@ -137,13 +137,17 @@ impl Engine {
     }
 
     pub fn configured(config: Config) -> Self {
+        Self::opponent(config, Strength::Maximum)
+    }
+
+    pub fn opponent(config: Config, strength: Strength) -> Self {
         let mailbox = Arc::new(Mailbox::default());
         let inbox = mailbox.clone();
         let mut workers = WORKERS.lock().unwrap();
         workers.retain(|worker| !worker.thread.is_finished());
         workers.push(Worker {
             inbox: Arc::downgrade(&mailbox),
-            thread: thread::spawn(move || run(&inbox, config)),
+            thread: thread::spawn(move || run(&inbox, config, strength)),
         });
         Self { mailbox }
     }
@@ -179,7 +183,7 @@ fn position(fen: &str) -> Option<Chess> {
         .ok()
 }
 
-fn run(mailbox: &Mailbox, config: Config) {
+fn run(mailbox: &Mailbox, config: Config, strength: Strength) {
     let mut engine = None;
     loop {
         let (id, fen, ms) = match mailbox.next() {
@@ -204,7 +208,7 @@ fn run(mailbox: &Mailbox, config: Config) {
         };
         let cancelled = || mailbox.superseded();
         if engine.is_none() {
-            match Session::start(&config, &cancelled) {
+            match Session::start_with_strength(&config, strength, &cancelled) {
                 Ok(child) => engine = Some(child),
                 Err(error) => {
                     fail(&error);

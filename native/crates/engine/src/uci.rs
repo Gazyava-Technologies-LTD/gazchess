@@ -228,8 +228,16 @@ impl Session {
     }
 
     pub fn start(config: &Config, cancel: &dyn Fn() -> bool) -> Result<Self, String> {
+        Self::start_with_strength(config, crate::Strength::Maximum, cancel)
+    }
+
+    pub fn start_with_strength(
+        config: &Config,
+        strength: crate::Strength,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Self, String> {
         let mut engine = Self::open(config, cancel)?;
-        let mut commands = String::new();
+        let mut commands = engine.caps.set_strength(strength)?;
         let cfg = &mut engine.config;
         cfg.depth = cfg.depth.filter(|&d| d > 0).map(|d| d.min(128));
         for (key, value, limit) in [
