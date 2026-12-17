@@ -170,6 +170,16 @@ impl Board {
         }
     }
 
+    /// A piece-only hint must not reveal legal targets. A full suggestion
+    /// leaves selection empty so the regular move arrow can be rendered.
+    pub fn coach_hint(&mut self, from: usize, to: Option<usize>) {
+        if self.selected.is_none() {
+            self.targets.clear();
+            self.selected = to.is_none().then_some(from);
+            self.arrows = [to.map(|target| (from, target)), None, None];
+        }
+    }
+
     pub fn render(&self) -> Arc<RenderImage> {
         self.frame(None, 1.)
     }
@@ -417,6 +427,38 @@ mod tests {
     }
     fn pixels(b: &Board) -> Vec<u8> {
         b.render().as_bytes(0).unwrap().to_vec()
+    }
+
+    #[test]
+    fn coach_hint_and_suggestion_show_different_evidence() {
+        let board = Board::new(&Game::default(), None, "", Theme::new(false), false, 256);
+        let mut hint = board.clone();
+        hint.coach_hint(52, None);
+        assert!(hint.targets.is_empty() && hint.arrows == [None; 3]);
+        assert_ne!(pixels(&board), pixels(&hint));
+        let mut suggest = board.clone();
+        suggest.coach_hint(52, Some(36));
+        let expected = Board::new(
+            &Game::default(),
+            None,
+            "e2e4",
+            Theme::new(false),
+            false,
+            256,
+        );
+        assert_eq!(pixels(&suggest), pixels(&expected));
+        assert_ne!(pixels(&hint), pixels(&suggest));
+        let mut manual = Board::new(
+            &Game::default(),
+            Some(51),
+            "",
+            Theme::new(false),
+            false,
+            256,
+        );
+        let before = pixels(&manual);
+        manual.coach_hint(52, Some(36));
+        assert_eq!(before, pixels(&manual));
     }
 
     #[test]

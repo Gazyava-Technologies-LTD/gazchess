@@ -100,6 +100,10 @@ impl Game {
         self.state.chess.is_check()
     }
 
+    pub fn is_checkmate(&self) -> bool {
+        self.state.chess.is_checkmate()
+    }
+
     /// A player unable to deliver mate cannot win on the opponent's flag.
     pub fn insufficient_material(&self, white: bool) -> bool {
         self.state.confirmed().has_insufficient_material(if white {

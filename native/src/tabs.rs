@@ -29,7 +29,7 @@ impl Timeline {
         self.scores.resize(self.line.plies() + 1, None);
         if game.outcome().is_some() {
             self.scores[n] = Some(
-                if game.is_check() {
+                if game.is_checkmate() {
                     if game.white_turn() { "−M0" } else { "+M0" }
                 } else {
                     "0,00"
