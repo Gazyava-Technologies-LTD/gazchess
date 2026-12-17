@@ -178,6 +178,7 @@ impl Pack {
 
 /// Name the most specific known prefix. The code names the opening family,
 /// independently of which sample collection contains games from that line.
+/// ECO references checked against https://github.com/lichess-org/chess-openings (CC0).
 pub(super) fn opening(prefix: &str) -> Option<(&'static str, &'static str)> {
     [
         ("e2e4 e7e5 g1f3 b8c6 f1c4", "C50", "italian"),
@@ -199,6 +200,19 @@ pub(super) fn opening(prefix: &str) -> Option<(&'static str, &'static str)> {
 pub(super) struct Branch {
     pub moves: Vec<String>,
     pub white: bool,
+    /// Generated only when saving a new line or validating one on the worker.
+    #[serde(skip)]
+    pub notation: String,
+}
+
+impl Branch {
+    pub fn from_game(game: &Game, white: bool) -> Self {
+        Self {
+            moves: game.uci_line(),
+            white,
+            notation: game.notation().join(" "),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -231,13 +245,21 @@ impl Default for Progress {
 }
 
 impl Progress {
-    pub fn valid(&self) -> bool {
+    pub fn prepare(&mut self) -> bool {
         self.history.len() <= 8192
             && self.repertoire.len() <= 128
-            && self.repertoire.iter().all(|b| {
-                !b.moves.is_empty()
-                    && b.moves.len() <= 256
-                    && game_from(&b.moves).is_some_and(|g| g.uci_line() == b.moves)
+            && self.repertoire.iter_mut().all(|b| {
+                if b.moves.len() <= usize::from(!b.white) || b.moves.len() > 256 {
+                    return false;
+                }
+                let Some(game) = game_from(&b.moves) else {
+                    return false;
+                };
+                if game.uci_line() != b.moves {
+                    return false;
+                }
+                b.notation = game.notation().join(" ");
+                true
             })
     }
     pub fn record(&mut self, puzzle: &Puzzle, solved: bool) {

@@ -267,6 +267,7 @@ mod tests {
         let mut b = Branch {
             white: false,
             moves: ["e2e4", "c7c5", "g1f3", "d7d6"].map(String::from).to_vec(),
+            notation: "1.e4 c5 2.Nf3 d6".into(),
         };
         let mut g = a.practice(b.clone(), 0).unwrap().game;
         assert_eq!(g.uci_line(), ["e2e4"]);

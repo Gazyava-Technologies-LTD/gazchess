@@ -515,10 +515,7 @@ impl Workbench {
                     }))
                     .child(action("study-save", msg("save"), true, cx, |s, cx| {
                         let a = &mut s.academy.study;
-                        let branch = Branch {
-                            moves: s.game.uci_line(),
-                            white: a.white,
-                        };
+                        let branch = Branch::from_game(&s.game, a.white);
                         let list = &cx.global::<Manager>().progress.repertoire;
                         a.remove = false;
                         if let Some(i) = list.iter().position(|b| *b == branch) {
@@ -601,9 +598,7 @@ impl Workbench {
         let index = a.selected % n;
         let b = &list[index];
         let white = b.white;
-        let notation = data::game_from(&b.moves)
-            .map(|g| g.notation().join(" "))
-            .unwrap_or_default();
+        let notation = b.notation.clone();
         let mut line = row().child(format!("{}/{} · {}", index + 1, n, side(white)));
         if n > 1 {
             for (label, next) in [("prev", (index + n - 1) % n), ("next", (index + 1) % n)] {

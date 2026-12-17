@@ -119,8 +119,8 @@ fn progress(root: &Path) -> Result<Progress> {
     let Some(bytes) = read(&root.join("progress.json"), 2 * 1024 * 1024)? else {
         return Ok(Progress::default());
     };
-    let p: Progress = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
-    p.valid().then_some(p).ok_or(BAD)
+    let mut p: Progress = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+    p.prepare().then_some(p).ok_or(BAD)
 }
 
 fn save(root: &Path, p: &Progress) -> Result<()> {
@@ -351,6 +351,7 @@ mod tests {
         p.repertoire.push(Branch {
             moves: vec!["e2e4".into(), "e7e5".into()],
             white: false,
+            notation: "1.e4 e5".into(),
         });
         save(root, &p).unwrap();
         assert_eq!(progress(root).unwrap(), p);
