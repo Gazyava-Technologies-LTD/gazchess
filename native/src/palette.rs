@@ -20,6 +20,9 @@ macro_rules! registry {
 registry! {
     "command_palette" => Cmd::Palette,
     "settings" => Cmd::Settings,
+    "library" => Cmd::Library,
+    "open_pgn" => Cmd::OpenPgn,
+    "save_game" => Cmd::SaveGame,
     "resize_settings" => Cmd::ResizeSettings,
     "layout_menu" => Cmd::LayoutMenu,
     "layout_editor" => Cmd::LayoutEditor,
@@ -106,6 +109,10 @@ impl Availability {
                     _ => self.tabs > 1,
                 }
             }
+            Library | OpenPgn => true,
+            SaveGame => manual,
+            Zoom(_) | GraphExport(_) => !training,
+            Discard => true,
             Undo => manual && self.previous,
             PreviousMove | FirstMove => !training && manual && self.previous,
             NextMove | LastMove | Redo => !training && manual && self.next,
@@ -301,21 +308,47 @@ impl Text {
 }
 
 #[derive(Default)]
-struct Query {
+pub(crate) struct Query {
     text: Text,
+    limit: Option<usize>,
     back: Vec<Text>,
     forward: Vec<Text>,
 }
 
 impl Query {
+    pub(crate) fn with_text(value: &str) -> Self {
+        let mut q = Self {
+            limit: Some(2048),
+            ..Default::default()
+        };
+        q.replace(0..0, value);
+        q.text.anchor = 0;
+        q.back.clear();
+        q
+    }
+    pub(crate) fn value(&self) -> &str {
+        &self.text.value
+    }
+    pub(crate) fn display(&self) -> String {
+        let mut value = self.text.value.clone();
+        let selection = self.text.selection();
+        if selection.is_empty() {
+            value.insert(self.text.cursor, '│');
+        } else {
+            value.insert(selection.end, '⟧');
+            value.insert(selection.start, '⟦');
+        }
+        value
+    }
     fn replace(&mut self, range: Range<usize>, value: &str) {
+        let limit = self.limit.unwrap_or(96);
         let t = &mut self.text;
         let remaining = t.value.chars().count() - t.value[range.clone()].chars().count();
         let value: String = value
             .chars()
-            .take(96)
+            .take(limit)
             .filter(|c| !c.is_control())
-            .take(96 - remaining)
+            .take(limit.saturating_sub(remaining))
             .collect();
         if t.value[range.clone()] == value {
             t.move_to(range.end, false);
@@ -342,7 +375,7 @@ impl Query {
         }
     }
 
-    fn key(&mut self, k: &Keystroke, cx: &mut App) {
+    pub(crate) fn key(&mut self, k: &Keystroke, cx: &mut App) {
         let t = &mut self.text;
         let mut range = t.selection();
         let mods = k.modifiers;
@@ -897,10 +930,7 @@ mod tests {
             }
         }
         for id in prefs.bindings.keys() {
-            assert_eq!(
-                ids.contains(id.as_str()),
-                !matches!(id.as_str(), "open_pgn" | "save_game")
-            );
+            assert!(ids.contains(id.as_str()));
         }
         assert_eq!(gazchess_i18n::language(), before);
     }

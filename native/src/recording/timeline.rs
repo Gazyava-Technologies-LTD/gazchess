@@ -168,6 +168,21 @@ pub(super) struct Review {
 }
 
 impl Review {
+    /// Only a settled, nonempty fragment can be confirmed. A later fragment
+    /// can still have pending samples without affecting this one.
+    pub fn complete_line(&self) -> bool {
+        self.lines.get(self.index).is_some_and(|line| {
+            !line.moves.is_empty()
+                && line.moves.len() == line.game.plies()
+                && (self.index + 1 < self.lines.len() || self.done())
+        })
+    }
+
+    pub fn confirmed_game(&self) -> Option<&Game> {
+        let line = self.lines.get(self.index)?;
+        (line.confirmed && self.complete_line()).then_some(&line.game)
+    }
+
     pub fn done(&self) -> bool {
         self.pending.is_none() && self.remaining.is_empty()
     }

@@ -30,12 +30,7 @@ impl Layout {
 /// Scores are displayed from White's perspective. Keep the unclamped string
 /// for tooltips and map only the screen height onto a bounded scale.
 fn balance(value: &str) -> Option<f32> {
-    let s = value.trim().replace('−', "-").replace(',', ".");
-    if s.trim_start_matches(['-', '+']).starts_with('M') {
-        return Some(if s.starts_with('-') { 0. } else { 1. });
-    }
-    let cp = s.parse::<f32>().ok()?;
-    cp.is_finite().then(|| 0.5 + 0.5 * (cp / 4.).tanh())
+    crate::library::chart::balance(value)
 }
 
 fn centered(width: f32, height: f32, child: Div) -> Div {
@@ -173,11 +168,14 @@ impl Workbench {
             ));
         }
         for i in start..(start + limit).min(count) {
-            let text = if wide || count > 3 {
+            let mut text = if wide || count > 3 {
                 (i + 1).to_string()
             } else {
                 format!("{} {}", tr("workbench.tab"), i + 1)
             };
+            if self.tab_dirty(i) {
+                text.push('•');
+            }
             tabs = tabs.child(
                 self.button(Cmd::Tab(i), tr("workbench.tab"), cx)
                     .px(px(if wide { 4. } else { 9. }))
@@ -341,89 +339,49 @@ impl Workbench {
         let t = self.theme;
         let n = self.timeline.moves.len();
         let current = self.timeline.cursor;
-        let mut section = col()
+        let mut header = row(31.)
+            .gap(px(2.))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .child(tr("layout_editor.graph")),
+            )
+            .child(mono(format!("{current}/{n}"), 11.).text_color(rgb(t.subtle)));
+        for (command, key, label) in [
+            (Cmd::Zoom(-1), "review.zoom_out", "−"),
+            (Cmd::Zoom(1), "review.zoom_in", "+"),
+            (Cmd::GraphExport(false), "review.svg", "SVG"),
+            (Cmd::GraphExport(true), "review.png", "PNG"),
+        ] {
+            header = header.child(
+                self.button(command, tr(key), cx)
+                    .h(px(24.))
+                    .w(px(if key.starts_with("review.zoom") {
+                        22.
+                    } else {
+                        34.
+                    }))
+                    .child(mono(label, 11.)),
+            );
+        }
+        col()
             .h(px(height))
             .flex_shrink_0()
             .px(px(12.))
             .border_t_1()
             .border_color(rgb(t.rule))
-            .child(
-                row(31.)
-                    .justify_between()
-                    .child(tr("layout_editor.graph"))
-                    .child(mono(format!("{current} / {n}"), 11.5).text_color(rgb(t.subtle))),
-            );
-        if n == 0 {
-            return section.child(
+            .child(header)
+            .child(if n == 0 {
                 row(height - 38.)
                     .justify_center()
                     .bg(rgb(t.editor))
                     .text_color(rgb(t.subtle))
-                    .child(tr("workbench.empty")),
-            );
-        }
-        let span = n.min(159);
-        let start = current.saturating_sub(span / 2).min(n - span);
-        let mut graph = row(height - 39.)
-            .relative()
-            .overflow_hidden()
-            .bg(rgb(t.editor))
-            .child(
-                div()
-                    .absolute()
-                    .w_full()
-                    .top(relative(0.5))
-                    .h(px(1.))
-                    .bg(rgb(t.rule)),
-            );
-        for i in start..=start + span {
-            let score = self.score_text(i);
-            let val = balance(score);
-            let tip = SharedString::from(format!("{}    {score}", self.notation(i)));
-            let active = current == i;
-            let mut slot = div()
-                .h_full()
-                .flex_1()
-                .relative()
-                .id(("score-sample", i))
-                .when(active, |c| {
-                    c.bg(rgb(t.selected))
-                        .border_b_2()
-                        .border_color(rgb(t.accent))
-                })
-                .when(self.phase == Phase::Manual, |c| {
-                    c.cursor_pointer()
-                        .hover(move |d| d.bg(rgb(t.color(Role::Hover))))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.seek(i);
-                            cx.notify();
-                        }))
-                })
-                .tooltip(move |_, cx| cx.new(|_| Hint(tip.clone())).into());
-            if let Some(v) = val {
-                let height = (v - 0.5).abs().max(0.018);
-                let top = if v > 0.5 { (0.5 - height).max(0.) } else { 0.5 };
-                let color = if active {
-                    t.accent
-                } else if v >= 0.5 {
-                    t.text
-                } else {
-                    t.dark
-                };
-                slot = slot.child(
-                    div()
-                        .absolute()
-                        .top(relative(top))
-                        .h(relative(height))
-                        .left(relative(0.08))
-                        .w(relative(0.84))
-                        .bg(rgb(color)),
-                );
-            }
-            graph = graph.child(slot);
-        }
-        section = section.child(graph);
-        section
+                    .child(tr("workbench.empty"))
+            } else {
+                self.graph_view(height - 39., cx)
+            })
     }
 
     fn details(&self, height: f32, cx: &mut Context<Self>) -> Div {

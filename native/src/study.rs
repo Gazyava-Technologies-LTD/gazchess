@@ -46,6 +46,7 @@ pub(crate) struct Start {
 pub(crate) struct Study {
     cursor: [usize; 3],
     extra: [bool; 3],
+    personal: bool,
     active: Option<Kind>,
     puzzle: Option<Puzzle>,
     ending: Option<Ending>,
@@ -66,9 +67,37 @@ pub(crate) fn ready(cx: &App) -> bool {
     cx.global::<Manager>().library.is_some()
 }
 
+pub(crate) fn set_personal(cx: &mut App, puzzles: Vec<gazchess_library::Puzzle>) {
+    let manager = cx.global_mut::<Manager>();
+    let target = match manager.library.as_deref_mut() {
+        Some(lib) => &mut lib.personal,
+        None => &mut manager.pending_personal,
+    };
+    target.puzzles = puzzles.into_iter().filter_map(review_exercise).collect();
+    cx.refresh_windows();
+}
+
+fn review_exercise(mut p: gazchess_library::Puzzle) -> Option<Puzzle> {
+    // The supplied line can end with an opponent reply. Finish on the last
+    // move by the person training, as in the authored exercises.
+    if p.solution.len().is_multiple_of(2) {
+        p.solution.pop();
+    }
+    (!p.solution.is_empty()).then(|| Puzzle {
+        id: format!("review-{}-{}", p.id, p.node),
+        task: "personal".into(),
+        rating: 0,
+        fen: p.fen,
+        lines: vec![p.solution.join(" ")],
+    })
+}
+
 impl Study {
     fn pack<'a>(&self, kind: Kind, lib: &'a Library) -> &'a Pack {
         let i = kind as usize;
+        if kind == Kind::Puzzle && self.personal && !lib.personal.puzzles.is_empty() {
+            return &lib.personal;
+        }
         if self.extra[i]
             && let Ok(Some(set)) = &lib.installed[i]
         {
@@ -89,10 +118,14 @@ impl Study {
         if !matches!(lib.installed[i], Ok(Some(_))) {
             self.extra[i] = false;
         }
+        if lib.personal.puzzles.is_empty() {
+            self.personal = false;
+        }
         let pack = self.pack(kind, lib);
         let mut next = Self {
             cursor: self.cursor,
             extra: self.extra,
+            personal: self.personal,
             selected: self.selected,
             active: Some(kind),
             ..Self::default()
@@ -224,6 +257,40 @@ impl Study {
 mod tests {
     use super::{Branch, Kind, Study, store};
     use crate::Game;
+
+    #[test]
+    fn game_review_tasks_replay_for_the_right_side_without_a_synthetic_rating() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = store::load(dir.path()).unwrap();
+        let mut g = Game::default();
+        g.record_notation("e2e4").unwrap();
+        let exercise = super::review_exercise(gazchess_library::Puzzle {
+            id: 4,
+            node: 1,
+            fen: g.fen(),
+            solution: ["c7c5", "g1f3", "d7d6", "d2d4"].map(String::from).to_vec(),
+        })
+        .unwrap();
+        let mut progress = super::data::Progress::default();
+        progress.record(&exercise, true);
+        assert_eq!(progress.rating, 1000);
+        assert_eq!(progress.streak, 1);
+        assert_eq!(progress.history[0].id, "review-4-1");
+        lib.personal.puzzles.push(exercise);
+        let mut study = Study {
+            personal: true,
+            ..Study::default()
+        };
+        let start = study.start(Kind::Puzzle, &lib).unwrap();
+        assert!(!start.white);
+        let mut candidate = start.game;
+        candidate.record_notation("c7c5").unwrap();
+        assert!(study.check(&mut candidate));
+        assert_eq!(candidate.uci_line(), ["c7c5", "g1f3"]);
+        candidate.record_notation("d7d6").unwrap();
+        assert!(study.check(&mut candidate));
+        assert!(study.finished);
+    }
 
     #[test]
     fn puzzle_retries_accept_alternatives_and_script_replies() {

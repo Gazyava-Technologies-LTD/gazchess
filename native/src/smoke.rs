@@ -142,7 +142,7 @@ fn action(view: View, cx: &mut AsyncApp, cmd: Command) {
     view.update(cx, |s, w, cx| s.command(cmd, w, cx)).unwrap()
 }
 
-fn play(view: View, cx: &mut AsyncApp, uci: &str) -> Result<(), String> {
+pub(crate) fn play(view: View, cx: &mut AsyncApp, uci: &str) -> Result<(), String> {
     let (a, b) = board::arrow(uci).unwrap();
     view.update(cx, |s, _, cx| {
         s.press(a, cx);
@@ -157,7 +157,7 @@ fn play(view: View, cx: &mut AsyncApp, uci: &str) -> Result<(), String> {
     .unwrap()
 }
 
-fn key(key: &str, control: bool) -> KeyDownEvent {
+pub(crate) fn key(key: &str, control: bool) -> KeyDownEvent {
     KeyDownEvent {
         keystroke: Keystroke {
             key: key.to_owned(),
@@ -172,7 +172,7 @@ fn key(key: &str, control: bool) -> KeyDownEvent {
     }
 }
 
-fn press_key(view: View, cx: &mut AsyncApp, k: &str, control: bool) {
+pub(crate) fn press_key(view: View, cx: &mut AsyncApp, k: &str, control: bool) {
     view.update(cx, |v, w, cx| v.key(&key(k, control), w, cx))
         .unwrap()
 }
@@ -610,6 +610,8 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     );
     academy_round_trip(trainer, cx).await?;
     log.record("eight Academy modes, mate, PGN round trip, replay to match, underpromotion, branches and bot undo");
+    crate::library::smoke::check(main, cx).await?;
+    log.record("Studio library, variation, autosave and Game Review");
     log.record(&main.read_with(cx, |s, _| s.game.fen()).unwrap());
     Ok(())
 }
@@ -821,6 +823,8 @@ async fn workbench_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), Strin
     })
     .await?;
     press_key(main, cx, "w", true);
+    wait(main, cx, |v| v.guard == Some(Command::CloseTab)).await?;
+    action(main, cx, Command::Discard);
     wait(main, cx, |v| {
         v.game.fen() == original && v.tab_count() == 1 && v.paused
     })
@@ -853,4 +857,10 @@ pub async fn run(main: View, start: Instant, cx: &mut AsyncApp) {
     }
     // Close via the normal path so the test also exercises worker shutdown.
     action(main, cx, Command::Close);
+    if main
+        .read_with(cx, |v, _| v.guard.is_some())
+        .unwrap_or(false)
+    {
+        action(main, cx, Command::Discard);
+    }
 }

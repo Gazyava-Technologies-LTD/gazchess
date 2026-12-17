@@ -492,6 +492,8 @@ pub fn poll(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>)
             }
             widget.flipped = draft.flipped;
             widget.apply_game(*game);
+            widget.timeline.source = gazchess_library::Source::Vision;
+            widget.timeline.verified = true;
             let s = cx.global_mut::<State>();
             s.status.clear();
             s.draft = None;

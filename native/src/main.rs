@@ -9,6 +9,7 @@ mod fen;
 #[cfg_attr(target_os = "linux", path = "unix_frames.rs")]
 mod frames;
 mod layout_editor;
+mod library;
 mod palette;
 mod picker;
 mod pieces;
@@ -17,6 +18,7 @@ mod platform;
 mod power;
 mod preferences;
 mod recording;
+mod review;
 mod settings;
 mod sizing;
 mod smoke;
@@ -92,6 +94,12 @@ enum Command {
     EngineMenu,
     NewTab,
     CloseTab,
+    Library,
+    OpenPgn,
+    SaveGame,
+    Zoom(i8),
+    GraphExport(bool),
+    Discard,
     NextTab,
     PreviousTab,
     Tab(usize),
@@ -166,6 +174,7 @@ struct Workbench {
     palette: palette::Palette,
     tabs: tabs::Tabs,
     timeline: tabs::Timeline,
+    guard: Option<Command>,
     layout_menu: bool,
     layout_item: usize,
     covered: bool,
@@ -225,6 +234,11 @@ impl Workbench {
         let prefs = preferences::current(cx).clone();
         if !training {
             platform::pin(window, prefs.always_on_top);
+            let handle = cx.weak_entity();
+            window.on_window_should_close(cx, move |w, cx| {
+                let _ = handle.update(cx, |v, cx| v.command(Command::Close, w, cx));
+                false
+            });
         }
         cx.observe_global_in::<preferences::Active>(window, Self::apply_settings)
             .detach();
@@ -273,6 +287,7 @@ impl Workbench {
             palette: Default::default(),
             tabs: Default::default(),
             timeline: Default::default(),
+            guard: None,
             layout_menu: false,
             layout_item: 0,
             covered: false,
@@ -353,6 +368,10 @@ impl Workbench {
         self.analysis = Analysis::default();
         if self.layout != Layout::Trainer {
             self.timeline.track(&self.game);
+            if self.phase == Phase::Live {
+                self.timeline.source = gazchess_library::Source::Vision;
+                self.timeline.verified = false;
+            }
         }
         if self.layout != Layout::Trainer || self.academy.mode == academy::Mode::Free {
             let target = &self.plans[usize::from(self.phase != Phase::Manual)];
@@ -492,6 +511,7 @@ impl Workbench {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout != Layout::Trainer {
             preferences::poll(cx);
+            library::pump(self, window, cx);
             power::poll(cx);
             study::poll(cx);
             vision_package::poll(cx);
@@ -626,7 +646,21 @@ impl Workbench {
     fn command(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         use crate::Layout;
         use Command::*;
-        if !self.available(cmd) {
+        if cmd != Command::Close && !self.available(cmd) {
+            return;
+        }
+        if let Some(action) = self.guard.take() {
+            match cmd {
+                Cancel => {}
+                Discard if action == Close => {
+                    window.remove_window();
+                    return;
+                }
+                Discard => self.change_tab(action, cx),
+                SaveGame => library::open(self, cmd, window, cx),
+                _ => self.guard = Some(action),
+            }
+            cx.notify();
             return;
         }
         self.remember_command(cmd);
@@ -653,6 +687,14 @@ impl Workbench {
             }
             Palette => self.open_palette(),
             EngineMenu => self.toggle_engine_menu(window, cx),
+            Library | OpenPgn | SaveGame => library::open(self, cmd, window, cx),
+            Zoom(delta) => {
+                self.timeline.zoom =
+                    library::chart::zoom(self.timeline.zoom, delta, self.timeline.scores.len())
+            }
+            GraphExport(png) => self.export_graph(png, cx),
+            Discard => {}
+            CloseTab if self.timeline.dirty => self.guard = Some(cmd),
             Tab(_) | NextTab | PreviousTab | NewTab | CloseTab => self.change_tab(cmd, cx),
             Redo | FirstMove | PreviousMove | NextMove | LastMove => self.navigate(cmd),
             Paste => {
@@ -663,6 +705,23 @@ impl Workbench {
             Settings => {
                 settings::open(window, cx);
                 return;
+            }
+            Close if self.editor.is_some() => self.editor = None,
+            Close if self.layout != Layout::Trainer && library::hold_exit(cx) => {}
+            Close
+                if self.layout != Layout::Trainer
+                    && (0..self.tab_count()).any(|i| self.tab_dirty(i)) =>
+            {
+                if self.phase != Phase::Manual {
+                    self.stop();
+                    vision::reset(cx);
+                }
+                if !self.timeline.dirty
+                    && let Some(i) = (0..self.tab_count()).find(|&i| self.tab_dirty(i))
+                {
+                    self.change_tab(Tab(i), cx);
+                }
+                self.guard = Some(cmd);
             }
             Close => {
                 window.remove_window();
@@ -804,6 +863,16 @@ impl Workbench {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.guard.is_some() && k.key != "tab" {
+            if k.key == "escape" {
+                self.command(Command::Cancel, window, cx);
+            }
+            if k.modifiers.control && k.key == "s" {
+                self.command(Command::SaveGame, window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.academy.promotion.is_some() {
             match k.key.as_str() {
                 "escape" => self.academy.promotion = None,
@@ -891,6 +960,7 @@ fn main() {
         preferences::install(store, themes, cx);
         power::install(cx);
         study::install(cx);
+        library::install(cx);
         cx.on_app_quit(|cx| {
             let join = gazchess_engine::shutdown();
             cx.background_spawn(async move { join() })

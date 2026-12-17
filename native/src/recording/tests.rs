@@ -270,3 +270,42 @@ fn cancelling_avi_releases_input_and_truncated_files_are_rejected() {
         "https://example.invalid/video.mp4"
     )));
 }
+#[test]
+fn archive_requires_a_confirmed_complete_fragment_and_keeps_its_own_fen() {
+    let mut scan = Scan::default();
+    let mut first = Game::default();
+    add(&mut scan, 0, &first, false);
+    first.record_notation("e4").unwrap();
+    add(&mut scan, 300, &first, false);
+    let fen = "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 17";
+    let mut next = Game::from_fen(fen).unwrap();
+    add(&mut scan, 1600, &next, false);
+    next.record_notation("O-O").unwrap();
+    add(&mut scan, 2100, &next, false);
+    let mut r = scan.finish(false).unwrap();
+    r.accept(false).unwrap();
+    assert_eq!(r.pending.as_ref().unwrap().reason, "gap");
+    r.lines[0].confirmed = true;
+    assert!(
+        r.confirmed_game().is_none(),
+        "pending position must be resolved"
+    );
+    r.pending.as_mut().unwrap().fen(fen).unwrap();
+    r.accept(true).unwrap();
+    assert!(r.complete_line());
+    let mut state = super::Recording {
+        review: Some(r),
+        ..super::Recording::default()
+    };
+    assert!(state.begin_export().is_none());
+    state.review.as_mut().unwrap().lines[1].confirmed = true;
+    let (_, game) = state.begin_export().unwrap();
+    assert!(state.begin_export().is_none(), "avoid duplicate writes");
+    let doc = gazchess_pgn::Document::from_game(&game, None);
+    doc.validate().unwrap();
+    assert_eq!(doc.root_fen, fen);
+    assert_eq!(doc.result, "*");
+    assert_eq!(doc.game(1).unwrap().uci_line(), ["e8g8"]);
+    assert_eq!(doc.nodes.len(), 2);
+    assert_eq!(doc.game(1).unwrap().fen(), next.fen());
+}

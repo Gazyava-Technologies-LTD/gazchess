@@ -290,22 +290,50 @@ fn save_pgn(mut path: PathBuf, game: &gazchess_game::Game) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn save(cx: &mut Context<Settings>) {
-    let s = cx.global_mut::<Recording>();
-    if s.saving || s.job.is_some() {
-        return;
+impl Recording {
+    fn begin_export(&mut self) -> Option<(u64, gazchess_game::Game)> {
+        if self.saving || self.job.is_some() {
+            return None;
+        }
+        let game = self.review.as_ref()?.confirmed_game()?.clone();
+        self.saving = true;
+        self.notice = None;
+        Some((self.ticket, game))
     }
-    let Some(line) = s
-        .review
-        .as_ref()
-        .and_then(|r| r.lines.get(r.index))
-        .filter(|l| l.confirmed)
-    else {
+}
+
+fn archive(w: &mut Window, cx: &mut Context<Settings>) {
+    let Some((ticket, game)) = cx.global_mut::<Recording>().begin_export() else {
         return;
     };
-    let game = line.game.clone();
-    s.saving = true;
-    let ticket = s.ticket;
+    cx.spawn_in(w, async move |view, cx| {
+        let doc = cx
+            .background_spawn(async move {
+                (game.plies() <= gazchess_pgn::MAX_MOVES)
+                    .then(|| gazchess_pgn::Document::from_game(&game, None))
+            })
+            .await;
+        let _ = view.update_in(cx, |_, w, cx| {
+            let s = cx.global_mut::<Recording>();
+            if s.ticket != ticket {
+                return;
+            }
+            s.saving = false;
+            if let Some(doc) = doc {
+                crate::library::save_vision(doc, w, cx);
+            } else {
+                s.notice = Some("long");
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn save(cx: &mut Context<Settings>) {
+    let Some((ticket, game)) = cx.global_mut::<Recording>().begin_export() else {
+        return;
+    };
     let dialog = cx.prompt_for_new_path(store(cx).config_dir(), Some("gazchess.pgn"));
     cx.spawn(async move |view, cx| {
         let outcome = match dialog.await {

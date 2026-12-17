@@ -301,8 +301,11 @@ fn line(cx: &mut Context<Settings>) -> Div {
         total,
         message("plies")
     );
-    let complete = (index + 1 < count || r.done()) && total > 0;
+    let complete = r.complete_line();
     let confirmed = line.confirmed;
+    let root = (complete && !confirmed)
+        .then(|| line.game.at_ply(0))
+        .flatten();
     let mut heading = row().flex_wrap().child(title).child(div().flex_1());
     if index > 0 {
         heading = heading.child(action("prev", "←", false, cx, |cx| {
@@ -353,10 +356,28 @@ fn line(cx: &mut Context<Settings>) -> Div {
     }));
     if complete {
         if confirmed {
-            controls = controls.child(action("save", message("save"), true, cx, save));
+            controls = controls
+                .child(action("save", message("save"), true, cx, save))
+                .child(
+                    choice("recording-library", true, cx, |_, w, cx| archive(w, cx))
+                        .child(tr("library.list_save")),
+                );
         } else {
+            if let Some(game) = root {
+                d = d
+                    .child(div().text_size(px(11.5)).child(tr("library.vision")))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_family(MONO)
+                            .child(game.pgn_fen()),
+                    );
+            }
             controls = controls.child(action("confirm", message("confirm"), false, cx, |cx| {
                 edit(cx, |r| {
+                    if !r.complete_line() {
+                        return Err("gap");
+                    }
                     r.lines[r.index].confirmed = true;
                     Ok(())
                 })

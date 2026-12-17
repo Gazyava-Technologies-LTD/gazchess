@@ -233,6 +233,7 @@ impl Workbench {
         }
         let i = kind as usize;
         let has_extra = matches!(lib.installed[i], Ok(Some(_)));
+        let personal = kind == Kind::Puzzle && !lib.personal.puzzles.is_empty();
         let extra = a.extra[i] && has_extra;
         let set = a.pack(kind, lib);
         let count = match kind {
@@ -241,21 +242,39 @@ impl Workbench {
             Kind::Opening => 0,
         };
         let mut d = col().children(warning(cx));
-        if has_extra {
+        if has_extra || personal {
             let mut line = row();
             for more in [false, true] {
+                if more && !has_extra {
+                    continue;
+                }
                 let id = if more { SETS[i].id } else { "core" };
                 line = line.child(action(
                     format!("study-set-{id}"),
                     msg(id),
-                    more == extra,
+                    more == extra && !(personal && a.personal),
                     cx,
                     move |s, cx| {
                         let a = &mut s.academy.study;
                         a.extra[i] = more;
+                        if kind == Kind::Puzzle {
+                            a.personal = false;
+                        }
                         if kind != Kind::Opening {
                             start(s, kind, 0, cx);
                         }
+                    },
+                ));
+            }
+            if personal {
+                line = line.child(action(
+                    "study-personal",
+                    msg("personal"),
+                    a.personal,
+                    cx,
+                    |s, cx| {
+                        s.academy.study.personal = true;
+                        start(s, Kind::Puzzle, 0, cx);
                     },
                 ));
             }
@@ -278,7 +297,12 @@ impl Workbench {
             return d.child(tr("academy.empty"));
         }
         let index = a.cursor[i] % count;
-        if let Some(p) = &a.puzzle {
+        if let Some(p) = &a.puzzle
+            && p.task == "personal"
+        {
+            let id = p.id.strip_prefix("review-").unwrap_or(&p.id);
+            d = d.child(format!("{} · #{id} · {}", msg("personal"), side(a.white)));
+        } else if let Some(p) = &a.puzzle {
             d = d.child(format!(
                 "{} · {} · {}",
                 msg(&p.task),
@@ -397,11 +421,10 @@ impl Workbench {
         if let Some(offset) = a.history {
             let manager = cx.global::<Manager>();
             let lib = manager.library.as_deref().unwrap();
-            let sets = std::iter::once(&lib.core)
-                .chain(lib.installed[0].as_ref().ok().and_then(Option::as_ref));
             for h in manager.progress.history.iter().rev().skip(offset).take(6) {
-                let label = sets
-                    .clone()
+                let label = [&lib.core, &lib.personal]
+                    .into_iter()
+                    .chain(lib.installed[0].as_ref().ok().and_then(Option::as_ref))
                     .flat_map(|pack| &pack.puzzles)
                     .find(|p| p.id == h.id)
                     .map(|p| msg(&p.task))

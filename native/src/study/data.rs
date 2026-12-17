@@ -75,6 +75,7 @@ pub(super) struct Node {
     pub children: BTreeMap<String, (String, Totals)>,
 }
 
+#[derive(Default)]
 pub(super) struct Pack {
     pub puzzles: Vec<Puzzle>,
     pub endings: Vec<Ending>,
@@ -270,11 +271,15 @@ impl Progress {
             self.streak = 0;
             self.mistakes.insert(puzzle.id.clone());
         }
-        let gap = (f64::from(puzzle.rating) - f64::from(self.rating)) / 400.;
-        let expected = 1. / (1. + 10_f64.powf(gap));
-        self.rating = (f64::from(self.rating) + 32. * (f64::from(u8::from(solved)) - expected))
-            .round()
-            .clamp(100., 3000.) as u16;
+        // Review positions have no calibrated difficulty. Record the attempt
+        // and streak without assigning a fictitious opponent rating.
+        if puzzle.rating != 0 {
+            let gap = (f64::from(puzzle.rating) - f64::from(self.rating)) / 400.;
+            let expected = 1. / (1. + 10_f64.powf(gap));
+            self.rating = (f64::from(self.rating) + 32. * (f64::from(u8::from(solved)) - expected))
+                .round()
+                .clamp(100., 3000.) as u16;
+        }
         if self.history.len() >= 8192 {
             self.history.remove(0);
         }

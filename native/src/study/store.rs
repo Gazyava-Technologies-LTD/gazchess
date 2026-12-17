@@ -100,6 +100,7 @@ fn replace(path: &Path, bytes: &[u8], stop: &AtomicBool) -> Result<()> {
 pub(super) struct Library {
     pub core: Pack,
     pub installed: [Result<Option<Pack>>; 3],
+    pub personal: Pack,
 }
 
 fn read_set(root: &Path, set: Set) -> Result<Option<Pack>> {
@@ -112,6 +113,7 @@ pub(super) fn load(root: &Path) -> Result<Library> {
     Ok(Library {
         core: Pack::parse(CORE, "core", VERSION).ok_or(BAD)?,
         installed: SETS.map(|set| read_set(root, set)),
+        personal: Pack::default(),
     })
 }
 
@@ -174,6 +176,7 @@ enum Done {
 
 pub(super) struct Manager {
     pub library: Option<Box<Library>>,
+    pub pending_personal: Pack,
     pub progress: Progress,
     pub read_only: bool,
     pub unsaved: bool,
@@ -244,6 +247,7 @@ pub(crate) fn install(cx: &mut App) {
         .ok();
     cx.set_global(Manager {
         library: None,
+        pending_personal: Pack::default(),
         progress: Progress::default(),
         read_only: true,
         unsaved: false,
@@ -278,7 +282,11 @@ pub(crate) fn poll(cx: &mut App) {
             Done::Change(result) => {
                 manager.running = None;
                 match result {
-                    Ok(lib) => {
+                    Ok(mut lib) => {
+                        lib.personal = std::mem::take(match manager.library.as_deref_mut() {
+                            Some(previous) => &mut previous.personal,
+                            None => &mut manager.pending_personal,
+                        });
                         let bad = lib.installed.iter().any(Result::is_err);
                         manager.note = if bad {
                             Some(BAD)

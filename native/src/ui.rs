@@ -209,7 +209,30 @@ impl Workbench {
                     })
                     .child(crown(19., scale))
                     .child(mono("GazChess", 12.))
-                    .child(mono(format!("/ {mode}"), 11.5).text_color(rgb(t.subtle))),
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        mono(format!("/ {mode}"), 11.5)
+                            .text_color(rgb(t.subtle))
+                            .truncate(),
+                    ),
+            )
+            .child(self.tool(
+                Cmd::Library,
+                "M2 2H5V14H2ZM7 2H9V14H7ZM11 3L13 2L15 13L13 14Z",
+                tr("settings.library"),
+                cx,
+            ))
+            .when(
+                matches!(self.layout, Layout::Trainer | Layout::Studio | Layout::Wide),
+                |d| {
+                    d.child(self.tool(
+                        Cmd::SaveGame,
+                        "M2 2H11L14 5V14H2ZM5 2V6H10V2M5 14V9H11V14",
+                        tr("library.save"),
+                        cx,
+                    ))
+                },
             )
             .child(if preferences::store(cx).error().is_some() {
                 self.button(Cmd::Settings, tr("settings.failure"), cx)
@@ -1254,6 +1277,36 @@ impl Render for Workbench {
                     .object_fit(ObjectFit::Cover)
                     .opacity(a.image_opacity as f32 / 100.),
             );
+        }
+        if self.guard.is_some() {
+            let mut panel = col().gap(px(7.)).w(px(250.)).child(tr("library.dirty"));
+            if self.guard == Some(Cmd::Close) {
+                let dirty = (0..self.tab_count())
+                    .filter(|&i| self.tab_dirty(i))
+                    .map(|i| (i + 1).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                panel =
+                    panel.child(mono(format!("{} · {dirty}", tr("workbench.tab")), 12.).truncate());
+            }
+            for (cmd, key) in [
+                (Cmd::SaveGame, "library.save"),
+                (Cmd::Cancel, "fen.cancel"),
+                (Cmd::Discard, "library.discard"),
+            ] {
+                panel = panel.child(
+                    self.button(cmd, tr(key), cx)
+                        .w_full()
+                        .h(px(30.))
+                        .bg(rgb(if cmd == Cmd::SaveGame {
+                            t.selected
+                        } else {
+                            t.panel
+                        }))
+                        .child(tr(key)),
+                );
+            }
+            return d.items_center().justify_center().child(panel);
         }
         if let Some(editor) = &self.editor {
             return d

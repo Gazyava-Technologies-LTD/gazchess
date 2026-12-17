@@ -2,48 +2,167 @@
 use super::{Analysis, Command, Context, Game, Phase, Workbench, board, preferences};
 use gazchess_settings::{EngineChoice, Preferences};
 
-#[derive(Default)]
+use gazchess_library::{Id, Source};
+use gazchess_pgn::{Document as Tree, NodeId};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 pub(crate) struct Timeline {
     pub line: Game,
     pub moves: Vec<String>,
     pub scores: Vec<Option<String>>,
     pub cursor: usize,
+    pub nodes: Vec<NodeId>,
+    pub tree: Tree,
+    pub db_id: Option<Id>,
+    pub source: Source,
+    pub stamp: u64,
+    pub revision: u64,
+    pub dirty: bool,
+    pub zoom: u8,
+    pub original: String,
+    pub mistakes: BTreeMap<NodeId, &'static str>,
+    pub verified: bool,
+    by_node: BTreeMap<NodeId, String>,
 }
+
+impl Default for Timeline {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            line: Game::default(),
+            moves: Vec::new(),
+            scores: vec![None],
+            cursor: 0,
+            nodes: vec![0],
+            tree: Tree::default(),
+            db_id: None,
+            source: Source::Analysis,
+            stamp: NEXT.fetch_add(1, Ordering::Relaxed),
+            revision: 0,
+            dirty: false,
+            zoom: 0,
+            original: String::new(),
+            mistakes: BTreeMap::new(),
+            verified: true,
+            by_node: BTreeMap::new(),
+        }
+    }
+}
+
 impl Timeline {
+    pub fn from_tree(
+        tree: Tree,
+        db_id: Option<Id>,
+        source: Source,
+        nodes: Vec<NodeId>,
+    ) -> Option<Self> {
+        let line = tree.game(*nodes.last()?).ok()?;
+        if line.plies() + 1 != nodes.len() {
+            return None;
+        }
+        let moves = line.notation();
+        let cursor = line.plies();
+        Some(Self {
+            original: tree.fingerprint(),
+            tree,
+            db_id,
+            source,
+            moves,
+            cursor,
+            scores: vec![None; nodes.len()],
+            line,
+            nodes,
+            ..Default::default()
+        })
+    }
+
     pub fn track(&mut self, game: &Game) {
         let n = game.plies();
-        let same = self.line.same_line_through(game, n);
-        if !same || n != self.cursor {
-            // Extending after a history jump starts a new main line, even
-            // when the first move coincides with the old continuation.
-            let shared = if game.same_line_through(&self.line, self.cursor) {
-                self.cursor + 1
-            } else {
-                0
-            };
-            self.scores.truncate(shared.min(n + 1));
-            self.line = game.clone();
-            self.moves = game.notation();
-            self.cursor = n;
+        if self.cursor != n || !self.line.same_line_through(game, n) {
+            self.connect(game);
         }
-        self.scores.resize(self.line.plies() + 1, None);
-        if game.outcome().is_some() {
-            self.scores[n] = Some(
-                if game.is_checkmate() {
-                    if game.white_turn() { "−M0" } else { "+M0" }
+        if game.outcome().is_some() && self.cursor == n {
+            let score = if game.is_checkmate() {
+                if game.white_turn() { "−M0" } else { "+M0" }
+            } else {
+                "0,00"
+            };
+            self.score(n, score);
+        }
+    }
+
+    fn connect(&mut self, game: &Game) {
+        let path = game.uci_line();
+        let n = path.len();
+        let same_root = self.line.same_line_through(game, 0);
+        let mut changed = false;
+        if !same_root {
+            *self = Self {
+                tree: Tree::from_game(game, None),
+                ..Self::default()
+            };
+            self.nodes = self.tree.mainline();
+            changed = true;
+        } else {
+            // Node identity is a parent plus a move, never a FEN. Two lines
+            // can transpose to the same squares and still have different notes.
+            let common = path
+                .iter()
+                .zip(self.nodes.iter().skip(1))
+                .take_while(|(m, id)| self.tree.nodes[**id as usize].uci == **m)
+                .count();
+            self.nodes.truncate(common + 1);
+            for uci in &path[common..] {
+                let parent = *self.nodes.last().unwrap();
+                let before = self.tree.nodes.len();
+                let Ok(id) = self.tree.append(parent, uci) else {
+                    // A valid game beyond the archive bounds remains playable.
+                    // Do not save an incomplete tree as a complete recording.
+                    self.verified = false;
+                    break;
+                };
+                changed |= self.tree.nodes.len() != before;
+                self.nodes.push(id);
+            }
+        }
+        self.scores = self
+            .nodes
+            .iter()
+            .map(|id| self.by_node.get(id).cloned())
+            .collect();
+        self.scores.resize(n + 1, None);
+        self.line = game.clone();
+        self.moves = game.notation();
+        self.cursor = n;
+        if changed {
+            self.revision += 1;
+            self.dirty = true;
+            if self.nodes == self.tree.mainline() && self.nodes.len() == n + 1 {
+                self.tree.result = if game.is_checkmate() {
+                    if game.white_turn() { "0-1" } else { "1-0" }
+                } else if game.automatic_draw() {
+                    "1/2-1/2"
                 } else {
-                    "0,00"
+                    "*"
                 }
-                .into(),
-            );
+                .into();
+                self.tree
+                    .tags
+                    .insert("Result".into(), self.tree.result.clone());
+            }
+        }
+    }
+
+    pub fn score(&mut self, ply: usize, score: &str) {
+        if let Some(&node) = self.nodes.get(ply) {
+            self.by_node.insert(node, score.to_owned());
+            self.scores[ply] = Some(score.to_owned());
         }
     }
     pub fn record(&mut self, game: &Game, analysis: &Analysis) {
-        if !analysis.score.is_empty()
-            && game.plies() == self.cursor
-            && let Some(slot) = self.scores.get_mut(self.cursor)
-        {
-            *slot = Some(analysis.score.clone());
+        if !analysis.score.is_empty() && game.plies() == self.cursor {
+            self.score(self.cursor, &analysis.score);
         }
     }
     fn select(&mut self, ply: usize) -> Option<Game> {
@@ -93,6 +212,31 @@ impl Default for Tabs {
 }
 
 impl Workbench {
+    pub(crate) fn timelines(&self) -> impl Iterator<Item = &Timeline> {
+        std::iter::once(&self.timeline).chain(self.tabs.docs.iter().flatten().map(|d| &d.timeline))
+    }
+    pub(crate) fn timeline_mut(&mut self, stamp: u64) -> Option<&mut Timeline> {
+        if self.timeline.stamp == stamp {
+            return Some(&mut self.timeline);
+        }
+        self.tabs
+            .docs
+            .iter_mut()
+            .flatten()
+            .map(|d| &mut d.timeline)
+            .find(|t| t.stamp == stamp)
+    }
+    pub(crate) fn tab_dirty(&self, index: usize) -> bool {
+        if self.tabs.active == index {
+            self.timeline.dirty
+        } else {
+            self.tabs
+                .docs
+                .get(index)
+                .and_then(|d| d.as_ref())
+                .is_some_and(|d| d.timeline.dirty)
+        }
+    }
     pub(crate) fn tab_count(&self) -> usize {
         self.tabs.docs.len()
     }
@@ -235,6 +379,11 @@ mod tests {
         assert_eq!(t.moves, ["1.e4", "c5"]);
         assert!(t.scores[1].is_some() && t.scores[2].is_none());
         assert!(t.select(3).is_none());
+        let main = t.tree.mainline();
+        assert_eq!(t.tree.game(*main.last().unwrap()).unwrap().fen(), last);
+        let parent = main[1] as usize;
+        assert_eq!(t.tree.nodes[parent].children.len(), 2);
+        assert!(t.tree.to_pgn().contains("c5"));
         let next = Game::from_fen("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2")
             .unwrap();
         t.track(&next);
