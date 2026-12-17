@@ -1,10 +1,8 @@
-# GazChess
+# ![GazChess — широкое окно анализа и узкий виджет](docs/branding/cover.svg)
 
 [![Desktop](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/workflows/desktop.yml)　[Скачать релиз](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest)　[Сборка из исходников](native/README.md)　[Лицензия AGPLv3](LICENSE)
 
 Шахматный виджет на Rust и GPUI. Разбери позицию вручную, загрузи FEN или подключи **Generate Session** к тренировочной доске в середине партии. Stockfish 19 и распознавание фигур работают локально.
-
-![Макет GazChess в темах «Графит» и «Уголь»](docs/rust-gpui/interface.svg)
 
 ## Скачать и запустить
 

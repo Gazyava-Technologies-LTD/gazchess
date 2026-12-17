@@ -1598,6 +1598,7 @@ dependencies = [
 name = "gazchess"
 version = "0.2.1"
 dependencies = [
+ "embed-resource",
  "gazchess-engine",
  "gazchess-game",
  "gazchess-vision",
