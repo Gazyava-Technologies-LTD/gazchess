@@ -1,20 +1,18 @@
 //! One standard game per replay. Keep the original text for lossless export,
 //! including comments, tags, glyphs and variations. Every branch is playable.
 use gazchess_game::Game;
-use pgn_reader::{RawTag, Reader, Skip, Visitor};
-use shakmaty::{Outcome, san::SanPlus};
+use gazchess_pgn::{self as shared, Document};
+
 use std::{
-    collections::BTreeMap,
     fs,
     io::{Read, Write},
-    ops::ControlFlow::{self, Break, Continue},
     path::Path,
     sync::Arc,
 };
 
-pub(super) const MAX_BYTES: usize = 2 * 1024 * 1024;
-const MAX_MOVES: usize = 8192;
-const MAX_DEPTH: usize = 32;
+pub(super) const MAX_BYTES: usize = shared::MAX_BYTES;
+const MAX_MOVES: usize = shared::MAX_MOVES;
+
 const MAX_LINES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,16 +29,6 @@ pub(super) struct Line {
     pub game: Game,
     pub start: usize,
     pub moves: Vec<String>,
-}
-
-impl Line {
-    fn new(game: Game) -> Self {
-        Self {
-            start: game.plies(),
-            game,
-            moves: vec![],
-        }
-    }
 }
 
 pub(super) struct Record {
@@ -76,315 +64,57 @@ impl Record {
 }
 
 pub(super) fn export(game: &Game, result: Option<&str>) -> String {
-    let source = game.to_pgn();
-    let Some(result @ ("1-0" | "0-1" | "1/2-1/2" | "*")) = result else {
-        return source;
-    };
-    let Some((_, marker)) = source.trim_end().rsplit_once(char::is_whitespace) else {
-        return source;
-    };
-    let head = source.trim_end().strip_suffix(marker).unwrap();
-    let mut rendered = head.replacen(
-        &format!("[Result \"{marker}\"]"),
-        &format!("[Result \"{result}\"]"),
-        1,
-    );
-    rendered.push_str(result);
-    rendered.push('\n');
-    rendered
+    Document::from_game(game, result).to_pgn()
 }
 
-// pgn-reader deliberately tolerates unknown tokens. Reject these before they
-// can silently turn a failed import into a different legal game.
-type MoveNumber = Option<(u32, bool)>;
-
-fn check_tokens(mut text: &str) -> Result<Vec<MoveNumber>> {
-    let mut numbers = Vec::new();
-    let mut pending = None;
-    let mut started = false;
-    while !text.is_empty() {
-        text = text.trim_start();
-        let Some(&first) = text.as_bytes().first() else {
-            break;
-        };
-        match first {
-            b'[' if !started => {
-                let (name, rest) = text[1..].split_once('"').ok_or(Invalid)?;
-                if name.trim().is_empty()
-                    || !name
-                        .trim()
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    return Err(Invalid);
-                }
-                let mut escaped = false;
-                let end = rest
-                    .bytes()
-                    .position(|b| {
-                        if escaped {
-                            escaped = false;
-                            false
-                        } else if b == b'\\' {
-                            escaped = true;
-                            false
-                        } else {
-                            b == b'"' || b == b'\n'
-                        }
-                    })
-                    .ok_or(Invalid)?;
-                if end > 4096 || rest.as_bytes()[end] != b'"' {
-                    return Err(Invalid);
-                }
-                text = rest[end + 1..]
-                    .trim_start()
-                    .strip_prefix(']')
-                    .ok_or(Invalid)?;
-                continue;
-            }
-            b';' | b'%' => {
-                text = text.split_once('\n').map_or("", |(_, tail)| tail);
-                continue;
-            }
-            b'{' => {
-                text = text.split_once('}').ok_or(Invalid)?.1;
-                continue;
-            }
-            _ => started = true,
+impl From<shared::Error> for Error {
+    fn from(error: shared::Error) -> Self {
+        match error {
+            shared::Error::Large => Large,
+            shared::Error::Illegal { ply, san } => Illegal(ply, san),
+            shared::Error::Invalid => Invalid,
+            shared::Error::Io | shared::Error::Cancelled => Io,
         }
-        match first {
-            b'(' | b')' | b'!' | b'?' | b'*' if pending.is_some() => return Err(Invalid),
-            b'(' | b')' | b'!' | b'?' | b'*' => text = &text[1..],
-            b'$' => {
-                let tail = text[1..].trim_start_matches(|c: char| c.is_ascii_digit());
-                text[1..text.len() - tail.len()]
-                    .parse::<u8>()
-                    .map_err(|_| Invalid)?;
-                text = tail;
-            }
-            _ => {
-                let len = text
-                    .find(|c: char| c.is_whitespace() || "{}();$!?*".contains(c))
-                    .unwrap_or(text.len());
-                if !(1..=64).contains(&len) {
-                    return Err(Invalid);
-                }
-                let mut word = &text[..len];
-                text = &text[len..];
-                if matches!(word, "1-0" | "0-1" | "1/2-1/2" | "½-½") {
-                    if pending.is_some() {
-                        return Err(Invalid);
-                    }
-                    continue;
-                }
-                if let Some((n, rest)) = word.split_once('.') {
-                    let number = n.parse::<u32>().map_err(|_| Invalid)?;
-                    if pending.is_some() || number == 0 {
-                        return Err(Invalid);
-                    }
-                    pending = Some((number, !rest.starts_with("..")));
-                    word = rest.strip_prefix("..").unwrap_or(rest);
-                    if word.is_empty() {
-                        continue;
-                    }
-                }
-                SanPlus::from_ascii(word.as_bytes()).map_err(|_| Invalid)?;
-                numbers.push(pending.take());
-                if numbers.len() > MAX_MOVES {
-                    return Err(Large);
-                }
-            }
-        }
-    }
-    if pending.is_some() {
-        return Err(Invalid);
-    }
-    Ok(numbers)
-}
-
-struct Parse {
-    numbers: std::vec::IntoIter<MoveNumber>,
-}
-struct Tree {
-    lines: Vec<Line>,
-    stack: Vec<usize>,
-    tag_result: Option<String>,
-    result: Option<String>,
-    stored: usize,
-}
-impl Tree {
-    fn line(&mut self) -> &mut Line {
-        let i = *self.stack.last().unwrap();
-        &mut self.lines[i]
-    }
-}
-
-impl Visitor for Parse {
-    type Tags = BTreeMap<String, String>;
-    type Movetext = Tree;
-    type Output = Result<Record>;
-    fn begin_tags(&mut self) -> ControlFlow<Self::Output, Self::Tags> {
-        Continue(BTreeMap::new())
-    }
-    fn tag(
-        &mut self,
-        tags: &mut Self::Tags,
-        name: &[u8],
-        value: RawTag<'_>,
-    ) -> ControlFlow<Self::Output> {
-        let Ok(name) = std::str::from_utf8(name) else {
-            return Break(Err(Invalid));
-        };
-        let Ok(value) = value.decode_utf8() else {
-            return Break(Err(Invalid));
-        };
-        if tags.len() >= 256
-            || tags
-                .insert(name.trim().to_owned(), value.into_owned())
-                .is_some()
-        {
-            return Break(Err(Invalid));
-        }
-        Continue(())
-    }
-    fn begin_movetext(&mut self, mut tags: Self::Tags) -> ControlFlow<Self::Output, Tree> {
-        let game = match (tags.get("SetUp").map(String::as_str), tags.get("FEN")) {
-            (None | Some("0"), None) => Game::default(),
-            (None | Some("1"), Some(fen)) => match Game::from_fen(fen) {
-                Ok(game) => game,
-                Err(_) => return Break(Err(Invalid)),
-            },
-            _ => return Break(Err(Invalid)),
-        };
-        if tags.get("Variant").is_some_and(|s| {
-            !s.eq_ignore_ascii_case("standard") && !s.eq_ignore_ascii_case("chess")
-        }) {
-            return Break(Err(Invalid));
-        }
-        Continue(Tree {
-            lines: vec![Line::new(game)],
-            stack: vec![0],
-            tag_result: tags.remove("Result"),
-            result: None,
-            stored: 0,
-        })
-    }
-    fn san(&mut self, tree: &mut Tree, san: SanPlus) -> ControlFlow<Self::Output> {
-        if tree.result.is_some() {
-            return Break(Err(Invalid));
-        }
-        tree.stored += 1;
-        if tree.stored > MAX_MOVES * 2 {
-            return Break(Err(Large));
-        }
-        let line = tree.line();
-        let ply = line.game.plies() + 1;
-        let token = san.to_string();
-        let Some(number) = self.numbers.next() else {
-            return Break(Err(Invalid));
-        };
-        if let Some((n, white)) = number
-            && (line.game.white_turn() != white
-                || line
-                    .game
-                    .fen()
-                    .rsplit(' ')
-                    .next()
-                    .and_then(|s| s.parse::<u32>().ok())
-                    != Some(n))
-        {
-            return Break(Err(Illegal(ply, token)));
-        }
-        let Some(actual) = line.game.record_notation(&token) else {
-            return Break(Err(Illegal(ply, token)));
-        };
-        if actual != token && (san.suffix.is_some() || actual.trim_end_matches(['+', '#']) != token)
-        {
-            return Break(Err(Illegal(ply, token)));
-        }
-        Continue(())
-    }
-    fn begin_variation(&mut self, tree: &mut Tree) -> ControlFlow<Self::Output, Skip> {
-        if tree.stack.len() >= MAX_DEPTH || tree.lines.len() >= MAX_LINES {
-            return Break(Err(Large));
-        }
-        if tree.result.is_some() {
-            return Break(Err(Invalid));
-        }
-        let line = tree.line();
-        if line.game.plies() <= line.start {
-            return Break(Err(Invalid));
-        }
-        let prefix = line.game.plies() - 1;
-        tree.stored += prefix;
-        if tree.stored > MAX_MOVES * 2 {
-            return Break(Err(Large));
-        }
-        let parent = tree.line().game.at_ply(prefix).unwrap();
-        tree.stack.push(tree.lines.len());
-        tree.lines.push(Line::new(parent));
-        Continue(Skip(false))
-    }
-    fn end_variation(&mut self, tree: &mut Tree) -> ControlFlow<Self::Output> {
-        if tree.stack.len() < 2 || tree.line().game.plies() == tree.line().start {
-            return Break(Err(Invalid));
-        }
-        tree.stack.pop();
-        Continue(())
-    }
-    fn outcome(&mut self, tree: &mut Tree, result: Outcome) -> ControlFlow<Self::Output> {
-        if tree.stack.len() != 1 || tree.result.replace(result.to_string()).is_some() {
-            return Break(Err(Invalid));
-        }
-        Continue(())
-    }
-    fn end_game(&mut self, mut tree: Tree) -> Result<Record> {
-        let result = tree.result.ok_or(Invalid)?;
-        if tree.stack.len() != 1 || tree.tag_result.is_some_and(|s| s != result) {
-            return Err(Invalid);
-        }
-        let expected = outcome(&tree.lines[0].game);
-        if expected != "*" && expected != result {
-            return Err(Invalid);
-        }
-        for line in &mut tree.lines {
-            line.moves = line.game.notation();
-        }
-        Ok(Record {
-            lines: tree.lines,
-            result,
-            source: None,
-        })
     }
 }
 
 pub(super) fn parse(text: &str) -> Result<Record> {
-    if text.len() > MAX_BYTES {
-        return Err(Large);
+    let doc = shared::parse(text)?;
+    let mut stored = 0;
+    let mut lines = Vec::new();
+    for (i, node) in doc.nodes.iter().enumerate() {
+        let start = if let Some(parent) = node.parent {
+            if doc.nodes[parent as usize].children.first() == Some(&(i as u32)) {
+                continue;
+            }
+            doc.line(parent).len() - 1
+        } else {
+            0
+        };
+        if lines.len() >= MAX_LINES {
+            return Err(Large);
+        }
+        let mut tip = i as u32;
+        while let Some(&next) = doc.nodes[tip as usize].children.first() {
+            tip = next;
+        }
+        stored += doc.line(tip).len() - 1;
+        if stored > MAX_MOVES * 2 {
+            return Err(Large);
+        }
+        let game = doc.game(tip)?;
+        lines.push(Line {
+            start,
+            moves: game.notation(),
+            game,
+        });
     }
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut visitor = Parse {
-        numbers: check_tokens(text)?.into_iter(),
-    };
-    let mut reader = Reader::build(text.as_bytes())
-        .set_supported_tag_line_length(8192)
-        .finish();
-    let mut record = reader
-        .read_game(&mut visitor)
-        .map_err(|_| Invalid)?
-        .ok_or(Invalid)??;
-    if visitor.numbers.len() != 0
-        || reader
-            .read_game(&mut visitor)
-            .map_err(|_| Invalid)?
-            .is_some()
-    {
-        return Err(Invalid);
-    }
-    record.source = Some(Arc::from(text));
-    Ok(record)
+    Ok(Record {
+        lines,
+        result: doc.result,
+        source: Some(Arc::from(text.strip_prefix('\u{feff}').unwrap_or(text))),
+    })
 }
-
 fn local(path: &Path) -> bool {
     #[cfg(windows)]
     {

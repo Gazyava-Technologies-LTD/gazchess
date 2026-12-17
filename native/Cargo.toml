@@ -1,17 +1,18 @@
 [workspace]
-members = ["crates/engine", "crates/game", "crates/vision", "crates/settings", "crates/i18n", "crates/palette", "crates/components"]
+members = ["crates/engine", "crates/game", "crates/vision", "crates/settings", "crates/i18n", "crates/palette", "crates/components", "crates/pgn", "crates/library"]
 resolver = "3"
 
 [package]
 name = "gazchess"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
 gpui = "0.3.0"
-pgn-reader = "0.29.2"
+gazchess-pgn = { path = "crates/pgn" }
+gazchess-library = { path = "crates/library" }
 shakmaty = "0.30.3"
 fastrand = "2"
 gazchess-game = { path = "crates/game" }
@@ -29,7 +30,7 @@ sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 ureq = "3"
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["raster-images", "system-fonts"] }
 base64 = "0.22"
 roxmltree = "0.21"
 toml = "1"

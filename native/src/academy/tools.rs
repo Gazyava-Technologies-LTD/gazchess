@@ -136,6 +136,9 @@ impl Tools {
         self.note = None;
         self.replay.auto = None;
     }
+    pub(crate) fn source(&self) -> Option<Arc<str>> {
+        self.replay.record.as_ref()?.source.clone()
+    }
     pub(crate) fn edit(&mut self, game: &Game) {
         self.reset();
         self.editor = Draft::from_game(game);
@@ -216,8 +219,8 @@ impl Workbench {
         if self.academy.mode == Mode::Replay
             && let Some(record) = &self.academy.tools.replay.record
         {
-            if let Some(text) = &record.source {
-                return Export::Original(text.clone());
+            if let Some(text) = self.academy.tools.source() {
+                return Export::Original(text);
             }
             let result = match record.result.as_str() {
                 "1-0" => Some("1-0"),

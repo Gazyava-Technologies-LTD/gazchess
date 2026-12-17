@@ -42,6 +42,12 @@ impl Game {
                 .take(n)
                 .all(|((_, m), (_, b))| m == b)
     }
+    pub fn last_uci(&self) -> Option<String> {
+        self.history
+            .last()
+            .map(|(_, m)| UciMove::from_move(*m, CastlingMode::Standard).to_string())
+    }
+
     pub fn uci_line(&self) -> Vec<String> {
         self.history
             .iter()
@@ -118,22 +124,28 @@ impl Game {
         self.record_pgn(input)
     }
 
-    /// Parse an observed, legal move without assuming that either side has
-    /// claimed an optional draw. Interactive sessions still use record_notation.
-    pub fn record_pgn(&mut self, input: &str) -> Option<String> {
-        let token = input.trim().as_bytes();
-        if token.len() > 24
-            || self.state.chess.is_insufficient_material()
-            || self.state.chess.halfmoves() >= 150
+    /// Archive results distinguish automatic draws from the optional
+    /// threefold-repetition and fifty-move claims used in local play.
+    pub fn automatic_draw(&self) -> bool {
+        let chess = &self.state.chess;
+        chess.is_stalemate()
+            || chess.is_insufficient_material()
+            || (chess.halfmoves() >= 150 && !chess.is_checkmate())
             || self
                 .history
                 .iter()
                 .rev()
-                .take(self.state.chess.halfmoves() as usize)
-                .filter(|(past, _)| past.chess == self.state.chess)
+                .take(chess.halfmoves() as usize)
+                .filter(|(past, _)| past.chess == *chess)
                 .nth(3)
                 .is_some()
-        {
+    }
+
+    /// Parse an observed, legal move without assuming that either side has
+    /// claimed an optional draw. Interactive sessions still use record_notation.
+    pub fn record_pgn(&mut self, input: &str) -> Option<String> {
+        let token = input.trim().as_bytes();
+        if token.len() > 24 || self.automatic_draw() {
             return None;
         }
         let chess = self.state.confirmed();
