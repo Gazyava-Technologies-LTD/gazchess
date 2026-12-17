@@ -28,6 +28,10 @@ ICON = package.NATIVE / "assets/gazchess.ico"
 LINUX_APP = Path("usr/lib/gazchess")
 DESKTOP = Path("usr/share/applications/gazchess.desktop")
 LINUX_ICON = Path("usr/share/icons/hicolor/256x256/apps/gazchess.png")
+# dpkg-shlibdeps cannot see dlopen() or executables launched on demand.
+# Audio uses libpulse-simple.so.0 and the updater opens a DEB via xdg-open.
+DESKTOP_DEPENDENCIES = ("libvulkan1", "libxkbcommon-x11-0", "libfontconfig1",
+                        "libxcb1", "libx11-6", "libpulse0", "xdg-utils")
 
 
 def version():
@@ -182,17 +186,17 @@ def deb(app, path, version):
     (root / DESKTOP).write_text(
         "[Desktop Entry]\nType=Application\nName=GazChess\nExec=/usr/bin/gazchess\n"
         "Icon=gazchess\nTerminal=false\nCategories=Game;BoardGame;\n", encoding="utf-8")
-    # Derive ABI requirements on the actual build host and include GPUI's
-    # dynamically loaded X11 and graphics libraries.
+    # Keep version constraints detected on the build host.
     (work / "debian").mkdir()
     (work / "debian/control").write_text("Source: gazchess\n\nPackage: gazchess\nArchitecture: amd64\n")
     binaries = ["gazchess", "engine/stockfish", "libonnxruntime.so", "libonnxruntime_providers_shared.so"]
     output = subprocess.check_output(["dpkg-shlibdeps", "-O", *(Path(app.name) / f for f in binaries)],
                                      cwd=work, text=True)
     depends = next(line.split("=", 1)[1] for line in output.splitlines() if line.startswith("shlibs:Depends="))
-    for lib in ("libvulkan1", "libxkbcommon-x11-0", "libfontconfig1", "libxcb1", "libx11-6"):
-        if not any(item.split()[0] == lib for item in depends.split(",")):
-            depends += ", " + lib
+    detected = {item.split()[0] for item in depends.split(",") if item.strip()}
+    for requirement in DESKTOP_DEPENDENCIES:
+        if requirement not in detected:
+            depends += ", " + requirement
     size = sum((p.lstat().st_size + 1023) // 1024 for p in root.rglob("*") if p.is_file())
     (root / "DEBIAN/control").write_text(
         f"Package: gazchess\nVersion: {version}\nArchitecture: amd64\nSection: games\nPriority: optional\n"

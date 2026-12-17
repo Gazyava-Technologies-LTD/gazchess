@@ -1,6 +1,7 @@
 """Local packaging tests. Only the Linux fixture needs native Debian tools."""
 
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -110,7 +111,8 @@ class Editions(unittest.TestCase):
     def test_debian_layout_and_dependencies(self):
         app = self.root / "GazChess"
         fixture(app, "linux")
-        with (patch("subprocess.check_output", return_value="shlibs:Depends=libc6 (>= 2.34), libxcb1\n"),
+        detected = "shlibs:Depends=libc6 (>= 2.34), libxcb1 (>= 1.14)\n"
+        with (patch("subprocess.check_output", return_value=detected),
               patch("subprocess.run") as build, patch.object(Path, "symlink_to") as link):
             editions.deb(app, self.root / "package.deb", VERSION)
         link.assert_called_once_with("../lib/gazchess/gazchess")
@@ -119,7 +121,10 @@ class Editions(unittest.TestCase):
         control = (folder / "DEBIAN/control").read_text()
         self.assertIn(f"Version: {VERSION}\nArchitecture: amd64", control)
         self.assertIn("libc6 (>= 2.34)", control)
+        self.assertIn("libxcb1 (>= 1.14)", control)
         self.assertEqual(control.count("libxcb1"), 1)
+        self.assertEqual(control.count("libpulse0"), 1)
+        self.assertIn("xdg-utils", control)
         self.assertIn("libvulkan1", control)
         self.assertTrue((folder / editions.LINUX_ICON).read_bytes().startswith(b"\x89PNG"))
         verify.contents(folder / editions.LINUX_APP, "linux", "standard")
@@ -132,6 +137,11 @@ class Editions(unittest.TestCase):
         path = self.root / editions.asset_name(VERSION, "linux", "standard")
         editions.bundle(app, path, VERSION, "linux", "standard")
         verify.verify_checksum(path)
+        depends = subprocess.check_output(["dpkg-deb", "--field", path, "Depends"], text=True)
+        names = [entry.split()[0] for entry in depends.split(",")]
+        for package_name in ("libvulkan1", "libxkbcommon-x11-0", "libfontconfig1",
+                             "libxcb1", "libx11-6", "libpulse0", "xdg-utils"):
+            self.assertEqual(names.count(package_name), 1, depends)
         extracted = verify.extract_deb(path, self.root / "copy", VERSION)
         self.assertEqual(verify.contents(extracted, "linux", "standard"), verify.contents(app, "linux", "standard"))
 

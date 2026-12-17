@@ -94,7 +94,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libssl-dev libzstd-dev
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libssl-dev libzstd-dev libpulse0 xdg-utils
+          # Verify the runtime interfaces without starting audio or a desktop.
+          test -x /usr/bin/xdg-open
+          python - <<'PY'
+          import ctypes
+          pulse = ctypes.CDLL("libpulse-simple.so.0")
+          for symbol in ("pa_simple_new", "pa_simple_write", "pa_simple_drain", "pa_simple_free"):
+              getattr(pulse, symbol)
+          PY
       - name: Set up Rust
         shell: bash
         run: |
