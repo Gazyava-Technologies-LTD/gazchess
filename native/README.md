@@ -33,11 +33,13 @@ cargo build --locked --release --manifest-path native/Cargo.toml
 После сборки выполни команды из корня проекта. На Linux используй `python3`, если команда `python` недоступна.
 
 ```sh
-python native/package.py --out artifacts
-python native/verify-package.py artifacts
+python -B native/release/editions.py --out artifacts
+python -B native/release/verify_editions.py artifacts
 ```
 
-Проверка распаковывает архив во временную папку и вызывает приложение с `--check-runtime`. Приложение загружает локальную модель, проверяет распознавание начальной позиции и ответ Stockfish в позиции с матом в один ход. Пользовательский экран при этом не читается.
+Для Windows Standard при первом запуске упаковки загружается WiX 3.14.1 и сверяется SHA-256. В Linux для Standard нужны `dpkg-dev` и `dpkg-deb`. Вариант `--windows-dir ПУТЬ` выбирает другую подготовленную папку Windows. Проверка раскрывает оба пакета во временном каталоге, сравнивает их содержимое, проверяет каналы и расположение данных с помощью `--check-edition` и отдельного временного профиля. Затем `--check-runtime` распознаёт начальную позицию и запрашивает у Stockfish мат в один ход. Экран при этом не читается.
+
+Для [Nightly](../docs/releasing.md) до сборки установи `GAZCHESS_CHANNEL=Nightly` и укажи время в секундах Unix в `SOURCE_DATE_EPOCH`. Обе команды упаковки и проверки должны получить один и тот же `--nightly nightly-YYYYMMDD-xxxxxxxx` с датой UTC и восемью первыми символами SHA коммита. Старые `package.py` и `verify-package.py` оставлены для проверки одиночного архива.
 
 ## Где что лежит
 

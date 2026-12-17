@@ -1,6 +1,6 @@
 # Загрузки в начале каждого GitHub Release
 
-Это задание и макет для следующего выпуска. Текущий [процесс публикации](releasing.md) выпускает два нативных архива, без менеджера изданий. Существующий [v0.2.1](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/tag/v0.2.1) остаётся без изменений.
+Этот макет используется [генератором](../native/release/notes.py) в [процессе публикации](releasing.md). Существующий [v0.2.1](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/tag/v0.2.1) остаётся без изменений.
 
 ## Как выглядит начало выпуска
 
