@@ -52,6 +52,7 @@ fn all_catalogs_match_english() {
         "experience/",
         "config_editor/",
         "updates/",
+        "guide/",
         "coach/",
         "study/",
         "academy_tools/",

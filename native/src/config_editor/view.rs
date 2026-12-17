@@ -151,7 +151,7 @@ impl Editor {
             }],
             None,
         );
-        let index = move |x: Pixels| (first + line.closest_index_for_x(x - px(GUTTER))).min(last);
+        let index = move |x: Pixels| line.closest_index_for_x(x - px(GUTTER));
         let drag = index.clone();
         let marker = if error {
             t.color(Role::Error)
@@ -183,9 +183,10 @@ impl Editor {
                     v.focus.focus(w, cx);
                     v.dragging = true;
                     v.suggestions = None;
-                    v.buffer.go(index(e.position.x), e.modifiers.shift);
+                    v.buffer
+                        .hit(row, v.left, index(e.position.x), e.modifiers.shift);
                     if e.click_count > 2 || e.position.x < px(GUTTER) {
-                        v.buffer.select(v.buffer.range(row));
+                        v.buffer.select(v.buffer.range(v.buffer.row()));
                     } else if e.click_count == 2 {
                         v.buffer.word();
                     }
@@ -195,7 +196,7 @@ impl Editor {
             )
             .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, _, cx| {
                 if v.dragging && e.dragging() {
-                    v.buffer.go(drag(e.position.x), true);
+                    v.buffer.hit(row, v.left, drag(e.position.x), true);
                     cx.notify();
                 }
             }))

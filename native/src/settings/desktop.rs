@@ -266,9 +266,13 @@ pub(super) fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
         (msg("min_tray"), x.minimize_to_tray, y.minimize_to_tray),
         (msg("show_changes"), x.whats_new, y.whats_new),
         (tr("library.autosave"), a.autosave, b.autosave),
-        ("check_updates", x.check_updates, y.check_updates),
-        ("download_updates", x.download_updates, y.download_updates),
-        ("notify_updates", x.notify_updates, y.notify_updates),
+        (tr("updates.auto"), x.check_updates, y.check_updates),
+        (
+            tr("updates.download_auto"),
+            x.download_updates,
+            y.download_updates,
+        ),
+        (tr("updates.notify"), x.notify_updates, y.notify_updates),
     ] {
         if old != new {
             changes.push(format!("{name}    {}  →  {}", toggle(old), toggle(new)));
@@ -277,7 +281,7 @@ pub(super) fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
     for (key, old, new) in [
         (msg("notifications"), &x.notifications, &y.notifications),
         (msg("audio"), &x.sound_pack, &y.sound_pack),
-        (label("updates"), &x.channel, &y.channel),
+        (tr("updates.channel"), &x.channel, &y.channel),
     ] {
         if old != new {
             changes.push(format!("{key}    {old}  →  {new}"));

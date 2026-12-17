@@ -141,11 +141,11 @@ fn dispatch(
     run: impl FnOnce(Site, &Worker) -> Result<Event> + Send + 'static,
 ) {
     let state = cx.global_mut::<State>();
-    if state.job.is_some() || state.smoke {
+    if state.job.is_some() {
         return;
     }
     let site = state.site.clone();
-    let worker = Worker::default();
+    let worker = Worker::new(state.smoke);
     let (tx, events) = mpsc::channel();
     state.job = Some(Job {
         events,
@@ -166,7 +166,7 @@ fn dispatch(
 pub(crate) fn check(cx: &mut App) {
     let nightly = current(cx).experience.channel == "nightly";
     let state = cx.global_mut::<State>();
-    if state.job.is_some() || state.smoke {
+    if state.job.is_some() {
         return;
     }
     state.offer = None;
@@ -178,6 +178,9 @@ pub(crate) fn check(cx: &mut App) {
 }
 
 fn download(cx: &mut App) {
+    if cx.global::<State>().smoke {
+        return;
+    }
     let Some(release) = cx.global::<State>().offer.clone() else {
         return;
     };
@@ -189,6 +192,9 @@ fn download(cx: &mut App) {
 
 fn confirm(cx: &mut App) {
     let state = cx.global::<State>();
+    if state.smoke {
+        return;
+    }
     let Some(undo) = state.confirmation else {
         return;
     };
@@ -302,12 +308,23 @@ pub(crate) fn poll(cx: &mut App) -> Option<String> {
             state.status = Some("ready");
         }
         Ok(Event::Prepared(plan)) => {
-            if crate::request_update_exit(cx) {
-                *EXIT.lock().unwrap() = Some(plan);
-            } else {
-                dispose(cx, plan);
-                cx.global_mut::<State>().problem = Some("busy");
-            }
+            // poll() runs inside Workbench::tick. Inspect unsaved changes
+            // only after that Workbench is readable through its WindowHandle.
+            cx.defer(move |cx| {
+                if !crate::preferences::installed(cx)
+                    || nightly != (current(cx).experience.channel == "nightly")
+                {
+                    dispose(cx, plan);
+                    return;
+                }
+                if crate::request_update_exit(cx) {
+                    *EXIT.lock().unwrap() = Some(plan);
+                } else {
+                    dispose(cx, plan);
+                    cx.global_mut::<State>().problem = Some("busy");
+                    cx.refresh_windows();
+                }
+            });
         }
     }
     cx.refresh_windows();
@@ -317,4 +334,63 @@ pub(crate) fn poll(cx: &mut App) -> Option<String> {
 pub(crate) fn after_exit() -> Option<impl FnOnce()> {
     let prepared = EXIT.lock().ok()?.take()?;
     prepared.apply()
+}
+
+/// Exercise the real check worker, GPUI event pump and Settings state in
+/// the isolated smoke session. Transport fails before constructing HTTP.
+pub(crate) async fn smoke(cx: &mut gpui::AsyncApp) -> std::result::Result<(), String> {
+    use crate::preferences::edit;
+    use std::time::{Duration, Instant};
+    let previous = cx
+        .update(|cx| {
+            cx.global::<State>()
+                .smoke
+                .then(|| current(cx).experience.clone())
+        })
+        .ok_or("updates smoke requires an isolated profile")?;
+    let mut valid = true;
+    for channel in ["nightly", "stable"] {
+        cx.update(|cx| {
+            edit(cx, |p| {
+                p.experience.channel = channel.into();
+                p.experience.check_updates = channel == "nightly";
+                p.experience.download_updates = channel == "stable";
+                p.experience.notify_updates = channel == "nightly";
+            });
+            check(cx);
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
+            if cx.update(|cx| cx.global::<State>().job.is_none()) || Instant::now() >= deadline {
+                break;
+            }
+        }
+        valid &= cx.update(|cx| {
+            let s = cx.global::<State>();
+            let prefs = &current(cx).experience;
+            s.nightly == (channel == "nightly")
+                && s.job.is_none()
+                && s.problem == Some("network")
+                && s.offer.is_none()
+                && !s.ready
+                && s.confirmation.is_none()
+                && prefs.check_updates == (channel == "nightly")
+                && prefs.download_updates == (channel == "stable")
+                && prefs.notify_updates == (channel == "nightly")
+        });
+        cx.background_executor()
+            .timer(Duration::from_millis(70))
+            .await;
+    }
+    cx.update(|cx| {
+        edit(cx, |p| p.experience = previous);
+        cx.global_mut::<State>().problem = None;
+    });
+    if !valid {
+        return Err("offline update check affected application state".into());
+    }
+    Ok(())
 }

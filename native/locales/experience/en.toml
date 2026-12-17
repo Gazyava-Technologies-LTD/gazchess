@@ -42,7 +42,7 @@ console = "UCI console"
 logs = "Open logs"
 reload = "Reload themes and language"
 secret = "Crown collection"
-unlock = "Midnight theme unlocked"
+unlock = "Ember theme unlocked"
 
 [settings]
 updates = "Updates"

@@ -42,7 +42,7 @@ console = "UCI konsole"
 logs = "Atvērt žurnālus"
 reload = "Pārlasīt tēmas un valodu"
 secret = "Kroņa kolekcija"
-unlock = "Atbloķēta tēma Midnight"
+unlock = "Atbloķēta tēma Ember"
 
 [settings]
 updates = "Atjauninājumi"

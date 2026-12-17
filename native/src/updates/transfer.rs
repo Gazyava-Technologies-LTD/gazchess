@@ -22,9 +22,16 @@ const MAX_METADATA: u64 = 8 * 1024 * 1024;
 pub(super) struct Worker {
     stop: Arc<AtomicBool>,
     progress: Arc<AtomicU64>,
+    offline: bool,
 }
 
 impl Worker {
+    pub fn new(offline: bool) -> Self {
+        Self {
+            offline,
+            ..Self::default()
+        }
+    }
     pub fn cancel(&self) {
         self.stop.store(true, Ordering::Release);
     }
@@ -53,6 +60,10 @@ fn get<T>(
     worker: &Worker,
     read: impl FnOnce(&mut dyn Read) -> Result<T>,
 ) -> Result<T> {
+    worker.check()?;
+    if worker.offline {
+        return Err(Error::Network);
+    }
     let agent = ureq::agent();
     for redirects in 0..=2 {
         worker.check()?;
@@ -340,6 +351,11 @@ mod tests {
     }
     #[test]
     fn download_boundaries() {
+        assert_eq!(
+            latest(false, false, &Worker::new(true)),
+            Err(Error::Network)
+        );
+        assert_eq!(latest(true, true, &Worker::new(true)), Err(Error::Network));
         let w = Worker::default();
         let source = b"sample";
         let a = Asset {

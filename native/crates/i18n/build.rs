@@ -26,6 +26,7 @@ fn load(code: &str) -> Messages {
         "experience/",
         "config_editor/",
         "updates/",
+        "guide/",
         "coach/",
         "study/",
         "academy_tools/",

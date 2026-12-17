@@ -254,6 +254,13 @@ async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Re
     if viewport != size(px(720.), px(520.)) {
         return Err(format!("wrong settings size {viewport:?}"));
     }
+    use crate::guide::{self, Page};
+    for page in [Page::Setup, Page::Tour, Page::Changes] {
+        control(cx, Control::Guide(page));
+        guide::smoke(page, cx).await?;
+    }
+    control(cx, Control::Section("updates"));
+    crate::updates::smoke(cx).await?;
     control(cx, Control::Section("appearance"));
     // Each preset updates both windows without changing the session, even
     // with an independent board palette, a custom arrow and a different set.

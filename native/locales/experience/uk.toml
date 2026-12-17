@@ -42,7 +42,7 @@ console = "Консоль UCI"
 logs = "Відкрити журнали"
 reload = "Перечитати теми та мову"
 secret = "Колекція корони"
-unlock = "Відкрито тему Midnight"
+unlock = "Відкрито тему Ember"
 
 [settings]
 updates = "Оновлення"

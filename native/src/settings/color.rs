@@ -944,6 +944,16 @@ impl Settings {
                         .child(message(if i.invalid { "invalid" } else { "hint" })),
                 )
             })
+            .when(
+                full && editor.theme.palette[role].rgb24() == 0x141619,
+                |d| {
+                    d.child(
+                        small(t)
+                            .text_color(rgb(t.accent))
+                            .child(tr("guide.sommelier")),
+                    )
+                },
+            )
             .child(scenes)
             .when(editor.sampling, |d| {
                 d.child(small(t).child(message("sampling")))

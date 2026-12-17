@@ -11,6 +11,7 @@ mod config_editor;
 mod fen;
 #[cfg_attr(target_os = "linux", path = "unix_frames.rs")]
 mod frames;
+mod guide;
 mod layout_editor;
 mod library;
 mod palette;
@@ -521,6 +522,9 @@ impl Workbench {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout != Layout::Trainer {
             preferences::poll(cx);
+            if !alerts::presenting(cx) {
+                guide::poll(window, cx);
+            }
             library::pump(self, window, cx);
             power::poll(cx);
             study::poll(cx);
@@ -1073,6 +1077,7 @@ fn main() {
         audio::install(cx);
         tray::install(cx);
         updates::install(cx, smoke);
+        guide::install(cx, smoke);
         cx.on_app_quit(|cx| {
             let join = gazchess_engine::shutdown();
             cx.background_spawn(async move { join() })

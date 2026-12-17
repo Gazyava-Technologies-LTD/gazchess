@@ -3,9 +3,10 @@
 use crate::{
     Command as Cmd, Layout, Phase, Workbench, preferences,
     theme::{MONO, Theme, scaled as px},
+    theme_store::ThemeStore,
 };
 use gazchess_i18n::{tr, translations};
-use gazchess_palette::Role;
+use gazchess_palette::{Color, Role, ThemeFile};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 
@@ -539,6 +540,10 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
+    fn signed(&self) -> bool {
+        self.open && self.query.value() == crate::about::SIGNATURE
+    }
+
     fn remember(&mut self, id: &'static str) {
         self.recent.retain(|&name| name != id);
         self.recent.insert(0, id);
@@ -583,7 +588,99 @@ impl Palette {
     }
 }
 
+// A collectible is a normal portable theme once unlocked. It stays out
+// of the preset list, keybindings and recent command history.
+fn ember() -> ThemeFile {
+    use Role::*;
+    let mut palette = gazchess_palette::builtin("carbon").unwrap();
+    for (role, rgb) in [
+        (Background, 0x1e1317),
+        (Panel, 0x2a191c),
+        (Chrome, 0x342024),
+        (Divider, 0x58363a),
+        (Text, 0xffeee0),
+        (Secondary, 0xdec0b1),
+        (Accent, 0xffaf68),
+        (Selected, 0x4a2b29),
+        (Focus, 0xffcc88),
+        (Button, 0x382022),
+        (Hover, 0x4c302b),
+        (Pressed, 0x241315),
+        (Disabled, 0xb39085),
+        (Light, 0xc0a086),
+        (Dark, 0x896052),
+        (BoardSelected, 0xffaf68),
+        (Highlight, 0xffda8c),
+        (Legal, 0x331923),
+        (Check, 0xff6655),
+        (Arrow, 0xffc267),
+        (Outline, 0x4d1622),
+        (White, 0xffefdd),
+        (Black, 0x170c14),
+        (Draw, 0x926f61),
+        (Evaluation, 0xffb56e),
+        (Forecast, 0xe6beaa),
+    ] {
+        palette[role] = Color::rgb(rgb);
+    }
+    ThemeFile {
+        name: "Ember".into(),
+        author: "Gazyava Technologies LTD".into(),
+        base: "carbon".into(),
+        palette: palette.repaired(&Default::default()),
+    }
+}
+
+fn unlock(store: &mut ThemeStore, theme: &ThemeFile) -> Option<String> {
+    if let Some((id, _)) = store.themes.iter().find(|(_, value)| *value == theme) {
+        return Some(id.clone());
+    }
+    store.save_copy(theme.clone());
+    None
+}
+
 impl Workbench {
+    fn collect_ember(&mut self, cx: &mut Context<Self>) {
+        if !self.palette.signed() || cx.global::<ThemeStore>().saving {
+            return;
+        }
+        self.palette.close();
+        cx.notify();
+        let theme = ember();
+        if let Some(id) = unlock(cx.global_mut::<ThemeStore>(), &theme) {
+            preferences::edit(cx, |p| p.theme = id);
+            crate::alerts::post("experience.unlock", cx);
+            return;
+        }
+        // The normal theme worker picks a free file name and activates
+        // the copy on success. Never announce success before that reply.
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+                let pending = view.update(cx, |_, cx| {
+                    let Some(store) = cx.try_global::<ThemeStore>() else {
+                        return false;
+                    };
+                    if store.saving {
+                        return true;
+                    }
+                    if store.themes.values().any(|value| value == &theme) {
+                        crate::alerts::post("experience.unlock", cx);
+                    } else if let Some(error) = store.error.clone() {
+                        crate::alerts::send(error, cx);
+                    }
+                    false
+                });
+                if !pending.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn remember_command(&mut self, cmd: Cmd) {
         if self.layout == Layout::Trainer || matches!(cmd, Cmd::Palette | Cmd::Cancel | Cmd::Apply)
         {
@@ -617,6 +714,9 @@ impl Workbench {
 
     fn palette_items(&self) -> Vec<Item> {
         let p = &self.palette;
+        if p.signed() {
+            return vec![];
+        }
         let query = fold(p.query.text.value.trim());
         let mut rows = Vec::new();
         for &(id, _) in COMMANDS {
@@ -690,7 +790,9 @@ impl Workbench {
                     .select(&self.palette_items(), if back { -1 } else { 1 });
             }
             "enter" if !e.is_held && m == Modifiers::default() => {
-                if let Some(action) = self.palette.selected {
+                if self.palette.signed() {
+                    self.collect_ember(cx);
+                } else if let Some(action) = self.palette.selected {
                     self.invoke_result(action, w, cx);
                 }
                 return true;
@@ -797,7 +899,35 @@ impl Workbench {
             .overflow_y_scroll()
             .track_scroll(&p.scroll);
         let rows = self.palette_items();
-        if rows.is_empty() {
+        if p.signed() {
+            let busy = cx.global::<ThemeStore>().saving;
+            list = list.child(
+                div()
+                    .id("crown-collection")
+                    .flex()
+                    .items_center()
+                    .h(px(32.))
+                    .gap(px(7.))
+                    .px(px(8.))
+                    .rounded(px(3.))
+                    .bg(rgb(t.selected))
+                    .text_color(rgb(t.accent))
+                    .child(crate::ui::crown(20., window.scale_factor()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(tr("experience.secret")),
+                    )
+                    .child(keycap(if busy { "…" } else { "Enter" }.into(), t))
+                    .when(!busy, |d| {
+                        d.cursor_pointer()
+                            .hover(move |d| d.bg(rgb(t.color(Role::Hover))))
+                            .on_click(cx.listener(|s, _, _, cx| s.collect_ember(cx)))
+                    }),
+            );
+        } else if rows.is_empty() {
             list = list.child(
                 div()
                     .px(px(10.))
@@ -910,6 +1040,66 @@ mod tests {
         resolve, translations,
     };
     use gazchess_settings::Preferences;
+
+    #[test]
+    fn collectible_requires_the_exact_signature_and_never_appears_in_recents() {
+        let mut p = Palette {
+            open: true,
+            ..Default::default()
+        };
+        for value in [
+            "gazyava forever",
+            "Gazyava forever.",
+            " gazyava forever.",
+            "gazyava forever. ",
+        ] {
+            p.query = Query::with_text(value);
+            assert!(!p.signed());
+        }
+        p.query = Query::with_text("gazyava forever.");
+        assert!(p.signed());
+        p.close();
+        assert!(!p.signed() && p.recent.is_empty());
+    }
+
+    #[test]
+    fn collectible_is_distinct_portable_and_repeatable_with_an_existing_name() {
+        use std::{
+            fs,
+            time::{Duration, Instant},
+        };
+        let theme = super::ember();
+        let source = theme.to_toml().unwrap();
+        assert_eq!(super::ThemeFile::parse(&source).unwrap(), theme);
+        assert!(theme.palette.conflicts().is_empty());
+        assert!(
+            gazchess_palette::BUILTINS
+                .iter()
+                .all(|id| gazchess_palette::builtin(id) != Some(theme.palette))
+        );
+        let root = tempfile::tempdir().unwrap();
+        let occupied = root.path().join("ember.toml");
+        fs::write(&occupied, source.replace("Ember", "Other")).unwrap();
+        let mut store = super::ThemeStore::new(root.path().to_path_buf());
+        assert_eq!(super::unlock(&mut store, &theme), None);
+        assert_eq!(super::unlock(&mut store, &theme), None);
+        let timeout = Instant::now() + Duration::from_secs(8);
+        while store.saving && Instant::now() < timeout {
+            std::thread::sleep(Duration::from_millis(10));
+            store.poll();
+        }
+        assert!(!store.saving);
+        assert_eq!(
+            super::unlock(&mut store, &theme).as_deref(),
+            Some("user-ember-2")
+        );
+        assert!(!store.saving);
+        assert_eq!(
+            fs::read_to_string(occupied).unwrap(),
+            source.replace("Ember", "Other")
+        );
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+    }
 
     #[test]
     fn all_registered_commands_are_searchable_in_every_locale_without_switching_language() {

@@ -22,8 +22,8 @@ const FIRST_PAGE: &str = "https://api.github.com/repos/Gazyava-Technologies-LTD/
 const CHANNEL: &str = env!("GAZCHESS_CHANNEL");
 const VERSION: &str = concat!("GazChess v", env!("CARGO_PKG_VERSION"));
 const COMPANY: &str = "Gazyava Technologies LTD";
-const SIGNATURE: &str = "gazyava forever.";
-static WORDMARK: LazyLock<Arc<RenderImage>> = LazyLock::new(|| {
+pub(crate) const SIGNATURE: &str = "gazyava forever.";
+pub(crate) static WORDMARK: LazyLock<Arc<RenderImage>> = LazyLock::new(|| {
     let mark = image::load_from_memory(include_bytes!(concat!(env!("OUT_DIR"), "/wordmark.png")))
         .expect("built-in wordmark")
         .into_rgba8();
@@ -238,12 +238,50 @@ enum Contributors {
     Ready(Arc<[Author]>),
 }
 
+#[derive(Default)]
+struct Crown {
+    last: Option<Instant>,
+    taps: u8,
+    started: Option<Instant>,
+}
+
+impl Crown {
+    fn tap(&mut self, now: Instant) {
+        if self
+            .last
+            .is_none_or(|last| now.duration_since(last) > Duration::from_millis(650))
+        {
+            self.taps = 0;
+        }
+        self.last = Some(now);
+        self.taps += 1;
+        if self.taps == 3 {
+            self.started = Some(now);
+            self.taps = 0;
+        }
+    }
+
+    fn frame(&mut self, now: Instant, enabled: bool) -> Option<f32> {
+        if !enabled {
+            *self = Self::default();
+            return None;
+        }
+        let progress = now.duration_since(self.started?).as_secs_f32() / 0.68;
+        if progress >= 1. {
+            self.started = None;
+            return None;
+        }
+        Some(progress)
+    }
+}
+
 pub(crate) struct About {
     bundle: Option<Bundle>,
     authors: Contributors,
     preview: bool,
     copied: Option<String>,
     show_license: bool,
+    crown: Crown,
     // Dropping the panel invalidates only this request, including between pages.
     _open: Arc<()>,
 }
@@ -278,8 +316,71 @@ impl About {
             preview: false,
             copied: None,
             show_license: false,
+            crown: Crown::default(),
             _open: open,
         }
+    }
+
+    fn crown(&mut self, w: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = preferences::theme(cx);
+        let animate = preferences::current(cx).appearance.animations;
+        let progress = self.crown.frame(Instant::now(), animate);
+        let mut face = div()
+            .id("about-crown")
+            .relative()
+            .size(px(54.))
+            .flex_shrink_0()
+            .rounded(px(7.))
+            .when(animate, |d| {
+                d.cursor_pointer()
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |s| s.border_1().border_color(rgb(t.accent)))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.crown.tap(Instant::now());
+                        cx.notify();
+                    }))
+                    .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| {
+                        if !e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                            v.crown.tap(Instant::now());
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }))
+            });
+        let mut top = 11.;
+        if let Some(p) = progress {
+            w.request_animation_frame();
+            // Two short, progressively lower hops. Keep the approved artwork intact.
+            let (turn, height) = if p < 0.63 {
+                (p / 0.63, 10.)
+            } else {
+                ((p - 0.63) / 0.37, 3.5)
+            };
+            top -= height * 4. * turn * (1. - turn);
+            let alpha = (100. * (std::f32::consts::PI * p).sin()) as u8;
+            for i in 0..8 {
+                let angle = std::f32::consts::TAU * (i as f32 / 8. + p / 12.);
+                let radius = 17. + p * 10.;
+                let color = if i % 2 == 0 { t.accent } else { t.text };
+                face = face.child(
+                    div()
+                        .absolute()
+                        .left(px(25.5 + angle.cos() * radius))
+                        .top(px(25.5 + angle.sin() * radius))
+                        .size(px(3.))
+                        .rounded(px(1.))
+                        .bg(crate::theme::background(color, alpha)),
+                );
+            }
+        }
+        face.child(
+            div()
+                .absolute()
+                .left(px(11.))
+                .top(px(top))
+                .child(crate::ui::crown(32., w.scale_factor())),
+        )
     }
 }
 
@@ -375,8 +476,9 @@ fn license_text(t: Theme) -> Stateful<Div> {
 }
 
 impl Render for About {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = preferences::theme(cx);
+        let crown = self.crown(w, cx);
         let bundle = self.bundle.as_ref();
         let header = row()
             .gap(px(16.))
@@ -401,18 +503,15 @@ impl Render for About {
                             .child(VERSION),
                     )
                     .child(div().text_color(rgb(t.subtle)).child("Rust + GPUI")),
-            );
+            )
+            .child(div().flex_1())
+            .child(crown);
         let info = column().children(facts(bundle).into_iter().map(|(label, value)| {
             row()
                 .h(px(21.))
                 .child(div().w(px(124.)).text_color(rgb(t.subtle)).child(label))
                 .child(value)
         }));
-        let latest = if CHANNEL == "Nightly" {
-            "/releases"
-        } else {
-            "/releases/latest"
-        };
         let notices = bundle.and_then(|b| b.notices.clone());
         let stockfish = bundle.and_then(|b| b.stockfish_license.clone());
         let license_panel = cx.weak_entity();
@@ -420,11 +519,24 @@ impl Render for About {
         let links = row().flex_wrap().gap_x(px(4.))
             .children([
                 ("github", "GitHub", ""),
-                ("changelog", tr("about.changelog"), "/releases"),
                 ("report", tr("about.report"), "/issues/new"),
-                ("updates", tr("about.updates"), latest),
             ].into_iter().map(|(id, title, path)| {
                 button(id, title, t, move |cx| cx.open_url(&format!("{REPO}{path}")))
+            }))
+            .child(button("changelog", tr("about.changelog"), t, |cx| {
+                crate::guide::request(crate::guide::Page::Changes,cx);
+            }))
+            .child(button("updates", tr("about.updates"), t, |cx| {
+                crate::updates::check(cx);
+                cx.defer(|cx|{
+                    if let Some(h)=cx.windows().iter().find_map(|h|h.downcast::<crate::settings::Settings>()){
+                        let _=h.update(cx,|v,w,cx| {
+                            v.go_to(("updates",gazchess_settings::Task::Manual,false),cx);
+                            w.activate_window();
+                            cx.notify();
+                        });
+                    }
+                });
             }))
             .child(button("licenses", tr("about.licenses"), t, move |cx| {
                 if let Some(path) = &notices {
@@ -515,6 +627,26 @@ mod tests {
     use serde_json::{Value, json};
     use std::{path::PathBuf, sync::Arc, time::Duration};
     use ureq::{Body, http::Response};
+
+    #[test]
+    fn crown_needs_three_quick_taps_and_stops_when_animations_are_disabled() {
+        let mut c = super::Crown::default();
+        let now = std::time::Instant::now();
+        c.tap(now);
+        let later = now + Duration::from_secs(2);
+        c.tap(later);
+        c.tap(later);
+        assert_eq!(c.frame(later, true), None);
+        c.tap(later);
+        assert_eq!(c.frame(later, true), Some(0.));
+        assert!(c.frame(later + Duration::from_millis(340), true).is_some());
+        assert_eq!(c.frame(later + Duration::from_secs(1), true), None);
+        for _ in 0..3 {
+            c.tap(later);
+        }
+        assert_eq!(c.frame(later, false), None);
+        assert_eq!(c.frame(later, true), None);
+    }
 
     fn response(status: u16, data: Value, link: &str) -> Response<Body> {
         let mut builder = Response::builder().status(status);

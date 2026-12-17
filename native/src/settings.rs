@@ -179,6 +179,7 @@ pub(crate) enum Control {
     Cancel,
     Folder,
     Editor,
+    Guide(crate::guide::Page),
     Desktop(desktop::OptionKey),
     Import,
     Export,
@@ -368,6 +369,7 @@ impl Settings {
                 self.search.focus(w, cx);
             }
             Desktop(cmd) => desktop::apply(self, cmd, cx),
+            Guide(page) => crate::guide::request(page, cx),
             Editor => crate::config_editor::open(w, cx),
             Section(section) => self.select(section, cx),
             Language(lang) => edit(cx, |p| p.language = lang.into()),
@@ -727,6 +729,18 @@ impl Settings {
                     );
                 d = d.child(
                     row().child(button(Control::Editor, false, cx).child(tr("experience.config"))),
+                );
+                use crate::guide::Page;
+                d = d.child(
+                    row().flex_wrap().children(
+                        [
+                            (Page::Setup, "experience.setup"),
+                            (Page::Tour, "experience.tutorial"),
+                            (Page::Changes, "experience.changes"),
+                        ]
+                        .into_iter()
+                        .map(|(page, key)| button(Control::Guide(page), false, cx).child(tr(key))),
+                    ),
                 );
                 d = d.child(desktop::general(self.cleanup, cx));
                 if let Some(path) = store(cx).exported() {

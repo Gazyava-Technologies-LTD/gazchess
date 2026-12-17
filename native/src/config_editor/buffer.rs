@@ -90,6 +90,17 @@ impl Buffer {
             .nth(col)
             .map_or(r.end, |(i, _)| r.start + i)
     }
+    // A worker can replace the document between drawing a line and
+    // receiving a pointer event. Resolve the offset in the current buffer.
+    pub fn hit(&mut self, row: usize, left: usize, offset: usize, extend: bool) {
+        let row = row.min(self.rows() - 1);
+        let start = self.index_at(row, left);
+        let mut index = (start + offset).min(self.range(row).end);
+        while !self.text.is_char_boundary(index) {
+            index -= 1;
+        }
+        self.go(index, extend);
+    }
     pub fn selection(&self) -> Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
     }
@@ -256,6 +267,16 @@ impl Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stale_hit_on_shorter_unicode_document_stays_within_a_line() {
+        let mut b = Buffer::new("one\r\n棋 x\r\nend");
+        b.hit(1, 0, 2, false);
+        assert_eq!((b.row(), b.col()), (1, 0));
+        b.hit(1, 1, 80, false);
+        assert_eq!((b.row(), b.col()), (1, 3));
+        b.hit(250, 0, 1, false);
+        assert_eq!((b.row(), b.col()), (2, 1));
+    }
     #[test]
     fn unicode_crlf_motion_selection_and_undo_preserve_bytes() {
         let src = "# Привіт\r\nx = 'ā♞'\r\n";
