@@ -86,7 +86,7 @@ fn download(pkg: &Package, out: &mut File, worker: &mut Worker<'_>) -> Result<()
 
 // Bound the reader independently of the HTTP Content-Length or ZIP directory.
 // Check cancellation on every read, but don't send the UI one event per packet.
-fn transfer(
+pub(super) fn transfer(
     mut from: impl Read,
     mut to: impl Write,
     bytes: u64,
@@ -208,7 +208,9 @@ pub(super) fn prepare(
         worker.emit(Phase::Verify, pkg.bytes, pkg.bytes)?;
         spool.rewind()?;
     }
-    if wrapped || !pkg.files.is_empty() {
+    if pkg.kind == crate::Kind::Vision {
+        crate::vision::extract(spool, pkg, dest, worker)
+    } else if wrapped || !pkg.files.is_empty() {
         unzip(spool, pkg, dest, worker)
     } else {
         let mut out = File::create_new(dest.join(pkg.entry))?;

@@ -64,7 +64,7 @@ pub struct Background {
 }
 
 impl Background {
-    pub fn measure(frame: &Frame<'_>) -> Self {
+    pub(super) fn measure(frame: &Frame<'_>) -> Self {
         let cells = std::array::from_fn(|i| background(frame, i));
         let palette = std::array::from_fn(|p| {
             std::array::from_fn(|channel| {
@@ -137,6 +137,7 @@ impl Background {
     }
 }
 
+#[derive(Clone)]
 struct Tile {
     mask: [f32; N * N],
     ink: f32,
@@ -189,11 +190,13 @@ fn cells(frame: &Frame<'_>, bg: &Background) -> Vec<Tile> {
         .collect()
 }
 
+#[derive(Clone)]
 pub struct Model {
     palette: [Rgb; 2],
     templates: Templates,
 }
 
+#[derive(Clone)]
 struct Templates {
     area: f32,
     pieces: Vec<(char, Tile)>,
@@ -227,7 +230,98 @@ impl Templates {
 }
 
 impl Model {
-    pub fn read(&self, frame: &Frame<'_>, bg: &Background) -> Option<Placement> {
+    /// Build a template set only from the placement the user confirmed.
+    pub fn learn(
+        rgba: &[u8],
+        size: usize,
+        mut known: Placement,
+        flipped: bool,
+    ) -> Result<Self, String> {
+        let (frame, bg, _) = crate::board(rgba, size)?;
+        if flipped {
+            known.reverse();
+        }
+        let tiles = cells(&frame, &bg);
+        if !has_kings(&known)
+            || known
+                .iter()
+                .zip(&tiles)
+                .any(|(&ch, t)| !".pnbrqkPNBRQK".contains(ch) || (ch == '.') != (t.ink < INK))
+        {
+            return Err("vision.mismatch".into());
+        }
+        let pieces = known
+            .into_iter()
+            .zip(tiles)
+            .filter(|(ch, _)| *ch != '.')
+            .collect();
+        let model = Self {
+            palette: bg.palette,
+            templates: Templates { area: 1., pieces },
+        };
+        if model.read(&frame, &bg) != Some(known) {
+            return Err("vision.mismatch".into());
+        }
+        Ok(model)
+    }
+    pub fn check(&self, rgba: &[u8], size: usize) -> Result<Placement, String> {
+        let (frame, bg, _) = crate::board(rgba, size)?;
+        self.read(&frame, &bg)
+            .ok_or_else(|| "vision.mismatch".into())
+    }
+    /// Store the two board colors and signed 24×24 foreground masks.
+    /// No source pixels, coordinates, filenames or screen dimensions.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut bytes = b"GCP1".to_vec();
+        bytes.extend(self.palette.into_iter().flatten());
+        for (ch, tile) in &self.templates.pieces {
+            bytes.push(*ch as u8);
+            for v in tile.mask {
+                bytes.push((v.clamp(-1., 1.) * 127.).round() as i8 as u8);
+            }
+        }
+        bytes
+    }
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.get(..4)? != b"GCP1" {
+            return None;
+        }
+        let palette = [
+            bytes.get(4..7)?.try_into().ok()?,
+            bytes.get(7..10)?.try_into().ok()?,
+        ];
+        let (records, remainder) = bytes[10..].as_chunks::<{ N * N + 1 }>();
+        if !remainder.is_empty() || !(2..=32).contains(&records.len()) {
+            return None;
+        }
+        let mut pieces = Vec::new();
+        for row in records {
+            let ch = row[0] as char;
+            if !"pnbrqkPNBRQK".contains(ch) {
+                return None;
+            }
+            let mask = std::array::from_fn(|i| row[1 + i] as i8 as f32 / 127.);
+            pieces.push((
+                ch,
+                Tile {
+                    mask,
+                    ink: 0.,
+                    brightness: 0.,
+                },
+            ));
+        }
+        if ['K', 'k']
+            .iter()
+            .any(|k| pieces.iter().filter(|(c, _)| c == k).count() != 1)
+        {
+            return None;
+        }
+        Some(Self {
+            palette,
+            templates: Templates { area: 1., pieces },
+        })
+    }
+    pub(super) fn read(&self, frame: &Frame<'_>, bg: &Background) -> Option<Placement> {
         let matches = (0..64)
             .filter(|&i| delta(self.palette[parity(i)], bg.cells[i]) < 24)
             .count();

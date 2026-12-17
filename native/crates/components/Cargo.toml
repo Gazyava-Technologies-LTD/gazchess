@@ -7,8 +7,15 @@ publish = false
 
 [dependencies]
 gazchess-engine = { path = "../engine" }
+gazchess-vision = { path = "../vision" }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 fs2 = "0.4"
 sha2 = "0.11"
 tempfile = "3"
 ureq = "3"
 zip = { version = "8", default-features = false, features = ["deflate"] }
+
+[[test]]
+name = "vision_profile"
+harness = false

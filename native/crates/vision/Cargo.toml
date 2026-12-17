@@ -6,6 +6,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
+sha2 = "0.11"
 gazchess-palette = { path = "../palette" }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "api-31"] }
 resvg = { version = "0.51", default-features = false }

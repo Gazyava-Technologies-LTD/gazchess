@@ -1,11 +1,38 @@
 use crate::{Frame, Placement, Rgb};
 use ort::{environment::Environment, session::Session, value::Tensor};
-use std::sync::OnceLock;
+use sha2::{Digest, Sha256};
+use std::{
+    borrow::Cow,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
 
-const MODEL: &[u8] = include_bytes!("../assets/chess-tiles-v2.onnx");
+pub const VISION_MODEL: &[u8] = include_bytes!("../assets/chess-tiles-v2.onnx");
 const LABELS: &[u8; 13] = b".KQRBNPkqrbnp";
 
-fn environment() -> Result<Environment, String> {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Runtime {
+    #[default]
+    Bundled,
+    Profile(PathBuf),
+    Disabled,
+}
+
+static SELECTED: Mutex<Runtime> = Mutex::new(Runtime::Bundled);
+static LOADED: OnceLock<(Runtime, Environment)> = OnceLock::new();
+
+/// Returns false when ORT has already mapped a different version. The
+/// application must restart before using a new library in that case.
+pub fn select_runtime(runtime: Runtime) -> bool {
+    let mut selected = SELECTED.lock().unwrap_or_else(|e| e.into_inner());
+    let usable = LOADED.get().is_none_or(|(loaded, _)| loaded == &runtime);
+    *selected = runtime;
+    usable
+}
+
+pub fn bundled_runtime() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let name =
         std::env::consts::DLL_PREFIX.to_owned() + "onnxruntime" + std::env::consts::DLL_SUFFIX;
@@ -18,30 +45,132 @@ fn environment() -> Result<Environment, String> {
             .join("runtime")
             .join(&name)
     };
-    if !dll.is_file() {
-        return Err(format!("Не найден {name}. Проверь комплект GazChess."));
+    Ok(dll)
+}
+
+fn valid(bytes: &[u8], sha: &str) -> bool {
+    Sha256::digest(bytes)
+        .iter()
+        .enumerate()
+        .all(|(i, b)| u8::from_str_radix(&sha[i * 2..i * 2 + 2], 16) == Ok(*b))
+}
+
+fn checked(path: &Path, len: u64, hash: &str) -> Result<(fs::File, Vec<u8>), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() != len {
+        return Err("Vision · SHA-256".into());
     }
-    ort::init_from(dll)
-        .map_err(|e| format!("ONNX Runtime: {e}"))?
-        .with_telemetry(false)
-        .build()
-        .map_err(|e| format!("ONNX Runtime: {e}"))
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err("Vision · SHA-256".into());
+        }
+        options.share_mode(1); // FILE_SHARE_READ, deny replacement until mapped
+    }
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::with_capacity(len as usize);
+    (&file)
+        .take(len + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if !valid(&bytes, hash) {
+        return Err("Vision · SHA-256".into());
+    }
+    Ok((file, bytes))
+}
+
+struct Verified {
+    path: PathBuf,
+    _library: fs::File,
+    model: Cow<'static, [u8]>,
+}
+
+fn verify(runtime: &Runtime) -> Result<Verified, String> {
+    const MODEL_HASH: &str = "883f6a8e639e6d6b6399b3fda0508ad772e3c6f9cefa2e678a13f27b9fa6248d";
+    let (path, model) = match runtime {
+        Runtime::Disabled => return Err("Vision".into()),
+        Runtime::Bundled => {
+            if !valid(VISION_MODEL, MODEL_HASH) {
+                return Err("Fenshot · SHA-256".into());
+            }
+            (bundled_runtime()?, Cow::Borrowed(VISION_MODEL))
+        }
+        Runtime::Profile(path) => {
+            let file = path.with_file_name("chess-tiles-v2.onnx");
+            let (_, bytes) = checked(&file, VISION_MODEL.len() as u64, MODEL_HASH)?;
+            (path.clone(), Cow::Owned(bytes))
+        }
+    };
+    #[cfg(windows)]
+    let library = checked(
+        &path,
+        20_602_168,
+        "348c3d29d6995eee37e3451825eaddb7ea7400be3afda6ca2286b12bc775f042",
+    )?
+    .0;
+    #[cfg(target_os = "linux")]
+    let library = {
+        checked(
+            &path.with_file_name("libonnxruntime_providers_shared.so"),
+            14_632,
+            "8ef51f6bf2c621fc129f625b22241fa6f9a5870bc08eaf2fdd279169ec40d09a",
+        )?;
+        checked(
+            &path,
+            34_824_680,
+            "4213d6d8c42ac4754865849cb139d31fc39127db6a326babf90bbc81a6eb52fc",
+        )?
+        .0
+    };
+    Ok(Verified {
+        path,
+        _library: library,
+        model,
+    })
+}
+
+/// Check the model, runtime and platform provider without loading native code.
+pub fn verify_runtime(runtime: &Runtime) -> bool {
+    verify(runtime).is_ok()
 }
 
 pub fn session() -> Result<Session, String> {
-    // ORT permits only one environment per process, including after a restart
-    // of the capture worker. Keep the much larger session local to the worker.
-    static ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
-    let env = ENV
-        .get_or_init(environment)
-        .as_ref()
-        .map_err(Clone::clone)?;
+    // Keep the environment only after a successful load. In particular a
+    // missing runtime must not poison future attempts after offline repair.
+    let selected = SELECTED.lock().unwrap_or_else(|e| e.into_inner());
+    let verified = verify(&selected)?;
+    if LOADED.get().is_none() {
+        let env = ort::init_from(&verified.path)
+            .map_err(|e| format!("ONNX Runtime: {e}"))?
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| format!("ONNX Runtime: {e}"))?;
+        let _ = LOADED.set((selected.clone(), env));
+    }
+    let (loaded, env) = LOADED.get().unwrap();
+    if loaded != &*selected {
+        return Err("ONNX Runtime · restart".into());
+    }
     Session::builder(env)
         .map_err(|e| e.to_string())?
         .with_intra_threads(1)
         .map_err(|e| e.to_string())?
-        .commit_from_memory(MODEL)
+        .commit_from_memory(&verified.model)
         .map_err(|e| format!("Fenshot: {e}"))
+}
+
+/// Exercise the actual model, not the trainer's template fallback.
+pub fn self_test() -> Result<(), String> {
+    let pixels = vec![128; 256 * 256 * 4];
+    let frame = Frame::new(&pixels, 256, 256).unwrap();
+    let prediction = classify(&mut session()?, &frame, 0.0)?;
+    if prediction.pieces != ['.'; 64] || prediction.mean <= 0.9 {
+        return Err("Fenshot · inference".into());
+    }
+    Ok(())
 }
 
 fn luma([r, g, b]: Rgb) -> f32 {
@@ -71,6 +200,7 @@ fn tiles(frame: &Frame<'_>, inset: f32) -> Vec<f32> {
 
 pub struct Prediction {
     pub pieces: Placement,
+    pub confidence: [f32; 64],
     pub min: f32,
     pub mean: f32,
 }
@@ -91,6 +221,7 @@ pub fn classify(
         return Err("Некорректный ответ Fenshot.".into());
     }
     let mut pieces = ['.'; 64];
+    let mut confidence = [0.; 64];
     let mut min = 1.0_f32;
     let mut total = 0.0;
     for (i, row) in probs.as_chunks::<13>().0.iter().enumerate() {
@@ -101,10 +232,12 @@ pub fn classify(
             }
         }
         pieces[i ^ 56] = LABELS[best] as char;
+        confidence[i ^ 56] = row[best];
         min = min.min(row[best]);
         total += row[best];
     }
     Ok(Prediction {
+        confidence,
         pieces,
         min,
         mean: total / 64.0,

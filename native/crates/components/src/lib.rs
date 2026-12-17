@@ -8,6 +8,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod transfer;
+pub mod vision;
 pub use catalog::{catalog, package};
 pub use store::{check_updates, inventory, remove};
 
@@ -182,8 +183,7 @@ fn stage(
     probe: impl FnOnce(&Path) -> Result<(), Error>,
 ) -> Result<Installed, Error> {
     worker.check()?;
-    if !pkg.compatible() || pkg.kind == Kind::Vision {
-        // A Vision package will require its own runtime self-test.
+    if !pkg.compatible() {
         return Err(Error::Incompatible);
     }
     let store = store::Store::lock(root, pkg)?;
@@ -195,14 +195,14 @@ fn stage(
         .rand_bytes(16)
         .tempdir_in(&store.dir)?;
     transfer::prepare(pkg, source, &store.dir, staged.path(), worker)?;
-    if pkg.kind == Kind::Engine {
+    if pkg.kind != Kind::Weights {
         worker.emit(Phase::Probe, 0, 1)?;
     }
     let installed = store::verify(pkg, staged.path())?;
     worker.check()?;
-    if pkg.kind == Kind::Engine {
+    if pkg.kind != Kind::Weights {
         #[cfg(unix)]
-        {
+        if pkg.kind == Kind::Engine {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&installed.path, std::fs::Permissions::from_mode(0o700))?;
         }

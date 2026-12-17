@@ -23,14 +23,14 @@ pub(super) fn plain(path: &Path) -> Result<fs::Metadata, Error> {
     Ok(m)
 }
 
-fn directory(path: &Path) -> Result<(), Error> {
+pub(super) fn directory(path: &Path) -> Result<(), Error> {
     if !plain(path)?.is_dir() {
         return Err(Error::Integrity);
     }
     Ok(())
 }
 
-fn exists(path: &Path) -> Result<bool, Error> {
+pub(super) fn exists(path: &Path) -> Result<bool, Error> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -43,7 +43,7 @@ fn release(name: &str) -> bool {
         .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
-fn active(dir: &Path) -> Result<Option<(String, PathBuf)>, Error> {
+pub(super) fn active(dir: &Path) -> Result<Option<(String, PathBuf)>, Error> {
     let file = dir.join("active");
     if !exists(&file)? {
         return Ok(None);
@@ -111,7 +111,7 @@ impl Store {
         Ok(())
     }
 
-    fn prune(&self, pkg: &Package, keep: Option<&Path>) -> Result<(), Error> {
+    pub fn prune(&self, pkg: &Package, keep: Option<&Path>) -> Result<(), Error> {
         for item in fs::read_dir(&self.dir)? {
             let item = item?;
             let dir = item.path();
@@ -162,7 +162,7 @@ pub(super) fn verify(pkg: &Package, path: &Path) -> Result<Installed, Error> {
     })
 }
 
-fn usage(dir: &Path) -> Result<u64, Error> {
+pub(super) fn usage(dir: &Path) -> Result<u64, Error> {
     let mut bytes = 0u64;
     for item in fs::read_dir(dir)? {
         let item = item?;

@@ -6,6 +6,55 @@ mod templates;
 mod tests;
 
 pub use detect::find_board;
+pub use network::{
+    Runtime, VISION_MODEL, bundled_runtime, select_runtime, self_test, verify_runtime,
+};
+pub use templates::Model as Calibration;
+
+pub type Bounds = (usize, usize, usize);
+
+/// Detect a second, separate board so the caller can ask for a region.
+pub fn locate(rgba: &[u8], w: usize, h: usize) -> Result<Bounds, String> {
+    let (x, y, n) =
+        find_board(rgba, w, h).ok_or("Покажи все 64 клетки или выдели доску рамкой.")?;
+    if w >= n + 176 || h >= n + 176 {
+        let mut rest = rgba.to_vec();
+        for row in y..y + n {
+            rest[(row * w + x) * 4..(row * w + x + n) * 4].fill(0);
+        }
+        if find_board(&rest, w, h).is_some() {
+            return Err("vision.multiple".into());
+        }
+    }
+    Ok((x, y, n))
+}
+
+pub fn crop(rgba: &[u8], w: usize, h: usize, (x, y, n): Bounds) -> Option<Vec<u8>> {
+    if x.checked_add(n)? > w
+        || y.checked_add(n)? > h
+        || n < 64
+        || w.checked_mul(h)?.checked_mul(4)? != rgba.len()
+    {
+        return None;
+    }
+    let mut out = Vec::with_capacity(n * n * 4);
+    for row in y..y + n {
+        out.extend_from_slice(&rgba[(row * w + x) * 4..(row * w + x + n) * 4]);
+    }
+    Some(out)
+}
+
+pub fn read_image(
+    reader: &mut Recognizer,
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+) -> Result<Reading, String> {
+    let bounds = locate(rgba, width, height)?;
+    let pixels = crop(rgba, width, height, bounds).ok_or("Некорректный кадр доски.")?;
+    reader.read(&pixels, bounds.2)
+}
+
 use templates::Background;
 
 type Placement = [char; 64];
@@ -97,6 +146,9 @@ pub struct Reading {
     pub marked: Vec<usize>,
     /// Accepted only after agreement with an independent, inset crop.
     pub uncertain: bool,
+    /// Fenshot class probabilities in screen order. Template matching supplies no probability.
+    pub confidence: Option<[f32; 64]>,
+    pub backend: &'static str,
 }
 
 fn board(rgba: &[u8], size: usize) -> Result<(Frame<'_>, Background, Vec<usize>), String> {
@@ -121,6 +173,8 @@ impl Reading {
             pieces,
             marked,
             uncertain: false,
+            confidence: None,
+            backend: "GazChess",
         })
     }
 }
@@ -159,6 +213,7 @@ pub struct Recognizer {
     session: ort::session::Session,
     reference: Placement,
     calibrated: Option<templates::Model>,
+    threshold: f32,
 }
 
 impl Recognizer {
@@ -167,6 +222,7 @@ impl Recognizer {
             session: network::session()?,
             reference: START,
             calibrated: None,
+            threshold: 0.70,
         })
     }
 
@@ -176,9 +232,16 @@ impl Recognizer {
         self.calibrated = None;
     }
 
+    pub fn configure(&mut self, threshold: u8, calibration: Option<Calibration>) {
+        self.threshold = threshold.clamp(40, 99) as f32 / 100.;
+        self.calibrated = calibration;
+    }
+
     pub fn read(&mut self, rgba: &[u8], size: usize) -> Result<Reading, String> {
         let (frame, background, marked) = board(rgba, size)?;
-        let reading = |pieces: Placement, uncertain| Reading {
+        let reading = |pieces: Placement, uncertain, backend, confidence| Reading {
+            backend,
+            confidence,
             flipped: orientation(&pieces, &self.reference),
             pieces,
             marked,
@@ -187,25 +250,35 @@ impl Recognizer {
         if let Some(model) = &self.calibrated
             && let Some(pieces) = model.read(&frame, &background)
         {
-            return Ok(reading(pieces, false));
+            return Ok(reading(pieces, false, "Calibration", None));
         }
         if let Some(pieces) = templates::trainer()?.read(&frame, &background) {
-            return Ok(reading(pieces, false));
+            return Ok(reading(pieces, false, "GazChess", None));
         }
 
         let prediction = network::classify(&mut self.session, &frame, 0.0)?;
         let valid = has_kings(&prediction.pieces);
-        if valid && prediction.min >= 0.70 {
-            return Ok(reading(prediction.pieces, false));
+        if valid && prediction.min >= self.threshold {
+            return Ok(reading(
+                prediction.pieces,
+                false,
+                "Fenshot",
+                Some(prediction.confidence),
+            ));
         }
         if let Some((model, pieces)) = templates::calibrate(&frame, &background, self.reference) {
             self.calibrated = Some(model);
-            return Ok(reading(pieces, false));
+            return Ok(reading(pieces, false, "Calibration", None));
         }
         if valid && prediction.min >= 0.40 && prediction.mean > 0.90 {
             let retry = network::classify(&mut self.session, &frame, size as f32 / 400.0)?;
             if retry.pieces == prediction.pieces && retry.mean > 0.90 {
-                return Ok(reading(prediction.pieces, true));
+                return Ok(reading(
+                    prediction.pieces,
+                    true,
+                    "Fenshot",
+                    Some(prediction.confidence),
+                ));
             }
         }
         Err("Фигуры неясны. Выдели доску без рамки.".into())
