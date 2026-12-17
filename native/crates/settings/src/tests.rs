@@ -1,6 +1,8 @@
 use super::*;
 use std::fs;
 
+mod aesthetics;
+
 fn open(root: &Path) -> Store {
     Store::start(Ok(Paths::unified(root.to_owned(), true)), None)
 }

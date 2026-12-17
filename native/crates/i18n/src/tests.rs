@@ -33,7 +33,7 @@ fn malformed_catalogs_are_rejected() {
 #[test]
 fn all_catalogs_match_english() {
     assert_eq!(LANGUAGES, catalog::LANGUAGES);
-    for folder in ["", "settings/", "about/"] {
+    for folder in ["", "settings/", "about/", "pieces/", "theme_store/"] {
         let load = |code: &str| {
             let path = format!(
                 "{}/../../locales/{folder}{code}.toml",

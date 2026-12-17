@@ -1,0 +1,8 @@
+[pieces]
+read = "Neizdevās nolasīt figūru komplektu. Pārbaudiet failus un piekļuves tiesības."
+archive = "Nederīgs ZIP. Izmantojiet vienu mapi bez saitēm, šifrēšanas un nosaukumu dublikātiem."
+manifest = "Pārbaudiet pieces.toml. Norādiet nosaukumu sadaļas [pieces] laukā name."
+files = "Katrai no 12 figūrām vajadzīgs viens SVG vai PNG fails (wp, wn, wb, wr, wq, wk un atbilstošās melnās figūras)."
+size = "Komplekts ir pārāk liels. Attēls nedrīkst pārsniegt 1 MiB, viss komplekts — 12 MiB."
+image = "Nederīgs vai tukšs attēls. Izmantojiet statisku SVG bez ārējām saitēm vai PNG līdz 1024 × 1024."
+install = "Neizdevās saglabāt komplektu. Pārbaudiet mapi un izvēlieties brīvu nosaukumu."

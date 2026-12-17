@@ -1,0 +1,8 @@
+[pieces]
+read = "Cannot read the piece set. Check the files and permissions."
+archive = "Invalid ZIP. Use a single folder without links, encryption or duplicate entries."
+manifest = "Check pieces.toml. The set needs a name in the [pieces] section."
+files = "Include exactly one SVG or PNG for each of the 12 pieces (wp, wn, wb, wr, wq, wk and their black counterparts)."
+size = "The set is too large. Use up to 1 MiB per image and 12 MiB in total."
+image = "Invalid or empty image. Use a static, self-contained SVG or PNG up to 1024 × 1024."
+install = "Cannot save the set. Check the folder and choose an unused name."

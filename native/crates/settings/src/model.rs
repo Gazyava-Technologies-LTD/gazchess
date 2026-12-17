@@ -1,3 +1,4 @@
+use crate::{Appearance, BoardStyle};
 use std::collections::BTreeMap;
 
 pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
@@ -27,6 +28,8 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
 pub struct Preferences {
     pub language: String,
     pub theme: String,
+    pub appearance: Appearance,
+    pub board: BoardStyle,
     pub analysis_ms: u32,
     pub remember_position: bool,
     pub always_on_top: bool,
@@ -38,6 +41,8 @@ impl Default for Preferences {
         Self {
             language: "auto".into(),
             theme: "graphite".into(),
+            appearance: Appearance::default(),
+            board: BoardStyle::default(),
             analysis_ms: 900,
             remember_position: true,
             always_on_top: true,
@@ -111,7 +116,11 @@ pub(crate) struct Invalid {
 }
 
 impl Invalid {
-    fn new(section: &'static str, field: &'static str, reason: impl Into<String>) -> Self {
+    pub(crate) fn new(
+        section: &'static str,
+        field: &'static str,
+        reason: impl Into<String>,
+    ) -> Self {
         Self {
             section,
             field,
@@ -132,13 +141,8 @@ impl Preferences {
                 format!("unknown locale {:?}", self.language),
             ));
         }
-        if !matches!(self.theme.as_str(), "graphite" | "carbon") {
-            return Err(Invalid::new(
-                "appearance",
-                "theme",
-                format!("expected graphite or carbon, got {:?}", self.theme),
-            ));
-        }
+        self.appearance.validate(&self.theme)?;
+        self.board.validate()?;
         if !matches!(self.analysis_ms, 300 | 900 | 2500) {
             return Err(Invalid::new(
                 "engine",

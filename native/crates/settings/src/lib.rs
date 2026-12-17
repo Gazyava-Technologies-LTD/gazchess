@@ -3,12 +3,14 @@ mod disk;
 mod format;
 mod model;
 mod paths;
+mod style;
 
 #[cfg(test)]
 mod tests;
 
 pub use model::{DEFAULT_BINDINGS, Preferences, normalize_binding};
 pub use paths::Paths;
+pub use style::{Appearance, ArrowStyle, BoardStyle, FontStyle};
 
 use disk::Disk;
 use std::{

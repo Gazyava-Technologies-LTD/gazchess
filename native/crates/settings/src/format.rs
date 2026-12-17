@@ -1,8 +1,126 @@
-use crate::{DEFAULT_BINDINGS, Preferences};
+use crate::{
+    DEFAULT_BINDINGS, Preferences,
+    style::{ARROW_SECTIONS, FONT_SECTIONS},
+};
 use std::path::Path;
 use toml_edit::{Document, DocumentMut, Item, Value};
 
 const VERSION: i64 = 1;
+
+// A single field list keeps parsing, in-place editing, checkpoints and exports in sync.
+// The original Foundation keys remain at their original paths.
+macro_rules! settings_fields {
+    ($visit:ident, $prefs:ident) => {
+        $visit!("general", $prefs, language);
+        $visit!("appearance", $prefs, theme);
+        $visit!(
+            "appearance",
+            $prefs.appearance,
+            sommelier,
+            scale,
+            blur,
+            opacity,
+            background_opacity,
+            glass_titlebar,
+            glass_menus,
+            background_image,
+            image_opacity,
+            radius,
+            shadows,
+            animations,
+            spacing,
+            border
+        );
+        $visit!(FONT_SECTIONS[0], $prefs.appearance.ui, family, size, weight);
+        $visit!(
+            FONT_SECTIONS[1],
+            $prefs.appearance.notation,
+            family,
+            size,
+            weight
+        );
+        $visit!(
+            FONT_SECTIONS[2],
+            $prefs.appearance.numbers,
+            family,
+            size,
+            weight
+        );
+        $visit!(
+            "board",
+            $prefs.board,
+            linked,
+            theme,
+            pieces,
+            coordinates,
+            orientation,
+            piece_size,
+            padding,
+            radius,
+            border,
+            surface,
+            image,
+            last_move,
+            legal,
+            check,
+            animation_ms,
+            annotation
+        );
+        for (index, section) in ARROW_SECTIONS.into_iter().enumerate() {
+            $visit!(
+                section,
+                $prefs.board.arrows[index],
+                kind,
+                thickness,
+                opacity,
+                head,
+                outline,
+                color
+            );
+        }
+        $visit!("engine", $prefs, analysis_ms);
+        $visit!("window", $prefs, remember_position, always_on_top);
+    };
+}
+
+trait Scalar: Sized {
+    fn decode(item: &Item) -> Option<Self>;
+    fn encode(&self) -> Value;
+}
+
+impl Scalar for String {
+    fn decode(item: &Item) -> Option<Self> {
+        item.as_str().map(str::to_owned)
+    }
+    fn encode(&self) -> Value {
+        self.into()
+    }
+}
+
+impl Scalar for bool {
+    fn decode(item: &Item) -> Option<Self> {
+        item.as_bool()
+    }
+    fn encode(&self) -> Value {
+        (*self).into()
+    }
+}
+
+macro_rules! unsigned {
+    ($ty:ty) => {
+        impl Scalar for $ty {
+            fn decode(item: &Item) -> Option<Self> {
+                item.as_integer()?.try_into().ok()
+            }
+            fn encode(&self) -> Value {
+                i64::from(*self).into()
+            }
+        }
+    };
+}
+unsigned!(u8);
+unsigned!(u16);
+unsigned!(u32);
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Kind {
@@ -54,13 +172,7 @@ impl<'a> Source<'a> {
         diagnostic(self.path, self.doc.raw(), item.span(), reason)
     }
 
-    fn read<T>(
-        &self,
-        section: &str,
-        name: &str,
-        target: &mut T,
-        decode: fn(&Item) -> Option<T>,
-    ) -> Result<(), String> {
+    fn read<T: Scalar>(&self, section: &str, name: &str, target: &mut T) -> Result<(), String> {
         let Some(table) = self.doc.get(section) else {
             return Ok(());
         };
@@ -68,7 +180,7 @@ impl<'a> Source<'a> {
             return Err(self.error(table, &format!("expected [{section}] table")));
         }
         if let Some(item) = table.get(name) {
-            *target = decode(item).ok_or_else(|| {
+            *target = T::decode(item).ok_or_else(|| {
                 self.error(
                     item,
                     &format!("invalid {section}.{name} ({})", item.type_name()),
@@ -80,31 +192,17 @@ impl<'a> Source<'a> {
 
     /// Decode into a candidate only. Neither half of a profile is published until both pass.
     pub fn load(&self, kind: Kind, prefs: &mut Preferences) -> Result<(), String> {
-        fn string(item: &Item) -> Option<String> {
-            item.as_str().map(str::to_owned)
-        }
         if kind != Kind::Keybinds {
-            self.read("general", "language", &mut prefs.language, string)?;
-            self.read("appearance", "theme", &mut prefs.theme, string)?;
-            self.read("engine", "analysis_ms", &mut prefs.analysis_ms, |i| {
-                i.as_integer()?.try_into().ok()
-            })?;
-            self.read(
-                "window",
-                "remember_position",
-                &mut prefs.remember_position,
-                Item::as_bool,
-            )?;
-            self.read(
-                "window",
-                "always_on_top",
-                &mut prefs.always_on_top,
-                Item::as_bool,
-            )?;
+            macro_rules! read {
+                ($section:expr, $owner:expr, $($field:ident),+) => {
+                    $( self.read($section, stringify!($field), &mut $owner.$field)?; )+
+                };
+            }
+            settings_fields!(read, prefs);
         }
         if kind != Kind::Settings {
             for (name, value) in &mut prefs.bindings {
-                self.read("bindings", name, value, string)?;
+                self.read("bindings", name, value)?;
             }
         }
         prefs.validate().map_err(|err| {
@@ -142,20 +240,13 @@ fn set(slot: &mut Item, replacement: impl Into<Value>) {
 pub(crate) fn render(mut doc: DocumentMut, kind: Kind, prefs: &Preferences) -> String {
     set(&mut doc["schema_version"], VERSION);
     if kind != Kind::Keybinds {
-        for section in ["general", "appearance", "engine", "window"] {
-            doc[section].or_insert(toml_edit::table());
+        macro_rules! write {
+            ($section:expr, $owner:expr, $($field:ident),+) => {
+                doc[$section].or_insert(toml_edit::table());
+                $( set(&mut doc[$section][stringify!($field)], $owner.$field.encode()); )+
+            };
         }
-        set(&mut doc["general"]["language"], prefs.language.as_str());
-        set(&mut doc["appearance"]["theme"], prefs.theme.as_str());
-        set(
-            &mut doc["engine"]["analysis_ms"],
-            i64::from(prefs.analysis_ms),
-        );
-        set(
-            &mut doc["window"]["remember_position"],
-            prefs.remember_position,
-        );
-        set(&mut doc["window"]["always_on_top"], prefs.always_on_top);
+        settings_fields!(write, prefs);
     }
     if kind != Kind::Settings {
         doc["bindings"].or_insert(toml_edit::table());
@@ -176,8 +267,10 @@ pub(crate) fn import(
     current: &Preferences,
 ) -> Result<Preferences, String> {
     let source = Source::parse(path, text)?;
-    let has_settings = ["general", "appearance", "engine", "window"]
-        .iter()
+    let has_settings = ["general", "appearance", "board", "engine", "window"]
+        .into_iter()
+        .chain(FONT_SECTIONS)
+        .chain(ARROW_SECTIONS)
         .any(|k| source.doc.contains_key(k));
     let has_bindings = source.doc.contains_key("bindings");
     let mut candidate = Preferences::default();

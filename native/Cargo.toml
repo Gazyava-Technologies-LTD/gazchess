@@ -1,10 +1,10 @@
 [workspace]
-members = ["crates/engine", "crates/game", "crates/vision", "crates/settings", "crates/i18n"]
+members = ["crates/engine", "crates/game", "crates/vision", "crates/settings", "crates/i18n", "crates/palette"]
 resolver = "3"
 
 [package]
 name = "gazchess"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false
@@ -15,11 +15,17 @@ gazchess-game = { path = "crates/game" }
 gazchess-engine = { path = "crates/engine" }
 gazchess-vision = { path = "crates/vision" }
 gazchess-settings = { path = "crates/settings" }
+gazchess-palette = { path = "crates/palette" }
 gazchess-i18n = { path = "crates/i18n" }
 ureq = "3"
 serde_json = "1"
-image = { version = "0.25", default-features = false, features = ["png"] }
-resvg = { version = "0.51", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
+base64 = "0.22"
+roxmltree = "0.21"
+toml = "1"
+tempfile = "3"
+zip = { version = "8", default-features = false, features = ["deflate"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
