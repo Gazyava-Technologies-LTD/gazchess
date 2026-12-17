@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, desktopCapturer, session, screen } = require('electron')
 const path = require('node:path')
 const { Engine, position } = require('./engine.cjs')
+const { classify, closeClassifier } = require('./inference.cjs')
 const smoke = process.argv.includes('--smoke')
 let widget, picker, trainer
 const engine = new Engine(info => {
@@ -83,6 +84,10 @@ async function start() {
   ipcMain.handle('validate', (_, fen) => {
     try { return position(fen) } catch { return null }
   })
+  ipcMain.handle('classify', (event, tiles) => {
+    if (event.sender !== widget.webContents) throw Error('Invalid sender')
+    return classify(tiles)
+  })
   ipcMain.handle('pick', e => {
     if (e.sender === widget.webContents && !picker) return selectArea()
   })
@@ -110,9 +115,10 @@ async function start() {
 if (!smoke && !app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => { widget?.show(); widget?.focus() })
-  app.on('before-quit', () => engine.close())
+  app.on('before-quit', () => { engine.close(); closeClassifier() })
   app.whenReady().then(start).catch(error => {
     console.error(error)
+    closeClassifier()
     engine.close()
     app.exit(1)
   })

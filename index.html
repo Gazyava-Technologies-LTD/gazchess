@@ -36,7 +36,7 @@
         <span>Белые <b>—</b></span><span>Ничья <b>—</b></span><span>Чёрные <b>—</b></span>
       </div>
     </section>
-    <div class="tools large">
+    <div class="tools large" id="manualTools">
       <button id="undo" data-icon="undo" title="Отменить ход"></button>
       <button id="reset" data-icon="reset" title="Начальная позиция"></button>
       <button id="flip" data-icon="flip" title="Развернуть доску"></button>
@@ -48,12 +48,23 @@
         <option value="2500">2,5 с</option>
       </select>
     </div>
+    <div class="tools large" id="sessionTools" hidden>
+      <select id="side" aria-label="Очередь хода" title="Уточнить очередь хода">
+        <option value="w">Ход белых</option>
+        <option value="b">Ход чёрных</option>
+      </select>
+      <select id="bottom" aria-label="Ориентация экрана" title="Какие фигуры снизу на экране">
+        <option value="w">Белые внизу</option>
+        <option value="b">Чёрные внизу</option>
+      </select>
+      <button id="refresh" data-icon="reset" title="Заново распознать позицию с экрана"></button>
+    </div>
     <div class="capture">
-      <button id="auto" class="primary" data-icon="scan">Найти доску</button>
+      <button id="auto" class="primary" data-icon="scan">Generate Session</button>
       <button id="pick" data-icon="pick" title="Выделить доску вручную"></button>
       <button id="train" data-icon="trainer" title="Открыть тренировку с компьютером" data-action="trainer"></button>
     </div>
-    <div class="status"><i></i><span id="status">Для поиска открой начальную позицию.</span></div>
+    <div class="status" role="status"><i></i><span id="status">Открой 2D-доску на этом мониторе.</span></div>
     <footer class="large"><span>STOCKFISH 19</span><span>Тренировка и разбор</span></footer>
   </main>
   <dialog>

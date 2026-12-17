@@ -3,58 +3,7 @@ function diff(data, a, b) {
   return Math.max(Math.abs(data[a] - data[b]), Math.abs(data[a+1] - data[b+1]), Math.abs(data[a+2] - data[b+2]))
 }
 
-// Find the seven internal file boundaries in an empty middle rank.
-// Use rank boundaries in the same file to reject text, toolbars and other grids.
-export function findBoard({ data, width: w, height: h }) {
-  const offset = (x, y) => 4 * (Math.floor(y) * w + Math.floor(x))
-  const candidates = new Map()
-  for (let y = 12; y < h - 12; y += 6) {
-    const edges = []
-    let last = 0
-    for (let x = 1; x < w; x++) {
-      const i = offset(x, y)
-      if (diff(data, i, i - 4) < 14) continue
-      if (x - last > 3) edges.push(x)
-      last = x
-    }
-    for (let e = 0; e + 6 < edges.length; e++) {
-      const cell = (edges[e+6] - edges[e]) / 6
-      if (cell < 23 || cell * 8 > h + 2) continue
-      const left = edges[e] - cell
-      if (left < -2 || left + cell*8 > w + 2) continue
-      let aligned = true
-      for (let k = 1; k < 6; k++) {
-        if (Math.abs(edges[e+k] - edges[e] - k*cell) > 2) aligned = false
-      }
-      if (!aligned) continue
-      const x = left + 3.5 * cell
-      for (let t = y+1; t <= y + cell+2 && t < h; t++) {
-        if (diff(data, offset(x, t), offset(x, t-1)) < 14) continue
-        for (const rank of [3, 4, 5]) {
-          const top = t - rank * cell
-          if (top < -2 || top + cell*8 > h + 2) continue
-          const a = offset(left + 2.5*cell, top + 2.5*cell)
-          const b = offset(left + 3.5*cell, top + 2.5*cell)
-          if (diff(data, a, b) < 18) continue
-          let score = 0
-          for (let r = 0; r < 8; r++) {
-            for (let f = 0; f < 8; f++) {
-              const ref = (r + f) % 2 ? b : a
-              const point = offset(left + (f + 0.18)*cell, top + (r + 0.12)*cell)
-              if (diff(data, ref, point) < 15) score++
-            }
-          }
-          if (score < 52) continue
-          const size = Math.round(8*cell)
-          const box = { x: Math.max(0, Math.round(left)), y: Math.max(0, Math.round(top)), size }
-          candidates.set([box.x,box.y,size].join(','), { box, score: score * size })
-        }
-        break
-      }
-    }
-  }
-  return [...candidates.values()].sort((a,b) => b.score - a.score)[0]?.box
-}
+export { findBoard } from './detect.mjs'
 
 const n = 24
 function tile(image, index) {
@@ -88,6 +37,25 @@ function tiles(image) {
   return Array.from({ length: 64 }, (_, i) => tile(image,i))
 }
 
+function palette(cells) {
+  return [0,1].map(parity => {
+    const same = cells.filter((_, i) => (i + Math.floor(i/8)) % 2 === parity)
+    return [0,1,2].map(channel => same.map(t => t.bg[channel]).sort((a,b)=>a-b)[16])
+  })
+}
+
+export function boardColors(image) {
+  const cells = tiles(image)
+  const colors = palette(cells)
+  const different = (a,b) => Math.max(...a.map((v,i)=>Math.abs(v-b[i])))
+  const marked = []
+  for (const [i,cell] of cells.entries()) {
+    if (different(colors[(i+Math.floor(i/8))%2], cell.bg) >= 16) marked.push(i)
+  }
+  const local = different(colors[0],[232,233,218]) < 5 && different(colors[1],[118,150,139]) < 5
+  return { local, marked }
+}
+
 function distance(a, b) {
   let sum = 0
   for (let i = 0; i < a.pixels.length; i++) {
@@ -101,7 +69,7 @@ export const START = 'rnbqkbnrpppppppp' + '.'.repeat(32) + 'PPPPPPPPRNBQKBNR'
 
 function buildModel(cells, reference, flipped) {
   const templates = []
-  const backgrounds = []
+  const backgrounds = palette(cells)
   const lights = { w:[], b:[] }
   for (let i = 0; i < 64; i++) {
     const piece = reference[flipped ? 63-i : i]
@@ -110,11 +78,6 @@ function buildModel(cells, reference, flipped) {
     if (piece !== '.') {
       templates.push({ piece, cell })
       lights[piece === piece.toUpperCase() ? 'w':'b'].push(cell.light)
-    }
-    const parity = (i + Math.floor(i/8)) % 2
-    if (!backgrounds[parity]) {
-      const tiles = cells.filter((_, j) => (j + Math.floor(j/8)) % 2 === parity)
-      backgrounds[parity] = [0,1,2].map(channel => tiles.map(t => t.bg[channel]).sort((a,b)=>a-b)[16])
     }
   }
   const mean = values => values.reduce((a,b) => a+b,0)/values.length

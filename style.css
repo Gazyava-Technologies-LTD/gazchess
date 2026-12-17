@@ -46,6 +46,9 @@ main { padding:0 16px }
 .labels { margin-top:7px; justify-content:space-between; color:var(--dim); font-size:12px }
 .labels b { color:#e4e9ec; font-weight:600; margin-left:2px }
 .tools { gap:6px; margin-bottom:16px }
+#sessionTools select { flex:1; min-width:0 }
+#sessionTools #bottom { flex:1.15 }
+#sessionTools select:disabled { opacity:.7 }
 .tools button { min-width:38px; padding:0 10px; color:#d3d9dd }
 select { padding:0 7px; color:#d3d9dd }
 .capture { gap:8px }

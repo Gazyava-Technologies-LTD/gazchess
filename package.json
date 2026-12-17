@@ -10,12 +10,18 @@
     "build": "node build.cjs"
   },
   "repository": "github:Gazyava-Technologies-LTD/gazchess",
-  "keywords": ["chess", "stockfish", "electron"],
+  "keywords": [
+    "chess",
+    "stockfish",
+    "electron"
+  ],
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "commonjs",
   "dependencies": {
+    "@scoriiu/fenshot": "0.1.6",
     "chess.js": "1.4.0",
+    "onnxruntime-web": "1.31.1",
     "stockfish": "19.0.2"
   },
   "devDependencies": {

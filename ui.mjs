@@ -2,6 +2,8 @@ import { Chess } from './node_modules/chess.js/dist/esm/chess.js'
 import { makeBoard, names, pieceSvg } from './board.mjs'
 import { Scanner } from './screen.mjs'
 import { synchronize, placement } from './tracking.mjs'
+import { generatePosition, recoverSession } from './session.mjs'
+import { sessionPosition } from './session-position.mjs'
 
 const $ = id => document.getElementById(id)
 const icons = {
@@ -24,6 +26,7 @@ $('logo').innerHTML = pieceSvg({color:'b',type:'n'})
 const game = new Chess()
 const board = makeBoard($('board'), game, () => { status('Позиция на своей доске.'); analyze() })
 let job = 0, scanner, lost = false, previous, capturing = false
+let autoTurn = false, generated = false
 
 function status(text, type = '') {
   $('status').textContent = text
@@ -48,6 +51,8 @@ function clear(text) {
   odds(null)
 }
 function analyze() {
+  $('side').value = game.turn()
+  $('side').disabled = game.isCheck() || !capturing
   $('undo').disabled = !!scanner || !game.history().length
   $('turn').textContent = game.turn() === 'w' ? 'Ход белых' : 'Ход чёрных'
   $('dot').classList.toggle('black', game.turn() === 'b')
@@ -88,15 +93,18 @@ gaz.onAnalysis(data => {
 function updateControls() {
   const active = !!scanner
   document.body.classList.toggle('scanning', active)
-  $('auto').innerHTML = active ? icon('stop')+'Остановить' : icon('scan')+'Найти доску'
-  for (const id of ['fen','reset','pick','time','undo','flip']) $(id).disabled = active
+  $('auto').innerHTML = active ? icon('stop')+'Остановить' : icon('scan')+'Generate Session'
+  $('manualTools').hidden = capturing
+  $('sessionTools').hidden = !capturing
+  for (const id of ['fen','reset','time','undo','flip']) $(id).disabled = active
+  $('pick').disabled = active && !capturing
   $('undo').disabled = active || !game.history().length
   board.enable(!active)
 }
 function stop(message, error = false) {
   scanner?.stop()
   scanner = null
-  lost = capturing = false
+  generated = autoTurn = lost = capturing = false
   $('mask').hidden = true
   updateControls()
   status(message, error ? 'problem' : '')
@@ -106,15 +114,16 @@ function onFrame(next) {
   if (!capturing || next === previous) return
   previous = next
   const before = placement(game)
-  if (!synchronize(game, next)) {
+  if (!synchronize(game, next) && !(generated && recoverSession(game, next, autoTurn))) {
     if (!lost) {
       lost = true
       clear('Нет позиции')
-      status('Проверь, что доска целиком видна.', 'problem')
+      status('Открой всю доску или повтори поиск ↻', 'problem')
     }
     return
   }
   if (next !== before || lost) {
+    if (next !== before) autoTurn = false
     lost = false
     board.reset()
     analyze()
@@ -122,32 +131,68 @@ function onFrame(next) {
   status('Слежу за доской на экране', 'live')
 }
 async function scan(manual) {
-  if (scanner) return stop('Захват выключен. Можно ходить на мини-доске.')
-  const session = scanner = new Scanner(onFrame, message => stop(message,true))
+  scanner?.stop()
+  capturing = lost = false
+  const session = scanner = new Scanner(onFrame, message => {
+    if (scanner === session) stop(message,true)
+  })
   clear('Ищу доску…')
   updateControls()
   $('mask').hidden = false
-  status('Нужна начальная позиция на этом мониторе.')
+  status('Распознаю позицию из видеопотока…')
   try {
     const model = await session.start(manual, placement(game))
     if (scanner !== session) return
-    if (model.reference !== placement(game)) {
-      const opening = new Chess()
-      if (!synchronize(opening, model.reference)) throw Error('Верни начальную позицию или укажи FEN.')
-      game.reset()
-      for (const move of opening.history()) game.move(move)
-    }
+    const position = generatePosition(model, game)
+    if (!position.keep) game.load(position.fen)
+    autoTurn = !!position.guessed
+    generated = !position.keep
     board.flip(model.flipped)
     board.reset()
     $('mask').hidden = true
     previous = placement(game)
     capturing = true
-    status('Слежу за доской на экране', 'live')
+    $('bottom').value = model.flipped ? 'b' : 'w'
+    updateControls()
+    status(model.uncertain ? 'Слежу за доской · Проверь фигуры' :
+      position.noHighlight ? 'Слежу за доской · Уточни очередь хода' : 'Слежу за доской на экране', 'live')
     analyze()
-  } catch (e) { if (scanner === session) stop(e.message,true) }
+  } catch (e) {
+    if (scanner !== session) return
+    console.error(e)
+    stop(e.message.length > 78 ? 'Ошибка распознавания. Повтори поиск.' : e.message,true)
+  }
 }
-$('auto').onclick = () => scan(false)
+$('auto').onclick = () => scanner ? stop('Захват выключен. Можно ходить на мини-доске.') : scan(false)
+$('refresh').onclick = () => scan(false)
 $('pick').onclick = () => scan(true)
+$('side').onchange = () => {
+  try {
+    const turn = $('side').value
+    const castling = game.fen().split(' ')[2]
+    game.load(sessionPosition(placement(game), {turn, castling}).fen)
+    autoTurn = false
+    if (lost) { previous = undefined; onFrame(scanner.flipped && scanner.raw ? [...scanner.raw].reverse().join('') : scanner.raw) }
+    else { board.reset(); analyze(); status('Слежу за доской на экране', 'live') }
+  } catch(e) { $('side').value = game.turn(); status(e.message,'problem') }
+}
+$('bottom').onchange = () => {
+  const flipped = $('bottom').value === 'b'
+  try {
+    if (!scanner.raw) throw Error('Открой доску целиком.')
+    const position = generatePosition({raw:scanner.raw, flipped})
+    game.load(position.fen)
+    previous = placement(game)
+    scanner.flipped = flipped
+    lost = false
+    generated = true
+    autoTurn = !!position.guessed
+    board.flip(flipped)
+    board.reset()
+    analyze()
+    status('Слежу за доской · Проверь очередь хода', 'live')
+  } catch(e) { $('bottom').value = scanner.flipped ? 'b':'w'; status(e.message,'problem') }
+}
 $('time').onchange = analyze
 $('flip').onclick = () => board.flip()
 $('reset').onclick = () => { game.reset(); board.reset(); analyze(); status('Начальная позиция.') }

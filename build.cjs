@@ -13,6 +13,12 @@ for (const name of readdirSync(__dirname)) {
   if (name !== 'build.cjs' && /\.(mjs|cjs|js|css|html)$/.test(name)) copyFileSync(name,path.join(app,name))
 }
 for (const name of [
+  'LICENSE-onnxruntime.txt',
+  'node_modules/@scoriiu/fenshot/LICENSE','node_modules/@scoriiu/fenshot/package.json',
+  'node_modules/@scoriiu/fenshot/model/chess-tiles-v2.onnx',
+  'node_modules/@scoriiu/fenshot/dist/tiles.js','node_modules/@scoriiu/fenshot/dist/fen.js',
+  'node_modules/onnxruntime-web/dist/ort.wasm.bundle.min.mjs',
+  'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm',
   'package.json','node_modules/chess.js/dist','node_modules/chess.js/package.json','node_modules/chess.js/LICENSE',
   'node_modules/stockfish/index.js','node_modules/stockfish/package.json','node_modules/stockfish/Copying.txt',
   'node_modules/stockfish/scripts/findEngine.js','node_modules/stockfish/bin/stockfish-19-single.js',

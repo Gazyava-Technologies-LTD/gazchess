@@ -1,6 +1,20 @@
-import { findBoard, calibrate, readBoard } from './vision.mjs'
+import { findBoard } from './vision.mjs'
+import { recognize, readNext, reverse } from './recognition.mjs'
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+// Ignore compression noise but wait for dragging/animations to settle.
+function sameFrame(a, b) {
+  if (!a || a.width !== b.width || a.height !== b.height) return false
+  const step = Math.max(1,Math.floor(a.width/160))
+  let different = 0
+  for (let y=0;y<a.height;y+=step) for (let x=0;x<a.width;x+=step) {
+    const i = (y*a.width+x)*4
+    if (Math.abs(a.data[i]-b.data[i]) + Math.abs(a.data[i+1]-b.data[i+1]) +
+        Math.abs(a.data[i+2]-b.data[i+2]) > 50 && ++different >= 8) return false
+  }
+  return true
+}
 
 export class Scanner {
   constructor(onFrame, onEnd) {
@@ -14,7 +28,8 @@ export class Scanner {
 
   stop() {
     this.cancelled = true
-    clearInterval(this.interval)
+    clearTimeout(this.timer)
+    this.sample = null
     this.stream?.getTracks().forEach(track => track.stop())
     this.video.srcObject = null
   }
@@ -50,15 +65,49 @@ export class Scanner {
     const { videoWidth: w, videoHeight: h } = this.video
     this.box = area ? { x: Math.round(area.x*w), y: Math.round(area.y*h), size: Math.round(area.size*w) } : findBoard(this.frame())
     if (!this.box) throw Error('Доска не найдена. Выдели её рамкой.')
-    const initial = this.frame(this.box)
-    this.model = calibrate(initial, known)
-    if (readBoard(initial, this.model) !== this.model.reference) throw Error('Не вижу фигуры. Проверь рамку и тему 2D.')
-    this.interval = setInterval(() => {
-      if (this.video.videoWidth !== w || this.video.videoHeight !== h) return this.onEnd('Размер экрана изменился. Повтори поиск.')
-      const board = readBoard(this.frame(this.box), this.model)
-      if (board === this.last) this.onFrame(board)
-      this.last = board
-    }, 160)
-    return this.model
+    this.width = w
+    this.height = h
+    let initial = this.frame(this.box)
+    for (let n=0; n<7; n++) {
+      await delay(165)
+      if (this.cancelled) return
+      const current = this.frame(this.box)
+      if (sameFrame(initial,current)) {
+        const result = await recognize(current, known, gaz.classify)
+        if (this.cancelled) return
+        this.sample = current
+        this.model = result.model
+        this.flipped = result.flipped
+        this.raw = result.raw
+        this.timer = setTimeout(()=>this.tick(),140)
+        return result
+      }
+      initial = current
+    }
+    throw Error('Доска движется. Дождись конца анимации.')
+  }
+
+  async tick() {
+    if (this.cancelled) return
+    if (this.video.videoWidth !== this.width || this.video.videoHeight !== this.height) {
+      return this.onEnd('Размер экрана изменился. Повтори поиск.')
+    }
+    try {
+      const image = this.frame(this.box)
+      if (!sameFrame(this.sample,image)) {
+        this.sample = image
+        this.changed = true
+      } else if (this.changed) {
+        const raw = await readNext(image, this.model, gaz.classify)
+        if (this.cancelled) return
+        this.raw = raw
+        this.changed = false
+        this.onFrame(raw && this.flipped ? reverse(raw) : raw)
+      }
+      this.timer = setTimeout(()=>this.tick(),145)
+    } catch (error) {
+      console.error(error)
+      if (!this.cancelled) this.onEnd('Не удалось прочитать кадр. Повтори поиск.')
+    }
   }
 }
