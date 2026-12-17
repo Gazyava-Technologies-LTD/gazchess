@@ -603,3 +603,39 @@ fn library_is_opt_in_and_does_not_override_an_existing_shortcut() {
     assert_eq!(legacy.bindings["settings"], "Ctrl+L");
     assert_eq!(legacy.bindings["library"], "");
 }
+
+#[test]
+fn experience_preferences_are_opt_in_and_portable() {
+    let p = Preferences::default();
+    let x = &p.experience;
+    assert!(
+        !x.close_to_tray
+            && !x.minimize_to_tray
+            && !x.sound
+            && !x.check_updates
+            && !x.download_updates
+    );
+    assert_eq!(x.notifications, "in_app");
+    let path = std::path::Path::new("prefs.toml");
+    let prefs=format::import(path,"[general]\nnotifications='desktop'\ndo_not_disturb=true\n[window]\nclose_to_tray=true\n[audio]\nvolume=0.61\nsound_pack='minimal'\n[updates]\nchannel='nightly'\ncheck_updates=true",&p).unwrap();
+    assert_eq!(prefs.experience.volume, Volume(61));
+    assert!(
+        prefs.experience.do_not_disturb
+            && prefs.experience.close_to_tray
+            && prefs.experience.check_updates
+    );
+    assert_eq!(
+        format::import(path, &format::exchange(&prefs), &p).unwrap(),
+        prefs
+    );
+    for text in [
+        "[audio]\nvolume=-0.1",
+        "[audio]\nvolume=1.1",
+        "[audio]\nvolume=nan",
+        "[audio]\nsound_pack='a'",
+        "[updates]\nchannel='dev'",
+        "[general]\nnotifications='both'",
+    ] {
+        assert!(format::import(path, text, &p).is_err(), "{text}");
+    }
+}

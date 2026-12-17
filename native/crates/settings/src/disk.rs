@@ -17,7 +17,7 @@ const FILES: [(&str, Kind); 2] = [
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const TOO_LARGE: &str = "TOML exceeds 4 MiB";
 
-fn read(path: &Path) -> Result<Option<String>, String> {
+pub(super) fn read(path: &Path) -> Result<Option<String>, String> {
     let read = || -> io::Result<Option<String>> {
         let metadata = match fs::metadata(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -38,7 +38,7 @@ fn read(path: &Path) -> Result<Option<String>, String> {
     read().map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn stage(path: &Path, text: &str) -> Result<NamedTempFile, String> {
+pub(super) fn stage(path: &Path, text: &str) -> Result<NamedTempFile, String> {
     let write = || -> io::Result<NamedTempFile> {
         if text.len() > MAX_BYTES {
             return Err(io::Error::other(TOO_LARGE));
@@ -64,7 +64,7 @@ fn replace(path: &Path, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn backup(path: &Path, text: &str) -> Result<(), String> {
+pub(super) fn backup(path: &Path, text: &str) -> Result<(), String> {
     let tmp = stage(path, text)?;
     for suffix in 0.. {
         let ext = if suffix == 0 {

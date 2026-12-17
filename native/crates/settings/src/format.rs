@@ -14,6 +14,23 @@ const VERSION: i64 = 1;
 macro_rules! settings_fields {
     ($visit:ident, $prefs:ident) => {
         $visit!("general", $prefs, language);
+        $visit!(
+            "general",
+            $prefs.experience,
+            notifications,
+            do_not_disturb,
+            whats_new
+        );
+        $visit!(
+            "updates",
+            $prefs.experience,
+            channel,
+            check_updates,
+            download_updates,
+            notify_updates
+        );
+        $visit!("audio", $prefs.experience, sound, sound_pack, volume);
+        $visit!("window", $prefs.experience, close_to_tray, minimize_to_tray);
         $visit!("library", $prefs, autosave);
         $visit!(
             "capture",
@@ -111,6 +128,20 @@ macro_rules! settings_fields {
 trait Scalar: Sized {
     fn decode(item: &Item) -> Option<Self>;
     fn encode(&self) -> Value;
+}
+
+impl Scalar for crate::Volume {
+    fn decode(item: &Item) -> Option<Self> {
+        let v = item
+            .as_float()
+            .or_else(|| item.as_integer().map(|n| n as f64))?;
+        (0.0..=1.0)
+            .contains(&v)
+            .then(|| Self((v * 100.).round() as u8))
+    }
+    fn encode(&self) -> Value {
+        (f64::from(self.0) / 100.).into()
+    }
 }
 
 impl Scalar for String {
@@ -313,6 +344,8 @@ pub(crate) fn import(
     let has_settings = [
         "general",
         "library",
+        "audio",
+        "updates",
         "appearance",
         "board",
         "engine",

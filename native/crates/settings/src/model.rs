@@ -49,6 +49,49 @@ pub const DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("close_window", ""),
 ];
 
+/// Integer steps internally, TOML exposes a unit gain in 0.0..=1.0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Volume(pub u8);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Experience {
+    pub close_to_tray: bool,
+    pub minimize_to_tray: bool,
+    pub notifications: String,
+    pub do_not_disturb: bool,
+    pub sound: bool,
+    pub sound_pack: String,
+    pub volume: Volume,
+    pub channel: String,
+    pub check_updates: bool,
+    pub download_updates: bool,
+    pub notify_updates: bool,
+    pub whats_new: bool,
+}
+impl Default for Experience {
+    fn default() -> Self {
+        Self {
+            close_to_tray: false,
+            minimize_to_tray: false,
+            notifications: "in_app".into(),
+            do_not_disturb: false,
+            sound: false,
+            sound_pack: "classic".into(),
+            volume: Volume(45),
+            channel: if option_env!("GAZCHESS_CHANNEL") == Some("Nightly") {
+                "nightly"
+            } else {
+                "stable"
+            }
+            .into(),
+            check_updates: false,
+            download_updates: false,
+            notify_updates: true,
+            whats_new: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub language: String,
@@ -59,6 +102,7 @@ pub struct Preferences {
     pub engines: EngineSettings,
     pub capture: crate::CaptureSettings,
     pub autosave: bool,
+    pub experience: Experience,
     pub remember_position: bool,
     pub remember_sizes: bool,
     pub snap_edges: bool,
@@ -78,6 +122,7 @@ impl Default for Preferences {
             engines: EngineSettings::default(),
             capture: Default::default(),
             autosave: false,
+            experience: Default::default(),
             remember_position: true,
             remember_sizes: true,
             snap_edges: true,
@@ -191,6 +236,31 @@ impl Preferences {
                 "language",
                 format!("unknown locale {:?}", self.language),
             ));
+        }
+        let exp = &self.experience;
+        if !matches!(exp.channel.as_str(), "stable" | "nightly") {
+            return Err(Invalid::new(
+                "updates",
+                "channel",
+                "expected stable or nightly",
+            ));
+        }
+        if !matches!(exp.notifications.as_str(), "in_app" | "desktop") {
+            return Err(Invalid::new(
+                "general",
+                "notifications",
+                "expected in_app or desktop",
+            ));
+        }
+        if !matches!(exp.sound_pack.as_str(), "classic" | "minimal") {
+            return Err(Invalid::new(
+                "audio",
+                "sound_pack",
+                "expected classic or minimal",
+            ));
+        }
+        if exp.volume.0 > 100 {
+            return Err(Invalid::new("audio", "volume", "expected 0.0..1.0"));
         }
         self.appearance.validate(&self.theme)?;
         self.board.validate()?;

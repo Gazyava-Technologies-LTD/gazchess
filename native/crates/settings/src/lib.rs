@@ -1,6 +1,7 @@
 //! Persistent preferences, independent of the window system and game state.
 mod capture;
 mod disk;
+pub mod editor;
 mod engines;
 mod format;
 mod geometry;
@@ -14,7 +15,7 @@ mod tests;
 pub use capture::CaptureSettings;
 pub use engines::{EngineChoice, EngineSettings, ExternalEngine, TASKS, Task};
 pub use geometry::WindowLayout;
-pub use model::{DEFAULT_BINDINGS, Preferences, normalize_binding};
+pub use model::{DEFAULT_BINDINGS, Preferences, Experience, Volume, normalize_binding};
 pub use paths::Paths;
 pub use style::{Appearance, ArrowStyle, BoardStyle, FontStyle};
 
@@ -28,6 +29,7 @@ use std::{
 };
 
 enum Request {
+    Editor(editor::Request),
     Save(u64, u64, Preferences),
     Reload(u64),
     Position(Geometry),
@@ -292,6 +294,9 @@ fn run(mut disk: Disk, rx: Receiver<Request>, tx: Sender<Event>) {
         let request = rx.recv_timeout(next.saturating_duration_since(Instant::now()));
         let force = matches!(request, Ok(Request::Reload(_)));
         match request {
+            Ok(Request::Editor(command)) => {
+                command.run(&mut disk, &tx, edit, &mut revision, unsaved)
+            }
             Ok(Request::Save(id, base, prefs)) => {
                 edit = id;
                 let result = if base != revision {
