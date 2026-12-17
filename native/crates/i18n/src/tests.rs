@@ -41,6 +41,8 @@ fn all_catalogs_match_english() {
         "theme_store/",
         "display/",
         "color/",
+        "power/",
+        "compare/",
     ] {
         let load = |code: &str| {
             let path = format!(

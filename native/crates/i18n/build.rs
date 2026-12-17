@@ -15,6 +15,8 @@ fn load(code: &str) -> Messages {
         "theme_store/",
         "display/",
         "color/",
+        "power/",
+        "compare/",
     ] {
         let path = format!("../../locales/{folder}{code}.toml");
         println!("cargo:rerun-if-changed={path}");

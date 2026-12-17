@@ -82,6 +82,12 @@ pub fn notice(message: &str, capture: bool) -> Notice {
     if let Some(detail) = message.strip_prefix("Захват прерван. ") {
         return capture_error(detail, "notice.interrupted");
     }
+    if let Some(detail) = message.strip_prefix("UCI startup · ") {
+        return Notice::error("power.startup", detail);
+    }
+    if let Some(detail) = message.strip_prefix("UCI search · ") {
+        return Notice::error("power.failure", detail);
+    }
     if let Some(detail) = message.strip_prefix("Не удалось запустить Stockfish · ")
     {
         return Notice::error("notice.stockfish", detail);
@@ -94,6 +100,9 @@ pub fn notice(message: &str, capture: bool) -> Notice {
         }
     }
     let key = match message {
+        "power.untrusted" => "power.untrusted",
+        "UCI timeout" => "power.timeout",
+        "UCI illegal move" => "power.illegal",
         "FEN скопирован" => "fen.copied",
         "Некорректная позиция FEN" => "fen.invalid",
         "В начальной позиции ходят белые." => "game.first",
