@@ -17,7 +17,16 @@ try {
     # Keep Copying.txt, AUTHORS, src/, scripts/ and wiki/ alongside the executable.
     tar.exe -xf $zip -C runtime --strip-components=1
     if ($LASTEXITCODE -ne 0) { throw 'Failed to unpack Stockfish' }
-    Move-Item -LiteralPath 'runtime/stockfish-windows-x86-64-universal.exe' -Destination 'runtime/stockfish.exe' -Force
+    # The test suite may already be using this exact executable. Replacing a
+    # mapped EXE fails on Windows, so only swap it when its contents changed.
+    $unpacked = 'runtime/stockfish-windows-x86-64-universal.exe'
+    $installed = 'runtime/stockfish.exe'
+    if ((Test-Path -LiteralPath $installed -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $installed).Hash -eq (Get-FileHash -LiteralPath $unpacked).Hash) {
+        Remove-Item -LiteralPath $unpacked -Force
+    } else {
+        Move-Item -LiteralPath $unpacked -Destination $installed -Force
+    }
     Write-Host "Stockfish 19 ready in $PSScriptRoot/runtime"
 } finally {
     Pop-Location
