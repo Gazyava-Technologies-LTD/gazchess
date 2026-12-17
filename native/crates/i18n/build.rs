@@ -7,7 +7,15 @@ use std::{env, fs, path::PathBuf};
 
 fn load(code: &str) -> Messages {
     let mut messages = Messages::new();
-    for folder in ["", "settings/", "about/", "pieces/", "theme_store/"] {
+    for folder in [
+        "",
+        "settings/",
+        "about/",
+        "pieces/",
+        "theme_store/",
+        "display/",
+        "color/",
+    ] {
         let path = format!("../../locales/{folder}{code}.toml");
         println!("cargo:rerun-if-changed={path}");
         let source = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
