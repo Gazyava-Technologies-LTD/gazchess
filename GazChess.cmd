@@ -1,17 +1,17 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if not exist "node_modules\@scoriiu\fenshot\model\chess-tiles-v2.onnx" goto setup
-if not exist "node_modules\onnxruntime-web\dist\ort-wasm-simd-threaded.wasm" goto setup
-if exist "node_modules\electron\dist\electron.exe" goto launch
-:setup
-  call npm.cmd ci --no-audit --no-fund || goto error
-  node.exe node_modules\electron\install.js || goto error
-:launch
-set ELECTRON_RUN_AS_NODE=
-start "" "node_modules\electron\dist\electron.exe" .
+if not exist "dist\GazChess-Rust\GazChess.exe" goto build
+if not exist "dist\GazChess-Rust\onnxruntime.dll" goto build
+if not exist "dist\GazChess-Rust\engine\stockfish.exe" goto build
+goto run
+:build
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "native\build.ps1"
+if errorlevel 1 goto failed
+:run
+start "" "dist\GazChess-Rust\GazChess.exe"
 exit /b
-:error
-echo GazChess setup failed. Check Node.js and internet access.
+:failed
+echo GazChess build failed. Check Rust MSVC, Visual Studio C++ tools and Windows SDK.
 pause
 exit /b 1

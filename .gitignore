@@ -2,3 +2,6 @@ node_modules/
 *.log
 .smoke/
 dist/
+native/**/target/
+native/crates/*/Cargo.lock
+native/**/runtime/

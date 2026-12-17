@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="376" viewBox="0 0 1000 376" role="img" aria-labelledby="name detail">
+<title id="name">GazChess · Палитра и кнопки</title><desc id="detail">Цветовые роли двух тем, кнопки запуска и остановки при наведении, нажатии и фокусе, а также недоступные действия.</desc>
+<rect x="0" y="0" width="1000" height="376" rx="0" fill="#111216" stroke="none" stroke-width="1"/>
+<text x="20" y="27" font-size="12" fill="#8e98aa" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Тема</text>
+<text x="137" y="27" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Рабочая зона</text>
+<text x="260" y="27" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Панель</text>
+<text x="383" y="27" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Заголовок</text>
+<text x="506" y="27" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Разделитель</text>
+<text x="629" y="27" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Выделение</text>
+<text x="752" y="27" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Подпись</text>
+<text x="875" y="27" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Акцент</text>
+<rect x="0.5" y="42" width="999" height="66" rx="0" fill="#16171c" stroke="#2b2e35" stroke-width="1"/>
+<text x="20" y="70" font-size="15" fill="#e1e6ef" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Графит</text>
+<text x="20" y="88" font-size="12" fill="#a4aaba" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">graphite</text>
+<rect x="137" y="54" width="104" height="21" rx="2" fill="#282c33" stroke="#414650" stroke-width="1"/>
+<text x="137" y="93" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#282C33</text>
+<rect x="260" y="54" width="104" height="21" rx="2" fill="#2f343e" stroke="#414650" stroke-width="1"/>
+<text x="260" y="93" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#2F343E</text>
+<rect x="383" y="54" width="104" height="21" rx="2" fill="#3b414d" stroke="#414650" stroke-width="1"/>
+<text x="383" y="93" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#3B414D</text>
+<rect x="506" y="54" width="104" height="21" rx="2" fill="#414854" stroke="#414650" stroke-width="1"/>
+<text x="506" y="93" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#414854</text>
+<rect x="629" y="54" width="104" height="21" rx="2" fill="#36404f" stroke="#414650" stroke-width="1"/>
+<text x="629" y="93" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#36404F</text>
+<rect x="752" y="54" width="104" height="21" rx="2" fill="#b3bdcc" stroke="#414650" stroke-width="1"/>
+<text x="752" y="93" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#B3BDCC</text>
+<rect x="875" y="54" width="104" height="21" rx="2" fill="#91c3ff" stroke="#414650" stroke-width="1"/>
+<text x="875" y="93" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#91C3FF</text>
+<rect x="0.5" y="108" width="999" height="66" rx="0" fill="#16171c" stroke="#2b2e35" stroke-width="1"/>
+<text x="20" y="136" font-size="15" fill="#e1e6ef" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Уголь</text>
+<text x="20" y="154" font-size="12" fill="#a4aaba" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">carbon</text>
+<rect x="137" y="120" width="104" height="21" rx="2" fill="#131519" stroke="#414650" stroke-width="1"/>
+<text x="137" y="159" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#131519</text>
+<rect x="260" y="120" width="104" height="21" rx="2" fill="#191c20" stroke="#414650" stroke-width="1"/>
+<text x="260" y="159" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#191C20</text>
+<rect x="383" y="120" width="104" height="21" rx="2" fill="#191c20" stroke="#414650" stroke-width="1"/>
+<text x="383" y="159" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#191C20</text>
+<rect x="506" y="120" width="104" height="21" rx="2" fill="#2e3339" stroke="#414650" stroke-width="1"/>
+<text x="506" y="159" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#2E3339</text>
+<rect x="629" y="120" width="104" height="21" rx="2" fill="#22262d" stroke="#414650" stroke-width="1"/>
+<text x="629" y="159" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#22262D</text>
+<rect x="752" y="120" width="104" height="21" rx="2" fill="#aab1bf" stroke="#414650" stroke-width="1"/>
+<text x="752" y="159" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#AAB1BF</text>
+<rect x="875" y="120" width="104" height="21" rx="2" fill="#eeb3a4" stroke="#414650" stroke-width="1"/>
+<text x="875" y="159" font-size="12.5" fill="#b6bfcd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="400" text-anchor="start">#EEB3A4</text>
+<text x="20" y="213" font-size="12" fill="#8e98aa" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Действие</text>
+<text x="137" y="213" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Обычное</text>
+<text x="309" y="213" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Наведение</text>
+<text x="481" y="213" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Нажатие</text>
+<text x="653" y="213" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Фокус</text>
+<text x="825" y="213" font-size="12" fill="#b4bdcb" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="400" text-anchor="start">Недоступно</text>
+<rect x="0.5" y="228" width="999" height="64" rx="0" fill="#16171c" stroke="#2b2e35" stroke-width="1"/>
+<text x="20" y="265" font-size="13" fill="#dfe3ed" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Запуск</text>
+<rect x="137.5" y="244.5" width="155" height="31" rx="3" fill="#1e2838" stroke="#344761" stroke-width="1"/>
+<text x="146" y="265" font-size="13" fill="#c7d5e9" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Generate Session</text>
+<rect x="265.5" y="250.5" width="19" height="19" rx="2" fill="#23344d" stroke="#3d567a" stroke-width="1"/>
+<text x="275" y="264" font-size="12" fill="#c7d5e9" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="600" text-anchor="middle">G</text>
+<rect x="309.5" y="244.5" width="155" height="31" rx="3" fill="#26354b" stroke="#344761" stroke-width="1"/>
+<text x="318" y="265" font-size="13" fill="#c7d5e9" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Generate Session</text>
+<rect x="437.5" y="250.5" width="19" height="19" rx="2" fill="#23344d" stroke="#3d567a" stroke-width="1"/>
+<text x="447" y="264" font-size="12" fill="#c7d5e9" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="600" text-anchor="middle">G</text>
+<rect x="481.5" y="244.5" width="155" height="31" rx="3" fill="#192231" stroke="#344761" stroke-width="1"/>
+<text x="490" y="265" font-size="13" fill="#c7d5e9" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Generate Session</text>
+<rect x="609.5" y="250.5" width="19" height="19" rx="2" fill="#23344d" stroke="#3d567a" stroke-width="1"/>
+<text x="619" y="264" font-size="12" fill="#c7d5e9" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="600" text-anchor="middle">G</text>
+<rect x="650" y="241" width="162" height="38" rx="5" fill="none" stroke="#96c1fa" stroke-width="2"/>
+<rect x="653.5" y="244.5" width="155" height="31" rx="3" fill="#1e2838" stroke="#344761" stroke-width="1"/>
+<text x="662" y="265" font-size="13" fill="#c7d5e9" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Generate Session</text>
+<rect x="781.5" y="250.5" width="19" height="19" rx="2" fill="#23344d" stroke="#3d567a" stroke-width="1"/>
+<text x="791" y="264" font-size="12" fill="#c7d5e9" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="600" text-anchor="middle">G</text>
+<rect x="825.5" y="244.5" width="155" height="31" rx="3" fill="#1b1e23" stroke="#353942" stroke-width="1"/>
+<text x="834" y="265" font-size="13" fill="#8992a1" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Generate Session</text>
+<rect x="0.5" y="292" width="999" height="64" rx="0" fill="#16171c" stroke="#2b2e35" stroke-width="1"/>
+<text x="20" y="329" font-size="13" fill="#dfe3ed" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Стоп</text>
+<rect x="137.5" y="308.5" width="155" height="31" rx="3" fill="#312324" stroke="#5a3d3a" stroke-width="1"/>
+<text x="146" y="329" font-size="13" fill="#f0d3cd" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Остановить</text>
+<rect x="265.5" y="314.5" width="19" height="19" rx="2" fill="#442b2a" stroke="#70473e" stroke-width="1"/>
+<text x="275" y="328" font-size="12" fill="#f0d3cd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="600" text-anchor="middle">G</text>
+<rect x="309.5" y="308.5" width="155" height="31" rx="3" fill="#402c2c" stroke="#5a3d3a" stroke-width="1"/>
+<text x="318" y="329" font-size="13" fill="#f0d3cd" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Остановить</text>
+<rect x="437.5" y="314.5" width="19" height="19" rx="2" fill="#442b2a" stroke="#70473e" stroke-width="1"/>
+<text x="447" y="328" font-size="12" fill="#f0d3cd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="600" text-anchor="middle">G</text>
+<rect x="481.5" y="308.5" width="155" height="31" rx="3" fill="#291d1f" stroke="#5a3d3a" stroke-width="1"/>
+<text x="490" y="329" font-size="13" fill="#f0d3cd" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Остановить</text>
+<rect x="609.5" y="314.5" width="19" height="19" rx="2" fill="#442b2a" stroke="#70473e" stroke-width="1"/>
+<text x="619" y="328" font-size="12" fill="#f0d3cd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="600" text-anchor="middle">G</text>
+<rect x="650" y="305" width="162" height="38" rx="5" fill="none" stroke="#96c1fa" stroke-width="2"/>
+<rect x="653.5" y="308.5" width="155" height="31" rx="3" fill="#312324" stroke="#5a3d3a" stroke-width="1"/>
+<text x="662" y="329" font-size="13" fill="#f0d3cd" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Остановить</text>
+<rect x="781.5" y="314.5" width="19" height="19" rx="2" fill="#442b2a" stroke="#70473e" stroke-width="1"/>
+<text x="791" y="328" font-size="12" fill="#f0d3cd" font-family="Consolas, DejaVu Sans Mono, monospace" font-weight="600" text-anchor="middle">G</text>
+<rect x="825.5" y="308.5" width="155" height="31" rx="3" fill="#1b1e23" stroke="#353942" stroke-width="1"/>
+<text x="834" y="329" font-size="13" fill="#8992a1" font-family="Segoe UI, DejaVu Sans, sans-serif" font-weight="600" text-anchor="start">Остановить</text>
+</svg>

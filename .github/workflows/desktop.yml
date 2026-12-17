@@ -1,0 +1,138 @@
+name: Desktop
+on:
+  push:
+    branches: [main, codex/rewrite-rust-gpui]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  MACOSX_DEPLOYMENT_TARGET: '14.0'
+
+jobs:
+  package:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            runner: windows-2025
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: macos-arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libssl-dev libzstd-dev
+      - name: Install macOS icon tools
+        if: runner.os == 'macOS'
+        run: brew install librsvg
+      - name: Set up Rust
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+          rustup default 1.100.1
+          rustc -Vv
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            native/target/release
+          key: rust-1.100.1-${{ matrix.platform }}-${{ hashFiles('native/Cargo.lock') }}
+      - name: Check formatting
+        run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
+      - name: Build Windows bundle with pinned runtimes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./native/build.ps1
+      - name: Build with pinned runtimes
+        if: runner.os != 'Windows'
+        run: |
+          python native/provision-unix.py
+          cargo build --release --locked --manifest-path native/Cargo.toml
+      - name: Lint
+        run: cargo clippy --manifest-path native/Cargo.toml --locked --workspace --all-targets --release -- -D warnings
+      - name: Run unit tests and exercise Stockfish and ONNX Runtime
+        run: cargo test --manifest-path native/Cargo.toml --locked --workspace --release -- --include-ignored --skip fenshot_corpus
+      - name: Package native app
+        shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then args=(--version "$GITHUB_REF_NAME"); fi
+          python native/package.py --out artifacts "${args[@]}"
+          python native/verify-package.py artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GazChess-${{ matrix.platform }}
+          path: artifacts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    name: Publish verified packages
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a versioned commit on main
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: GazChess-*
+          merge-multiple: true
+          path: artifacts
+      - name: Verify the full release and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          tag="$GITHUB_REF_NAME"
+          files=("GazChess-$tag-windows-x86_64.zip" "GazChess-$tag-linux-x86_64.tar.gz" "GazChess-$tag-macos-arm64.zip")
+          for file in "${files[@]}"; do
+            test -s "$file"
+            test "$(sha256sum "$file")" = "$(cat "$file.sha256")"
+          done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          if gh release view "$tag" --json isDraft --jq .isDraft > draft; then
+            test "$(cat draft)" = true || { echo "Release already published"; exit 0; }
+          else
+            gh release create "$tag" --draft --verify-tag --title "GazChess $tag" --notes-file ../docs/release.md
+          fi
+          gh release upload "$tag" "${files[@]}" SHA256SUMS.txt --clobber
+          gh release edit "$tag" --draft=false --latest
