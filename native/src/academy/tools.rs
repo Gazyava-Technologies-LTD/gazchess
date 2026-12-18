@@ -136,9 +136,6 @@ impl Tools {
         self.note = None;
         self.replay.auto = None;
     }
-    pub(crate) fn source(&self) -> Option<Arc<str>> {
-        self.replay.record.as_ref()?.source.clone()
-    }
     pub(crate) fn edit(&mut self, game: &Game) {
         self.reset();
         self.editor = Draft::from_game(game);
@@ -153,6 +150,24 @@ impl Tools {
     pub(crate) fn replay(&mut self, game: &Game, result: Option<&'static str>) -> Game {
         self.reset();
         self.replay.load(Record::from_game(game, result))
+    }
+
+    pub(crate) fn snapshot(&self, game: &Game, result: Option<&'static str>, mode: Mode) -> Export {
+        if mode == Mode::Replay
+            && let Some(record) = &self.replay.record
+        {
+            if let Some(text) = &record.source {
+                return Export::Original(text.clone());
+            }
+            let result = match record.result.as_str() {
+                "1-0" => Some("1-0"),
+                "0-1" => Some("0-1"),
+                "1/2-1/2" => Some("1/2-1/2"),
+                _ => None,
+            };
+            return Export::Current(record.lines[0].game.clone(), result);
+        }
+        Export::Current(game.clone(), result)
     }
 
     pub(crate) fn tick(
@@ -197,11 +212,18 @@ impl Tools {
     }
 }
 
-enum Export {
+pub(crate) enum Export {
     Original(Arc<str>),
     Current(Game, Option<&'static str>),
 }
 impl Export {
+    pub(crate) fn document(self) -> Result<gazchess_pgn::Document, gazchess_pgn::Error> {
+        match self {
+            Self::Original(text) => gazchess_pgn::parse(&text),
+            Self::Current(game, result) => Ok(gazchess_pgn::Document::from_game(&game, result)),
+        }
+    }
+
     fn text(self) -> Arc<str> {
         match self {
             Self::Original(text) => text,
@@ -216,21 +238,7 @@ fn clipboard(cx: &App) -> Option<String> {
 
 impl Workbench {
     fn pgn_export(&self) -> Export {
-        if self.academy.mode == Mode::Replay
-            && let Some(record) = &self.academy.tools.replay.record
-        {
-            if let Some(text) = self.academy.tools.source() {
-                return Export::Original(text);
-            }
-            let result = match record.result.as_str() {
-                "1-0" => Some("1-0"),
-                "0-1" => Some("0-1"),
-                "1/2-1/2" => Some("1/2-1/2"),
-                _ => None,
-            };
-            return Export::Current(record.lines[0].game.clone(), result);
-        }
-        Export::Current(self.game.clone(), self.academy.result())
+        self.academy.pgn_snapshot(&self.game)
     }
 
     fn pgn_action(&mut self, action: Command, cx: &mut Context<Self>) {
@@ -423,6 +431,51 @@ pub(crate) fn round_trip(game: &Game, result: Option<&'static str>) -> Result<Ga
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_replay_after_resignation_keeps_full_line_and_result() {
+        use crate::library::wait_for_event;
+        use gazchess_library::{Event, Library, Request, Source};
+
+        let mut game = Game::default();
+        for token in ["e4", "e5", "Nf3", "Nc6"] {
+            game.record_notation(token).unwrap();
+        }
+        let mut training = super::super::Training {
+            mode: Mode::Replay,
+            ..Default::default()
+        };
+        training.tools.replay(&game, Some("0-1"));
+        let viewed = training.tools.replay.select(0, 1).unwrap();
+        assert_eq!(viewed.plies(), 1);
+        let doc = training.pgn_snapshot(&viewed).document().unwrap();
+        assert_eq!(
+            doc,
+            gazchess_pgn::parse(&training.pgn_snapshot(&viewed).text()).unwrap()
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Library::open(dir.path().into());
+        wait_for_event(&db, 0).unwrap();
+        let save = db.send(Request::Save {
+            id: None,
+            source: Source::Training,
+            doc,
+        });
+        let Event::Saved(id) = wait_for_event(&db, save).unwrap() else {
+            panic!()
+        };
+        let Event::Loaded(_, doc) = wait_for_event(&db, db.send(Request::Load(id))).unwrap() else {
+            panic!()
+        };
+        let nodes = doc.mainline();
+        assert_eq!(nodes.len(), 5);
+        assert_eq!(
+            doc.game(nodes[4]).unwrap().uci_line(),
+            ["e2e4", "e7e5", "g1f3", "b8c6"]
+        );
+        assert_eq!(doc.result, "0-1");
+    }
     #[test]
     fn replay_pauses_steps_and_preserves_every_continuation() {
         let mut player = Player::default();

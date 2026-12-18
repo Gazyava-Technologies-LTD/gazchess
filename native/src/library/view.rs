@@ -278,14 +278,14 @@ impl Library {
             None => self.apply_edit(cx),
         }
     }
-    fn cancel(&mut self, cx: &App) {
+    fn cancel(&mut self, cx: &mut App) {
         if let Some(id) = self.busy {
             cx.global::<bridge::Hub>().db.cancel(id);
             return;
         }
         self.confirm = None;
         self.edit = None;
-        self.pending = None;
+        self.discard_snapshot(cx);
     }
     pub(super) fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;

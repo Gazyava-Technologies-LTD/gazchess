@@ -17,6 +17,10 @@ use report::{Profile, Report, Saved};
 use sample::Sample;
 use score::{Category, Score};
 use serde::Deserialize;
+use std::time::{Duration, Instant};
+
+const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(5);
+const CHECKPOINT_SAMPLES: usize = 32;
 
 pub(crate) struct Point {
     pub score: String,
@@ -48,6 +52,9 @@ pub(crate) struct Review {
     page: usize,
     error: Option<&'static str>,
     dirty: bool,
+    checkpointed: usize,
+    next_checkpoint: Option<Instant>,
+    pub(crate) fingerprint: Option<String>,
 }
 
 impl Review {
@@ -87,7 +94,7 @@ impl Review {
             return;
         };
         if !report.data.complete() {
-            if let Some(sample) = Sample::terminal(&report.cursor) {
+            if let Some(sample) = report.terminal() {
                 if report.append(sample).is_none() {
                     self.error = Some("failed");
                 }
@@ -123,11 +130,7 @@ impl Review {
         else {
             return self.dirty;
         };
-        let Some(report) = self.report.as_mut() else {
-            return false;
-        };
-        let sample = Sample::read(&report.cursor, &answer, report.data.limit());
-        if sample.and_then(|s| report.append(s)).is_none() {
+        if !self.accept(&answer) {
             self.error = Some("failed");
             self.cancel();
         } else {
@@ -135,25 +138,42 @@ impl Review {
         }
         true
     }
-    pub(crate) fn take_saved(&mut self) -> Option<String> {
-        if !std::mem::take(&mut self.dirty) {
+    fn accept(&mut self, answer: &gazchess_engine::Analysis) -> bool {
+        self.report.as_mut().is_some_and(|report| {
+            Sample::read(&report.cursor, answer, report.data.limit())
+                .and_then(|sample| report.append(sample))
+                .is_some()
+        })
+    }
+
+    pub(crate) fn take_saved(&mut self, now: Instant) -> Option<(Saved, bool)> {
+        let final_checkpoint = std::mem::take(&mut self.dirty);
+        let data = &self.report.as_ref()?.data;
+        let count = data.samples.len();
+        // Checkpoint growth limits the total work spent encoding overlapping prefixes.
+        let stride = CHECKPOINT_SAMPLES.max(self.checkpointed / 4);
+        if count == 0
+            || (!final_checkpoint
+                && (count.saturating_sub(self.checkpointed) < stride
+                    || self.next_checkpoint.is_some_and(|deadline| now < deadline)))
+        {
             return None;
         }
-        let data = serde_json::to_string(&self.report.as_ref()?.data).ok()?;
-        if data.len() > report::MAX_BYTES {
-            self.error = Some("large");
-            return None;
-        }
-        Some(data)
+        self.checkpointed = count;
+        self.next_checkpoint = Some(now + CHECKPOINT_INTERVAL);
+        Some((data.clone(), final_checkpoint))
     }
 
     fn replace(&mut self, report: Report) {
+        self.checkpointed = report.data.samples.len();
+        self.next_checkpoint = Some(Instant::now() + CHECKPOINT_INTERVAL);
         self.report = Some(report);
         self.selected = 0;
         self.filter = panel::Filter::All;
         self.page = 0;
         self.error = None;
         self.dirty = false;
+        self.fingerprint = None;
     }
     pub(crate) fn restore(&mut self, game: &Game, nodes: &[NodeId], data: &str) -> bool {
         if self.busy() {
