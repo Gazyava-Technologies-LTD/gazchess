@@ -127,6 +127,11 @@ def index_assets(release):
     return result
 
 
+def check_extra_assets(assets, expected, tag):
+    extra = sorted(assets.keys() - expected)
+    require(not extra, f"Unexpected attachment for {tag}: {', '.join(extra)}")
+
+
 @dataclass(frozen=True)
 class Asset:
     name: str
@@ -161,6 +166,7 @@ def pending(release, base, tag, local):
         return list(local)
     require(release["draft"] is True, "Published release is read-only")
     assets = index_assets(release)
+    check_extra_assets(assets, local.keys(), tag)
     result = []
     for name, expected in local.items():
         remote = uploaded(assets.get(name), base, tag, name, draft=True)
@@ -254,6 +260,7 @@ def channel(release, base, *, current=False, local=None, verify=False):
     remote = {name: uploaded(assets.get(name), base, tag, name, draft=draft)
               for name in [*names.values(), SUMS]}
     if current:
+        check_extra_assets(assets, remote.keys(), tag)
         missing = [name for name, asset in remote.items() if not asset]
         require(not missing, f"Missing or invalid attachment for {tag}: {', '.join(missing)}")
         if local:

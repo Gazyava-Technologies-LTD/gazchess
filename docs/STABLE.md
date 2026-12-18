@@ -27,7 +27,8 @@ Four regular Windows EXE runs with a separate profile exited cleanly. First laun
 Close other instances and use a graphical session with the window visible. Run from the repository root, substituting the actual Windows or Linux executable.
 
 ```sh
-python -B native/measure-ui.py dist/GazChess-Rust/GazChess.exe --runs 3 --idle-runs 1 --out ui-run.json
+mkdir -p .smoke
+python -B native/measure-ui.py dist/GazChess-Rust/GazChess.exe --runs 3 --idle-runs 1 --out .smoke/ui-run.json
 ```
 
 The [script](../native/measure-ui.py) creates a fresh temporary profile per launch. It leaves games and preferences untouched, keeps capture off and skips update discovery. Choose a new output file. Direct `--measure-ui` includes one idle minute. `--measure-ui-quick` skips it. Direct runs write `gazchess-performance.json` in the working directory and measure startup only from entry into `main`.
