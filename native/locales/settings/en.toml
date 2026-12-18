@@ -1,4 +1,8 @@
 [settings]
+exclude_from_capture = "Exclude GazChess from screen capture"
+capture_limits = "Only supported recorders honor this setting. Check your preview."
+capture_linux = "X11 cannot hide windows from other recorders. Share a single window."
+capture_failed = "Windows could not change capture protection. Check your recording."
 previous_tab = "Previous tab"
 resize_settings = "Unlock window resizing"
 layout_menu = "Choose layout"

@@ -108,6 +108,7 @@ pub struct Preferences {
     pub snap_edges: bool,
     pub snap_distance: u8,
     pub always_on_top: bool,
+    pub exclude_from_capture: bool,
     pub bindings: BTreeMap<String, String>,
 }
 
@@ -128,6 +129,7 @@ impl Default for Preferences {
             snap_edges: true,
             snap_distance: 12,
             always_on_top: true,
+            exclude_from_capture: false,
             bindings: DEFAULT_BINDINGS
                 .iter()
                 .map(|&(k, v)| (k.into(), v.into()))

@@ -47,7 +47,7 @@ pub fn open(monitor: Monitor, rgba: Vec<u8>, cx: &mut App) -> Receiver<Region> {
         is_movable: false,
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
+    crate::privacy::open(cx, options, move |window, cx| {
         platform::topmost(window, Some(monitor.bounds));
         window.activate_window();
         cx.new(|cx| {

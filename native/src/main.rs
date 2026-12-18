@@ -23,6 +23,7 @@ mod pieces;
 mod platform;
 mod power;
 mod preferences;
+mod privacy;
 mod recording;
 mod review;
 mod settings;
@@ -663,7 +664,7 @@ impl Workbench {
         }
         let theme = self.theme;
         let opts = options(Layout::Trainer, window.display(cx), cx);
-        let open = cx.open_window(opts, move |w, cx| {
+        let open = crate::privacy::open(cx, opts, move |w, cx| {
             cx.new(|cx| Self::new(Layout::Trainer, theme, w, cx))
         });
         cx.spawn(async move |view, cx| {
@@ -1106,7 +1107,7 @@ fn main() {
         recording::install(cx);
         layout_editor::install(cx);
         let opts = options(Layout::Widget, cx.primary_display(), cx);
-        let open = cx.open_window(opts, |w, cx| {
+        let open = crate::privacy::open(cx, opts, |w, cx| {
             cx.new(|cx| Workbench::new(Layout::Widget, preferences::theme(cx), w, cx))
         });
         cx.spawn(async move |cx| {

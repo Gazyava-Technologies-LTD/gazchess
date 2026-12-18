@@ -154,7 +154,7 @@ pub(crate) fn open(w: &Window, cx: &mut App) {
         ))),
         ..Default::default()
     };
-    let task = cx.open_window(opts, |w, cx| {
+    let task = crate::privacy::open(cx, opts, |w, cx| {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(w, cx);

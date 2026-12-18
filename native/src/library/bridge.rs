@@ -148,7 +148,7 @@ fn launch(intent: Intent, w: &Window, cx: &mut App) {
         ..Default::default()
     };
     cx.global_mut::<Hub>().opening = true;
-    let task = cx.open_window(opts, |w, cx| cx.new(|cx| Library::new(w, cx)));
+    let task = crate::privacy::open(cx, opts, |w, cx| cx.new(|cx| Library::new(w, cx)));
     cx.spawn(async move |cx| {
         let failed = task.await.is_err();
         cx.update(|cx| {

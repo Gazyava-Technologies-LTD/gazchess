@@ -41,7 +41,7 @@ pub(super) fn open(x: i16, y: i16, scale: f32, send: Sender<Action>, cx: &mut Ap
         is_minimizable: false,
         ..Default::default()
     };
-    cx.open_window(options, move |w, cx| {
+    crate::privacy::open(cx, options, move |w, cx| {
         platform::topmost(w, Some(bounds));
         cx.new(|cx| {
             let focus = cx.focus_handle();

@@ -175,7 +175,7 @@ fn show(w: &Window, cx: &mut App) {
         ..Default::default()
     };
     cx.global_mut::<Alerts>().opening = true;
-    let task = cx.open_window(options, |w, cx| {
+    let task = crate::privacy::open(cx, options, |w, cx| {
         tray::desktop(w);
         cx.new(|_| Toast)
     });
