@@ -1057,6 +1057,9 @@ fn main() {
         _ => None,
     };
     if let Some(result) = check {
+        // Headless checks bypass GPUI's quit hook. Reap Stockfish before the
+        // package verifier removes the executable, including on check failure.
+        gazchess_engine::shutdown()();
         if let Err(message) = result {
             eprintln!("{message}");
             std::process::exit(1);
