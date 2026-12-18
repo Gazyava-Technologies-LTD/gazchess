@@ -94,6 +94,8 @@ impl IndexMut<Role> for Palette {
 }
 
 impl Palette {
+    pub const DEFAULT_BACKDROP: Color = Color::rgb(0x282c33);
+
     /// Copy board roles by value, keeping both editable source palettes intact.
     pub fn with_board(mut self, other: Self) -> Self {
         for &role in ALL_ROLES {
@@ -104,11 +106,10 @@ impl Palette {
         self
     }
 
-    /// Resolve alpha for renderers with RGB-only destinations. When the square
-    /// underneath is known, use Color::over directly for board overlays.
+    /// Resolve palette roles for RGB-only rendering and contrast checks.
     pub fn opaque(mut self, backdrop: Color) -> Self {
         use Role::*;
-        self[Background] = self[Background].over(backdrop.over(Color::rgb(0x282c33)));
+        self[Background] = self[Background].over(backdrop.over(Self::DEFAULT_BACKDROP));
         for &role in ALL_ROLES {
             let below = match role {
                 Background => continue,

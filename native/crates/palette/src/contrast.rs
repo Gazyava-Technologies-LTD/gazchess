@@ -9,7 +9,6 @@ const DARK: Color = Color::rgb(0x0d1117);
 const LIGHT: Color = Color::rgb(0xffffff);
 const WHITE_PIECE: Color = Color::rgb(0xf4f3ed);
 const BLACK_PIECE: Color = Color::rgb(0x202632);
-const DEFAULT_BACKDROP: Color = Color::rgb(0x282c33);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Conflict {
@@ -33,7 +32,7 @@ fn contrast_ink(bg: Color) -> Color {
 
 impl Palette {
     pub fn conflicts(self) -> Vec<Conflict> {
-        self.conflicts_on(DEFAULT_BACKDROP)
+        self.conflicts_on(Self::DEFAULT_BACKDROP)
     }
 
     /// Check the final, composited pixel. Text uses a 4.5:1 threshold and
@@ -66,7 +65,7 @@ impl Palette {
                     role,
                     surface,
                     reason,
-                    self[role].over(bg).contrast(bg),
+                    p[role].contrast(bg),
                     minimum,
                     contrast_ink(bg),
                 );
@@ -102,8 +101,8 @@ impl Palette {
 
             // The stroke is part of the arrow. A similar fill is acceptable on
             // one square if the outline separates it clearly from that square.
-            let arrow = self[Arrow].over(tile);
-            let edge = self[Outline].over(tile);
+            let arrow = p[Arrow];
+            let edge = p[Outline];
             check(
                 Arrow,
                 square,
@@ -121,8 +120,8 @@ impl Palette {
                 contrast_ink(arrow),
             );
             // A red check can be distinct despite equal luminance. Compare
-            // channel separation too, including the tile under a faded mark.
-            let mark = self[Check].over(tile);
+            // channel separation too.
+            let mark = p[Check];
             let difference = mark
                 .rgba()
                 .into_iter()
@@ -144,7 +143,7 @@ impl Palette {
     }
 
     pub fn repaired(self, pins: &BTreeSet<Role>) -> Self {
-        self.repaired_on(DEFAULT_BACKDROP, pins)
+        self.repaired_on(Self::DEFAULT_BACKDROP, pins)
     }
 
     /// Address only conflicting roles. Prefer the suggested role, then the

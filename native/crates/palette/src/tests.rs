@@ -130,6 +130,31 @@ fn alpha_uses_both_layers_and_actual_backdrop() {
 }
 
 #[test]
+fn translucent_panel_text_matches_the_rendered_contrast() {
+    let theme = ThemeFile::parse(
+        r##"[theme]
+name = "Translucent text"
+version = "1.0"
+base = "graphite"
+[ui]
+background = "#FFFFFF"
+panel = "#999999"
+text = "#000000B8"
+"##,
+    )
+    .unwrap();
+    let issue = theme
+        .palette
+        .conflicts()
+        .into_iter()
+        .find(|c| c.role == Text && c.other == Panel)
+        .expect("rendered text on the panel fails 4.5:1");
+    let rendered = theme.palette.opaque(rgb(0x282c33));
+    assert_eq!(issue.ratio, rendered[Text].contrast(rendered[Panel]));
+    assert!((issue.ratio - 3.26).abs() < 0.02, "{}", issue.ratio);
+}
+
+#[test]
 fn detached_board_carries_only_board_roles() {
     let ui = builtin("carbon").unwrap();
     let mut board = builtin("graphite").unwrap();
