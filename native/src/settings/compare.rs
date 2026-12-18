@@ -8,7 +8,16 @@ use gazchess_palette::Color;
 use gazchess_settings::TASKS;
 use std::{collections::BTreeSet, f32::consts::TAU};
 
-const LABELS: [&str; 3] = ["A", "B", "C"];
+fn label(mut index: usize) -> String {
+    let mut result = String::new();
+    loop {
+        result.insert(0, (b'A' + (index % 26) as u8) as char);
+        if index < 26 {
+            return result;
+        }
+        index = index / 26 - 1;
+    }
+}
 const PAGE: usize = 6;
 
 fn text(key: &str) -> &'static str {
@@ -60,9 +69,6 @@ impl Comparison {
         if let Some(i) = picked.iter().position(|k| k == key) {
             picked.remove(i);
         } else {
-            if picked.len() == LABELS.len() {
-                picked.remove(0);
-            }
             picked.push(key.clone());
         }
     }
@@ -88,9 +94,8 @@ impl Comparison {
                     && r.report.ms == ms
                     && r.profile == profile
                     && checked.contains(&r.id)
-                    && seen.insert(&r.id)
+                    && seen.insert((&r.id, &r.hardware, &r.version, &r.weights))
             })
-            .take(LABELS.len())
             .collect()
     }
 }
@@ -195,8 +200,9 @@ fn axes(rows: &[&Record]) -> Vec<Metric> {
 }
 
 fn ink(t: Theme, i: usize) -> u32 {
-    let light = [0x185ec3, 0xb43b12, 0x126b53][i];
-    let dark = [0x91c3ff, 0xffaf79, 0x79deab][i];
+    let hue = (i as f32 * 137.508 + 212.) % 360.;
+    let light = Color::from_hsv(hue, 88., 38., 255).unwrap().rgb24();
+    let dark = Color::from_hsv(hue, 32., 100., 255).unwrap().rgb24();
     let bg = Color::rgb(t.panel);
     if Color::rgb(light).contrast(bg) > Color::rgb(dark).contrast(bg) {
         light
@@ -275,7 +281,7 @@ fn chart(rows: &[&Record], t: Theme) -> Div {
                             line.move_to(a);
                             line.line_to(vertex(next, other));
                         }
-                        let d = px(3.5 - k as f32 * 0.65);
+                        let d = px(3.5 - (k % 3) as f32 * 0.65);
                         markers.add_polygon(
                             &[
                                 a + point(-d, -d),
@@ -345,7 +351,7 @@ fn results(rows: &[&Record], t: Theme) -> Div {
         .bg(rgb(t.panel))
         .child(small(t).w(px(115.)).child(msg("compare")));
     for (i, r) in rows.iter().enumerate() {
-        let identity = format!("{} · {}", LABELS[i], r.report.name);
+        let identity = format!("{} · {}", label(i), r.report.name);
         header = header.child(
             div()
                 .flex_1()
@@ -385,7 +391,15 @@ fn results(rows: &[&Record], t: Theme) -> Div {
                     .bg(rgb(t.panel))
                     .pr(px(6.))
                     .child(chart(rows, t))
-                    .child(legend),
+                    .child(
+                        div()
+                            .id("series-legend")
+                            .flex_1()
+                            .min_w_0()
+                            .max_h(px(240.))
+                            .overflow_y_scroll()
+                            .child(legend),
+                    ),
             )
             .child(small(t).child(text("scale")))
             .child(
@@ -400,8 +414,14 @@ fn results(rows: &[&Record], t: Theme) -> Div {
         .when(!comparable(rows), |d| {
             d.child(small(t).text_color(rgb(t.warning)).child(text("mismatch")))
         })
-        .child(header)
-        .child(measurements(rows, t))
+        .child(
+            div().id("series-table").w_full().overflow_x_scroll().child(
+                col()
+                    .min_w(px(115. + rows.len() as f32 * 130.))
+                    .child(header)
+                    .child(measurements(rows, t)),
+            ),
+        )
         .child(small(t).child(text("calculation")))
 }
 
@@ -494,7 +514,7 @@ impl Settings {
             .child(small(t).child(text("archive_hint")));
         for (n, (key, date, name, ms, detail)) in cards.into_iter().enumerate() {
             let visible = selected.iter().position(|k| *k == key);
-            let letter = visible.map_or("+", |i| LABELS[i]);
+            let letter = visible.map_or_else(|| "+".to_owned(), label);
             let snapshot = selected.to_vec();
             let pick = key.clone();
             panel = panel
@@ -713,7 +733,7 @@ impl Settings {
 }
 
 fn series_key(t: Theme, i: usize) -> Div {
-    let n = 1 << i;
+    let n = 1 << (i % 3);
     row()
         .w(px(25.))
         .gap(px(3.))
@@ -792,7 +812,10 @@ mod tests {
         history.insert(0, run(5));
         view.toggle(&[], &Key::of(&history[3]));
         let rows = view.records(&history, &BTreeSet::new(), 300, "eco");
-        assert_eq!(rows.iter().map(|r| r.unix_ms).collect::<Vec<_>>(), [3, 1]);
+        assert_eq!(
+            rows.iter().map(|r| r.unix_ms).collect::<Vec<_>>(),
+            [4, 3, 1]
+        );
         assert_eq!(history.len(), 5);
     }
 
@@ -838,7 +861,7 @@ mod tests {
     fn chart_colors_remain_distinguishable_on_all_builtin_surfaces() {
         for id in BUILTINS {
             let t = Theme::from_palette(builtin(id).unwrap(), false);
-            for i in 0..3 {
+            for i in 0..64 {
                 assert!(
                     Color::rgb(ink(t, i)).contrast(Color::rgb(t.panel)) >= 3.,
                     "{id}"

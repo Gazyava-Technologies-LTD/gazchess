@@ -307,6 +307,8 @@ async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Re
     control(cx, Control::Time(300));
     wait(main, cx, |v| v.theme.carbon && v.ms == 300).await?;
     action(main, cx, Command::Theme);
+    main.update(cx, |s, _, cx| s.finish_theme(Some("graphite".into()), cx))
+        .unwrap();
     action(main, cx, Command::Time(900));
     wait(trainer, cx, |v| {
         !v.theme.carbon && v.prefs.analysis_ms == 900
@@ -512,6 +514,8 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     menu_layers(main, cx).await?;
     action(main, cx, Command::Stop);
     action(main, cx, Command::Theme);
+    main.update(cx, |s, _, cx| s.finish_theme(Some("carbon".into()), cx))
+        .unwrap();
     action(main, cx, Command::Wide);
     action(trainer, cx, Command::Flip);
     cx.background_executor()

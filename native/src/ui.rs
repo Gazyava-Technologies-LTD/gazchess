@@ -1,5 +1,7 @@
 mod academy_view;
 mod engine_menu;
+mod theme_menu;
+pub(super) use theme_menu::ThemeMenu;
 mod work_area;
 use super::*;
 use Command as Cmd;
@@ -294,16 +296,7 @@ impl Workbench {
             } else {
                 self.tool(Cmd::Settings, SETTINGS, tr("widget.settings"), cx)
             })
-            .child(self.tool(
-                Cmd::Theme,
-                THEME,
-                if t.carbon {
-                    tr("widget.graphite")
-                } else {
-                    tr("widget.carbon")
-                },
-                cx,
-            ))
+            .child(self.tool(Cmd::Theme, THEME, tr("settings.theme"), cx))
             .when(self.layout != Layout::Trainer, |d| {
                 d.child(self.tool(Cmd::LayoutMenu, WIDE, tr("settings.layout_menu"), cx))
                     .child(self.tool(
@@ -1421,7 +1414,11 @@ impl Render for Workbench {
         }
         d = d.child(crate::developer::outline(self.titlebar(w, cx), cx));
         if self.layout == Layout::Trainer {
-            return d.child(self.training(w, cx));
+            return d
+                .child(self.training(w, cx))
+                .when(self.theme_menu.is_some(), |d| {
+                    d.child(self.theme_overlay(cx))
+                });
         }
         d.child(self.work_area(w, cx))
             .when(self.engine_menu.is_some(), |d| {
@@ -1429,6 +1426,9 @@ impl Render for Workbench {
             })
             .when(self.layout_menu, |d| d.child(self.layout_overlay(cx)))
             .when(self.palette_open(), |d| d.child(self.palette_view(w, cx)))
+            .when(self.theme_menu.is_some(), |d| {
+                d.child(self.theme_overlay(cx))
+            })
             .children(crate::alerts::overlay(cx))
             .child(sizing::edges(self.layout, cx))
     }

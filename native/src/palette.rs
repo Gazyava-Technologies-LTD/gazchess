@@ -780,8 +780,7 @@ impl Workbench {
                 (_, Cmd::Layout(Layout::Compact)) if self.layout == Layout::Compact => {
                     Some("commands.restore")
                 }
-                (_, Cmd::Theme) if self.theme.carbon => Some("widget.graphite"),
-                (_, Cmd::Theme) => Some("widget.carbon"),
+                (_, Cmd::Theme) => Some("settings.theme"),
                 _ => None,
             };
             let binding = self.shortcut(id);

@@ -68,12 +68,79 @@ pub fn theme_name(id: &str, cx: &App) -> String {
     }
 }
 pub fn theme(cx: &App) -> Theme {
+    if let Some(frame) = cx.try_global::<ThemeFrame>()
+        && let Some(t) = frame.0
+    {
+        return t;
+    }
+    themed(&current(cx).theme, cx)
+}
+#[derive(Default)]
+struct ThemeFrame(Option<Theme>, u64);
+impl Global for ThemeFrame {}
+
+pub fn fade(id: Option<&str>, cx: &mut App) {
+    let start = theme(cx);
+    let end = themed(id.unwrap_or(&current(cx).theme), cx);
+    let preview = id.is_some();
+    let gen_id = cx.try_global::<ThemeFrame>().map_or(1, |f| f.1 + 1);
+    let animate = start != end && current(cx).appearance.animations && !cx.reduce_motion();
+    cx.set_global(ThemeFrame(
+        if animate {
+            Some(start)
+        } else {
+            preview.then_some(end)
+        },
+        gen_id,
+    ));
+    cx.set_global(Active(current(cx).clone()));
+    cx.refresh_windows();
+    if !animate {
+        return;
+    }
+    let since = std::time::Instant::now();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(12))
+                .await;
+            let x = (since.elapsed().as_secs_f32() / 0.15).min(1.);
+            if cx.update(|cx| {
+                let frame = cx.global_mut::<ThemeFrame>();
+                if frame.1 != gen_id {
+                    return true;
+                }
+                frame.0 = if x >= 1. {
+                    preview.then_some(end)
+                } else {
+                    let mut p = start.palette;
+                    for &role in gazchess_palette::ALL_ROLES {
+                        let a = p[role].rgba();
+                        let b = end.palette[role].rgba();
+                        p[role] =
+                            gazchess_palette::Color(u32::from_be_bytes(std::array::from_fn(|i| {
+                                (a[i] as f32 * (1. - x) + b[i] as f32 * x).round() as u8
+                            })));
+                    }
+                    Some(Theme::from_palette(p, end.carbon))
+                };
+                cx.set_global(Active(current(cx).clone()));
+                cx.refresh_windows();
+                x >= 1.
+            }) {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+pub fn themed(id: &str, cx: &App) -> Theme {
     let p = current(cx);
-    let mut colors = palette(&p.theme, cx).unwrap_or_default();
+    let mut colors = palette(id, cx).unwrap_or_default();
     if !p.board.linked {
         colors = colors.with_board(palette(&p.board.theme, cx).unwrap_or_default());
     }
-    Theme::from_palette(colors, p.theme == "carbon")
+    Theme::from_palette(colors, id == "carbon")
 }
 
 pub fn install(storage: Store, themes: ThemeStore, cx: &mut App) {

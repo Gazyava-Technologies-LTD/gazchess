@@ -162,6 +162,7 @@ struct Workbench {
     engine_revision: u64,
     benchmarking: bool,
     engine_menu: Option<ui::EngineMenu>,
+    theme_menu: Option<ui::ThemeMenu>,
     analysis: Analysis,
     paused: bool,
     request: u64,
@@ -276,6 +277,7 @@ impl Workbench {
             engine_revision: power::hub(cx).revision,
             benchmarking: power::hub(cx).series.is_some(),
             engine_menu: None,
+            theme_menu: None,
             analysis: Default::default(),
             paused: false,
             request: 0,
@@ -827,14 +829,7 @@ impl Workbench {
                 },
                 window,
             ),
-            Theme => preferences::edit(cx, |p| {
-                p.theme = if self.theme.carbon {
-                    "graphite"
-                } else {
-                    "carbon"
-                }
-                .into()
-            }),
+            Theme => self.toggle_themes(window, cx),
             Reset if self.academy.expanded() => {
                 if self.academy.mode == academy::Mode::Free {
                     self.game = self.game.at_ply(0).unwrap_or_default();
@@ -949,6 +944,11 @@ impl Workbench {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.theme_menu.is_some() {
+            self.theme_key(&k.key, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.guard.is_some() && k.key != "tab" {
             if k.key == "escape" {
                 self.command(Command::Cancel, window, cx);
