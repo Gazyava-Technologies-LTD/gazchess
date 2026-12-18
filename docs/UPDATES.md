@@ -1,10 +1,10 @@
-# Обновления GazChess
+# GazChess updates
 
-Клиент обновлений входит в ветку Experience 0.10.0. Наличие кода в ветке не означает публикацию выпуска или наличие Nightly. Обновления движков, моделей и учебных наборов по-прежнему находятся в Components.
+The updater arrived in Experience 0.10.0. Availability depends on published releases. Components manages engines, models and study packs separately.
 
-## Управление
+## Controls
 
-В Settings → Updates выберите Stable или Nightly. Кнопка ручной проверки работает независимо от проверки при запуске. Параметры хранятся в `settings.toml`.
+Choose Stable or Nightly under **Settings → Updates**. Manual checks work independently of startup checks. These are the defaults in `settings.toml`.
 
 ```toml
 [updates]
@@ -14,43 +14,44 @@ download_updates = false
 notify_updates = true
 ```
 
-- `channel` задаёт канал следующей проверки. У чистой сборки Nightly исходный канал — `"nightly"`. При смене канала доступная версия может оказаться старше установленной.
-- `check_updates` включает одну фоновую проверку при запуске. Без сети виджет остаётся доступным. Ошибка показывается в панели, повторить проверку можно вручную.
-- `download_updates` разрешает загрузить найденный пакет автоматически после проверки. Этот параметр сам по себе не запускает проверку. Загрузку можно отменить.
-- `notify_updates` управляет сообщением о доступной версии. Действуют общий режим уведомлений и «Не беспокоить».
-- При смене канала устаревший результат отбрасывается. Переход на Nightly требует выбора этого канала. Если для него нет публикации, клиент сообщает об этом без подстановки Stable.
+- `channel` selects the next check. A fresh Nightly installation defaults to `"nightly"`. Changing channels can offer an older version.
+- `check_updates` runs one background check at startup. Offline, the widget stays usable and the panel shows the error. Retry manually.
+- `download_updates` allows an automatic download after a check finds a package. It does not initiate a check. You can cancel downloads.
+- `notify_updates` controls availability messages. Global notification settings and Do Not Disturb apply.
 
-Панель показывает версию, размер пакета, текст изменений из выпуска и ссылку на его страницу. Перед установкой проверьте версию и подтвердите выход отдельной кнопкой. Проверка при запуске, скачивание и переход по ссылке не дают права на установку. Сохраните незавершённые партии и правки. При активной работе подтверждение придётся повторить.
+Switching channels discards stale results. Nightly requires explicit selection. If no Nightly exists, the panel reports this without substituting Stable.
 
-## Проверки и установка
+Review the version, size, changelog and release link. Save unfinished games and edits, then explicitly confirm exit and installation. Startup checks, downloads and opening links never authorize installation. If work is active you must confirm again.
 
-Клиент читает [выпуски GazChess](https://github.com/Gazyava-Technologies-LTD/gazchess/releases) по HTTPS. Для Stable используется `/releases/latest`, для Nightly — до 100 последних записей. Исключаются черновики, сопоставляются канал и тег. Для сравнения стабильных версий используются три числовые части, для Nightly — дата UTC и восьмизначный идентификатор коммита. На одну дату возможны разные сборки.
+## Verification and installation
 
-Принимаются только вложения [формата поставки](RELEASE-DOWNLOADS.md) с точным именем, платформой, архитектурой и постоянным адресом официального репозитория. Ссылки из текста изменений не выполняются. Загрузка может проследовать по двум перенаправлениям на `release-assets.githubusercontent.com` или `objects.githubusercontent.com` по HTTPS. Размер и SHA-256 сверяются с GitHub API. После проверки самого `SHA256SUMS.txt` требуется единственная строка с ожидаемыми именем и суммой. Ограничения составляют 8 МиБ для метаданных, 64 КиБ для файла контрольных сумм, 512 МиБ для пакета, 8192 элемента и 1 ГиБ данных при распаковке.
+The client reads [GitHub releases](https://github.com/Gazyava-Technologies-LTD/gazchess/releases) over HTTPS. Stable uses `/releases/latest`. Nightly examines up to 100 recent entries. The client skips drafts and matches tag to channel. Stable compares three numeric components. Nightly uses a UTC date and eight-character commit ID, allowing several builds per day.
 
-Загрузка идёт во временный файл. Только успешно проверенный пакет помещается в `updates/` каталога данных GazChess. На Windows Standard это `%LOCALAPPDATA%\GazChess\updates`, на Linux — `$XDG_DATA_HOME/gazchess/updates` или `~/.local/share/gazchess/updates`, для Portable — `data/updates` рядом с приложением. Перед выходом клиент повторно проверяет пакет и обеспечивает наличие проверенного пакета текущей версии для отката. При первой установке обновления обычно потребуется скачать оба пакета. Если выпуск установленной сборки отсутствует или необходимый пакет недоступен, установка останавливается.
+Only [distribution assets](RELEASE-DOWNLOADS.md) with the exact filename, platform, architecture and permanent repository URL qualify. Changelog links never supply a download. The client follows at most two HTTPS redirects to `release-assets.githubusercontent.com` or `objects.githubusercontent.com`. It checks size and SHA-256 against the GitHub API and verifies `SHA256SUMS.txt` before requiring a single matching filename and digest. Limits are 8 MiB of metadata, a 64 KiB manifest, a 512 MiB package, 8,192 entries and 1 GiB extracted.
 
-| Установленная сборка и цель | Действие после подтверждения |
+Downloads start in temporary files. Only verified packages enter `updates/` under the data directory. Windows Standard uses `%LOCALAPPDATA%\GazChess\updates`. Linux uses `$XDG_DATA_HOME/gazchess/updates` or `~/.local/share/gazchess/updates`. Portable uses `data/updates` beside the program. Before exit, the client rechecks the target and requires a verified package of the running version for rollback. The first update normally downloads both. Installation stops if the current release or a required asset is unavailable.
+
+| Current installation and target | After confirmation |
 | --- | --- |
-| Standard → Stable, Windows x64 | Открывается проверенный MSI в Windows Installer. Завершите установку для своего пользователя. |
-| Standard → Stable, Linux x86_64 | Проверенный DEB открывается с помощью `/usr/bin/xdg-open`. Понадобится системный обработчик пакетов и право установки. |
-| Standard → Nightly | Новый архив распаковывается в отдельной папке `updates/GazChess-nightly-…` и запускается с тем же профилем. Для повторного запуска используйте программу из этой папки. Системная установка и ярлыки Standard остаются на месте. |
-| Nightly → Stable с обычным профилем | Открывается системный пакет Stable. |
-| Nightly → Nightly | Обновляются файлы распакованного приложения. |
-| Portable → любой канал | Обновляются файлы приложения на месте. Папка `data/` сохраняется даже при переходе на Nightly. |
+| Standard → Stable, Windows x64 | Windows Installer opens the verified MSI. Complete the per-user installation. |
+| Standard → Stable, Linux x86_64 | `/usr/bin/xdg-open` opens the verified DEB. A package handler and installation privileges are required. |
+| Standard → Nightly | Extract and launch under `updates/GazChess-nightly-…` with the same profile. Relaunch from that directory. Standard and its shortcuts remain intact. |
+| Nightly → Stable with regular profile | Open the Stable system package. |
+| Nightly → Nightly | Replace the extracted program files. |
+| Portable → either channel | Replace files in place and preserve `data/`, including on a switch to Nightly. |
 
-Перед заменой ZIP или tar.gz распаковывается в отдельной временной папке. Разрешены только пути поставки внутри `GazChess/`. Ссылки, выход из каталога, специальные файлы, дубликаты с разным регистром, содержимое `data/` и неожиданные корневые файлы приводят к отказу. Новый бинарник проверяет канал, версию и тип размещения командой `--check-edition` в отдельном временном профиле. До этого шага требуется явное подтверждение пользователя. После остановки GPUI клиент проверяет пакет и подготовленные файлы ещё раз. Замена выполняется под блокировкой единственного экземпляра. Успешно заменённая архивная сборка запускается после снятия блокировки.
+Extract ZIP or tar.gz into a separate temporary directory. Accept only distribution paths under `GazChess/`. Reject links, traversal, special files, case-insensitive duplicates, content in `data/` and unexpected top-level files. After explicit confirmation, run the new binary with `--check-edition` in a temporary profile to check channel, version and installation type. After GPUI stops, recheck both the package and staged files. Replace files under the single-instance lock. Relaunch the updated archive build after releasing the lock.
 
-## Восстановление
+## Recovery
 
-При обнаруженной ошибке замены архивных файлов клиент возвращает уже перемещённые файлы в обратном порядке. Если восстановление тоже завершилось ошибкой, сохраните папку `.gazchess-backup-…` в каталоге программы и профиль. Восстановите программу из проверенного пакета. При прерывании питания во время замены файлов также может понадобиться ручное восстановление.
+If file replacement fails, undo completed moves in reverse order. If recovery fails too, preserve the `.gazchess-backup-…` directory and profile. Restore the application from a verified package. Power loss during replacement can require manual recovery.
 
-После запуска обновлённой версии Settings → Updates предлагает возврат к предыдущей. Сверьте номер версии и подтвердите возврат отдельной кнопкой. Используются сохранённая пара версий и пакеты с повторной проверкой полного SHA-256. Пока оба проверенных пакета на месте, повторное скачивание не требуется. Профиль, настройки и партии остаются текущими. Откат не восстанавливает старую копию пользовательских данных. Сохраните резервную копию профиля перед переходом на тестовую сборку.
+After launching the update, open Settings → Updates to return to the previous version. Verify the number and confirm rollback separately. The client reads the saved version pair and rechecks both full SHA-256 digests. Cached packages avoid another download. Rollback retains current settings and games. Back up your profile before trying a test build.
 
-Для Windows Standard установщик запрещает заменять более новый MSI старым напрямую. При возврате сохраните путь к проверенному MSI предыдущего выпуска из `updates/`. Закройте приложение, удалите новую версию через «Параметры → Приложения», затем откройте предыдущий MSI. Не удаляйте каталог профиля. На Linux разрешение понижения версии и результат установки определяет системный менеджер пакетов.
+Windows Standard blocks direct MSI downgrades. Record the path to the previous verified MSI under `updates/`, close GazChess, remove the newer version under Windows Settings → Apps and open the older MSI. Keep the profile directory. On Linux the system package manager controls downgrade permissions and installation results.
 
-## Ограничения и проверка
+## Limits and testing
 
-- Модель доверия опирается на HTTPS, официальный репозиторий GitHub, локальную установку и личный каталог данных. SHA-256 выявляет повреждение пакета. Подпись независимым ключом издателя пока не применяется. Защита при компрометации учётной записи издателя или возможности изменять саму программу и локальные записи обновлений в эту модель не входит.
-- Клиент не выполняет скрытую установку, не запрашивает повышение прав и не обходит системный менеджер пакетов. Передача файла менеджеру ещё не подтверждает завершение установки. После перезапуска сверяйте версию в About. Сохраняйте оба пакета для отката, учитывайте место для распаковки и временной резервной копии.
-- Для локальной проверки используйте `cargo test --locked --manifest-path native/Cargo.toml -p gazchess --bin gazchess --release -- updates::`. Тесты работают на синтетических ответах, архивах и временных папках без запуска установщика. В режиме `--smoke` изолированный профиль открывает панель обновлений. Транспорт возвращает ошибку сети до HTTP-запроса, сценарий проверяет состояние обоих каналов и трёх переключателей. Полный сценарий системной установки и понижения версии проверяется на отдельной чистой машине или в виртуальной машине.
+- Trust depends on HTTPS, the official GitHub repository, the local installation and private data directory. SHA-256 detects corruption. There is no independent publisher signature. A compromised publisher account or local modification of the executable and update records falls outside this model.
+- The client never installs silently, requests elevation or bypasses the package manager. Verify the version in About after restarting. Opening an installer alone does not establish success. Keep both packages for rollback and allow space for extraction and temporary backups.
+- Run `cargo test --locked --manifest-path native/Cargo.toml -p gazchess --bin gazchess --release -- updates::`. These tests use synthetic responses, archives and temporary folders without invoking installers. In `--smoke`, an isolated profile opens Updates and simulates a network error before HTTP. Verify both channels and all three switches. Test actual installation and downgrade on a separate clean machine or VM.

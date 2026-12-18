@@ -1,41 +1,41 @@
-# Загрузки в начале каждого GitHub Release
+# Downloads at the top of every GitHub release
 
-Этот макет используется [генератором](../native/release/notes.py) в [процессе публикации](releasing.md). Существующий [v0.2.1](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/tag/v0.2.1) остаётся без изменений.
+The [generator](../native/release/notes.py) uses this structure during [publication](releasing.md). Keep [v0.2.1](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/tag/v0.2.1) unchanged.
 
-## Как выглядит начало выпуска
+## Release opening
 
-Ниже — образец структуры. В опубликованной таблице каждое доступное действие ведёт прямо к соответствующему файлу. До таблицы допустимы только название и версия, которые добавляет GitHub.
+Only GitHub’s title and version precede the table. Every available action links directly to the corresponding file.
 
-> ## Скачать GazChess
+> ## Download GazChess
 >
-> | Издание | Windows x64 | Linux x86_64 |
+> | Edition | Windows x64 | Linux x86_64 |
 > | --- | --- | --- |
-> | **Standard** · рекомендуем | **Скачать установщик** | **Скачать пакет** |
-> | **Portable** · данные рядом с программой | Скачать ZIP | Скачать tar.gz |
-> | **Nightly** · тестовая сборка | Скачать ZIP | Скачать tar.gz |
+> | **Standard** · recommended | **Download installer** | **Download package** |
+> | **Portable** · local data folder | Download ZIP | Download tar.gz |
+> | **Nightly** · test build | Download ZIP | Download tar.gz |
 >
-> Контрольные суммы Stable · Контрольные суммы Nightly
+> Stable checksums · Nightly checksums
 >
 > ## Changelog
 >
-> Изменения этой версии, особенности установки и известные ограничения.
+> Changes, installation notes and known limitations.
 
-## Что именно скачивается
+## Editions and channels
 
-- **Standard** — обычная установка. Windows получает установщик, Linux — нативный дистрибутив с обычными путями данных. Сразу доступны Stockfish и Vision. Рекомендуемый путь для первого запуска.
-- **Portable** — те же возможности. Папка `data/` рядом с программой, отдельные настройки и данные. При переносе папки на совместимую машину пользователь сохраняет конфигурацию.
-- **Nightly** — сборка проверенного коммита `main` с указанием короткого хеша и даты. Распространяется как тестовая. Не заменяет Stable в ссылке `/releases/latest`. Предлагать автоматические обновления этого канала только выбравшим Nightly.
+- **Standard** uses the Windows installer or native Linux package and normal profile paths. Stockfish and Vision are ready on first launch. Recommend this edition to new users.
+- **Portable** provides the same features with independent settings and data in `data/` beside the executable. Moving the entire directory preserves configuration on a compatible machine.
+- **Nightly** is a tested commit from `main`, identified by date and short SHA. Mark it as a prerelease, leave Stable at `/releases/latest` and offer Nightly updates only to users who selected that channel.
 
-В интерфейсе обновлений всего два канала, Stable и Nightly. Portable определяет размещение данных. Пользователь Portable сохраняет это свойство при обновлении. Платформы — Windows x64 и Linux x86_64.
+Stable and Nightly are the two channels. Portable determines storage layout and stays portable across updates. Target Windows x64 and Linux x86_64.
 
-## Шаблон Markdown для генерации
+## Markdown template
 
 ```markdown
-## Скачать GazChess
+## Download GazChess
 
-| Издание | Windows x64 | Linux x86_64 |
+| Edition | Windows x64 | Linux x86_64 |
 | --- | --- | --- |
-| **Standard** · {{stable_version}} | **[Установщик]({{windows_standard}})** | **[Пакет]({{linux_standard}})** |
+| **Standard** · {{stable_version}} | **[Installer]({{windows_standard}})** | **[Package]({{linux_standard}})** |
 | **Portable** · {{stable_version}} | [ZIP]({{windows_portable}}) | [tar.gz]({{linux_portable}}) |
 | **Nightly** · {{nightly_build}} | [ZIP]({{windows_nightly}}) | [tar.gz]({{linux_nightly}}) |
 
@@ -46,23 +46,23 @@
 {{changes}}
 ```
 
-Использовать обычный Markdown GitHub Releases. Пользователь видит ссылки без дополнительных скриптов или внешних виджетов.
+Use ordinary GitHub Releases Markdown. Links must work without scripts or third-party widgets. This English example illustrates the layout. The generator controls the exact labels on published releases.
 
-## Контракт публикации для CI
+## CI requirements
 
-1. Строить блок из проверенных вложений релиза. Явно сопоставить издание, ОС, архитектуру, версию, имя файла, SHA-256 и прямой URL актива. Не брать временные адреса загрузки CI, ссылки на исходники или адрес одного архива для двух разных режимов.
-2. Для Stable использовать Standard и Portable **текущего тега** и указать версию доступного Nightly. Для Nightly использовать Nightly **текущего коммита** и последнюю опубликованную стабильную пару с её явной версией. Не выдавать Nightly за бинарник стабильного тега.
-3. Подготовить черновик, загрузить проверенные архивы и суммы, получить их фактические адреса. Отрисовать таблицу, затем Changelog, затем инструкцию и ограничения. Получить заметки из истории изменений и подготовленного текста релиза. Исключить дублирование заголовков и старого блока загрузок.
-4. Отсутствие обязательного файла публикуемого выпуска останавливает публикацию. Если второй канал ещё не выпускался или для него нет нужного файла, в соответствующей ячейке показать «Пока недоступно» без ссылки. Для старого Stable без разделения изданий дать отдельную ссылку на его страницу с номером версии.
-5. Опубликовать только после проверки. Проверить публичные загрузки и сверить суммы. Повторный запуск для одного коммита должен давать ровно один блок. Не переписывать исторические стабильные релизы при выходе Nightly.
+1. Map each verified attachment to edition, OS, architecture, version, filename, SHA-256 and permanent asset URL. Exclude temporary CI links and source archives. Never reuse one binary for two editions.
+2. Stable links to Standard and Portable from the current tag and identifies the available Nightly version. Nightly links to its own commit and the latest published Stable pair with its exact version. Keep channel identities explicit.
+3. Create a draft, upload verified packages and checksums and resolve asset URLs. Render downloads, changelog, instructions and limitations in order. Combine generated history and prepared text. Remove duplicate headings and stale download blocks.
+4. Missing required assets stop publication. If the other channel lacks a file, display “Not yet available” without a link. For legacy Stable releases without editions, link separately to the versioned release page.
+5. Publish only after validation. Download public assets and verify digests. Reruns must produce exactly one table. Never rewrite historical Stable releases when publishing Nightly.
 
-## Проверка на тестовых данных
+## Test fixtures
 
-| Случай | Ожидаемое поведение |
+| Case | Expected result |
 | --- | --- |
-| Оба канала доступны | Шесть верных ссылок, версии и подходящие контрольные суммы. Все загрузки выше Changelog |
-| Первый Stable, Nightly ещё нет | Четыре прямые ссылки. В строке Nightly показана доступность без фиктивных адресов |
-| Первый Nightly при старом Stable | Обе сборки Nightly доступны, есть ссылка на предыдущее стабильное издание |
-| Результат Linux отсутствует или SHA-256 неверна | Публикация текущего выпуска не выполняется |
-| Перезапуск после сбоя загрузки | Черновик дополнен без повторов и необработанных переменных |
-| Старый стабильный тег | Скачиваются файлы этого тега. Более новая версия не подставляется вместо них |
+| Both channels available | Six correct links with matching versions and checksums above the changelog |
+| First Stable without Nightly | Four direct links and an unavailable Nightly row |
+| First Nightly with legacy Stable | Both Nightly packages and a link to the earlier Stable page |
+| Missing Linux output or bad digest | Block the current release |
+| Retry after upload failure | Complete the draft without duplicates or unresolved variables |
+| Historical Stable tag | Download that tag’s files without substituting a newer release |

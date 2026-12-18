@@ -1,30 +1,30 @@
-### Что нового в GazChess 1.0.0
+### What’s new in GazChess 1.0.0
 
-- **Библиотека и разбор.** Открой PGN через `Ctrl+O`, выбери партии и сохрани варианты с комментариями. На графике разбора выбери ошибку, чтобы переиграть позицию в Академии или добавить её в личные задачи.
-- **Академия.** Восемь режимов для игры с движком и вдвоём, свободного анализа, расстановки фигур, изучения дебютов и эндшпилей, решения задач и повтора партий.
-- **Виджет.** Семь компоновок, вкладки и палитра команд по `Ctrl+Shift+P`. В настройках можно выбрать один из шести языков, переназначить клавиши, изменить одну из девяти тем или создать свою.
-- **Движки.** У анализа, тренировок и разбора партий отдельные профили. Встроенный тест сравнивает движки на одном наборе позиций.
-- **Распознавание.** Выбери монитор, область или окно. Для разового разбора можно открыть картинку или локальную видеозапись и проверить спорные позиции перед экспортом PGN.
+- **Library and review.** Open a PGN with `Ctrl+O`, select games and save variations with comments. Pick a mistake on the review chart to replay it in the Academy or save a personal puzzle.
+- **Academy.** Eight modes cover engine play, two players, free analysis, position editing, openings, endgames, puzzles and game replay.
+- **Widget.** Choose from seven layouts, use tabs and open the command palette with `Ctrl+Shift+P`. Choose one of six languages, rebind shortcuts and customize any of nine themes or make your own.
+- **Engines.** Use independent profiles for analysis, training and review. The built-in benchmark compares engines on the same positions.
+- **Recognition.** Select a display, region or window. For a one-off review, open an image or local recording and verify uncertain positions before exporting PGN.
 
-### Установка
+### Installation
 
-**Standard** сохраняет настройки в профиле пользователя. В Windows 11 x64 открой MSI. В Ubuntu 24.04 установи DEB и запусти GazChess из меню приложений.
+**Standard** saves preferences in your user profile. On Windows 11 x64, run the MSI. On Ubuntu 24.04, install the DEB and open GazChess from the applications menu.
 
-**Portable** распакуй целиком в доступный для записи каталог. Настройки и библиотека хранятся в папке `data` рядом с программой. Для Windows запусти `GazChess\GazChess.exe`, для Linux — `./GazChess/gazchess`.
+**Portable** needs a complete extraction to a writable folder. Settings and games live in `data` beside the program. Run `GazChess\GazChess.exe` on Windows or `./GazChess/gazchess` on Linux.
 
-**Nightly** — тестовая сборка с датой и коротким SHA. Распакуй её в отдельную папку и запусти так же, как Portable. Nightly использует тот же профиль, что и Standard. Перед первым запуском можно экспортировать настройки в TOML.
+**Nightly** identifies test builds by date and short commit SHA. Extract to a separate folder and launch as for Portable. Nightly shares the Standard profile. Export settings to TOML before trying it.
 
-Проверь SHA-256 по файлу своего канала. В каждом пакете есть Stockfish и локальное распознавание доски. Для анализа интернет не нужен.
+Check the SHA-256 digest against your channel’s checksum file. All packages include Stockfish and local board recognition. Analysis works offline.
 
-### Первые шаги
+### First steps
 
-Выбери язык и тему в мастере или пропусти его. Для локальной тренировки нажми на робота, выбери «За двоих» и сделай несколько ходов. Размести виджет рядом с доской. Нажми **G** для запуска сессии, проверь очередь хода и ориентацию. **R** повторяет поиск, **G** останавливает захват.
+Choose a language and theme or skip setup. Click the robot, select **Two players** and play a few moves. Place the widget beside the board. Press **G** to start a session, then check the turn and orientation. **R** searches again and **G** stops capture.
 
-Настройки открываются шестерёнкой или `Ctrl+,`. В разделе «Общие» можно повторить тур. В разделе обновлений выбери Stable или Nightly. Автоматическая проверка по умолчанию выключена.
+Open Settings with the gear or `Ctrl+,`. Replay the tour in General. Choose Stable or Nightly in Updates. Automatic checks start disabled.
 
-### Ограничения
+### Limitations
 
-- Windows EXE без подписи издателя. При ошибке VCRUNTIME или MSVCP установи [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe).
-- Для захвата в Linux нужен сеанс X11. Под Wayland доступен ручной разбор через XWayland. Для звука в переносимой сборке потребуется совместимый с PulseAudio сервис и libpulse0.
-- Проценты отражают прогноз движка. По картинке не всегда удаётся определить всю историю и точную очередь хода. Используй приложение для разбора и локальных тренировок.
-- При локальной проверке первый запуск нового EXE занял 1,67 с. Установщик MSI проверен распаковкой, установка на чистой Windows отдельно не проверялась. [Результаты и условия испытаний](https://github.com/Gazyava-Technologies-LTD/gazchess/blob/main/docs/STABLE.md).
+- The Windows executable is unsigned. For VCRUNTIME or MSVCP errors, install the [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe).
+- Linux live capture needs X11. Under Wayland, manual analysis works through XWayland. Portable audio needs libpulse0 and a PulseAudio-compatible service.
+- Percentages are engine forecasts. An image may leave game history and the turn ambiguous. Use GazChess for review and local practice.
+- A fresh EXE took 1.67 seconds to launch in [local tests](https://github.com/Gazyava-Technologies-LTD/gazchess/blob/main/docs/STABLE.md). The published [MSI and DEB installation checks](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/runs/50236300211) passed on Windows Server 2025 and Ubuntu 24.04.
