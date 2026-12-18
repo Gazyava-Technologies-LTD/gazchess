@@ -134,6 +134,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python native/provision-unix.py
+          # Exercise Vision installation, repair and rollback with the pinned archive.
+          ort_archives=("$GITHUB_WORKSPACE"/native/target/downloads/onnxruntime-linux-x64-*.tgz)
+          [[ ${#ort_archives[@]} == 1 && -s "${ort_archives[0]}" ]]
+          echo "GAZCHESS_TEST_ORT_TGZ=${ort_archives[0]}" >> "$GITHUB_ENV"
           cargo build --release --locked --manifest-path native/Cargo.toml
       - name: Lint
         run: cargo clippy --manifest-path native/Cargo.toml --locked --workspace --all-targets --release -- -D warnings
