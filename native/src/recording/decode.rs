@@ -728,6 +728,14 @@ mod tests {
         let pid_file = dir.path().join("pid");
         let progress = Progress::default();
         let process = spawn_decoder_tree(&pid_file, exit);
+        let startup = Instant::now();
+        while !pid_file.exists() {
+            assert!(
+                startup.elapsed() < Duration::from_secs(15),
+                "decoder fixture did not create its PID file within 15 seconds"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
         let start = Instant::now();
         let mut frames = 0;
         let result = read_process(process, &progress, timeout, &mut |ms, image| {
