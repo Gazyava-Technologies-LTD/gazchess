@@ -1,56 +1,56 @@
-# Вкладки, библиотека и разбор партий
+# Tabs, library and game analysis
 
-**В v0.2.1** [игровая модель](../native/crates/game/src/lib.rs) хранит линейную историю в памяти и умеет отменять ход. Можно скопировать и загрузить FEN. Загрузка другой позиции и ручная смена очереди хода начинают новую историю. Виджет показывает оценку, глубину, рекомендуемый ход и прогноз текущей позиции. Базы партий, вкладок, PGN и отчёта Game Review в этой версии нет.
+In **v0.2.1**, the [game model](../native/crates/game/src/lib.rs) keeps a linear history in memory and supports undo. Copy or load FEN. Loading another position or manually switching sides resets history. The widget shows evaluation, depth, recommended move and predicted continuation. This version predates the game database, tabs, PGN and Game Review.
 
-## Работа со сборкой 0.9.0
+## Using build 0.9.0
 
-Открой окно кнопкой с книгами слева от шестерёнки или через **Ctrl+L**. **Ctrl+S** сохраняет дерево активной вкладки, включая невыбранные варианты. В тренажёре команда сохраняет текущую партию, а в Replay — загруженную запись. При активном захвате сначала останови сеанс. Для неподтверждённой начальной позиции появится FEN с просьбой проверить очередь и рокировку. Если права неверны, отмени сохранение и открой исправленную позицию в редакторе.
+Click the books beside the settings gear or press **Ctrl+L**. **Ctrl+S** saves the active tab's entire tree, including unselected variations. In training it saves the current game, and in Replay the loaded recording. Stop any active capture session first. For an unconfirmed start, check the displayed FEN for side to move and castling rights. If incorrect, cancel saving and open the corrected position in the editor.
 
-- **Ctrl+O** открывает файл PGN. Сверь список, убери лишние отметки и подтверди импорт. Отмена записи откатывает добавление всей выбранной группы. Для фильтра по игроку или дебюту нажми **Ctrl+F**, введи текст и нажми **Enter**.
-- В открытой партии переходи по полуходам стрелками. У строки с вариантами выбери ответвление или сыграй другой ход на доске. При необходимости сделай выбранный путь главным. Комментарий и оценки ходов вроде `!?` привязаны к узлу. **Ctrl+Z** и **Ctrl+Y** отменяют и повторяют правки документа. При длинной записи список разбит на страницы по 36 позиций.
-- Во вкладке организации правь имена, дату, дебют и ECO. Теги, коллекции и избранное сохраняются сразу. Для экспорта PGN сначала сохрани правки дерева. Перенос в Studio открывает ещё одну вкладку с текущей позицией. При конфликте двух редакторов можно сохранить изменённую партию отдельной копией.
-- Для [разбора](REVIEW.md) сначала сохрани дерево, затем выбери нужную линию. После остановки частичный отчёт можно продолжить с тем же профилем. Повторное открытие показывает последний подходящий отчёт. Для личной задачи сохраняется до пяти проверенных полуходов. Единственность решения не проверяется. Личные задачи учитываются в серии попыток, без пересчёта рейтинга.
-- Автосохранение по умолчанию выключено. Переключатель меняет `[library].autosave` в `settings.toml`. После включения сохраняются изменённые вкладки ручного анализа, в том числе неактивные. Игру из тренажёра и фрагменты Vision сохраняй по команде. Данные расположены в `games/library.sqlite3` внутри каталога данных профиля. Перед ручным копированием базы закрой приложение.
+- **Ctrl+O** opens PGN. Review the list, deselect unwanted games and confirm. Canceling the write rolls back the entire selection. To filter by player or opening, press **Ctrl+F**, type and press **Enter**.
+- Navigate by ply with the arrow keys. Select a branch or play an alternative on the board. Promote the selected line if needed. Comments and annotations like `!?` belong to nodes. **Ctrl+Z** and **Ctrl+Y** undo and redo document edits. Long games show 36 positions per page.
+- Edit names, date, opening and ECO on the organization tab. Tags, collections and favorites save immediately. Save tree edits before PGN export. Sending to Studio opens the current position in another tab. Resolve conflicting edits by saving a separate copy.
+- For [review](REVIEW.md), save the tree and select a line. Resume a partial report with the same profile. Reopening shows the latest matching report. Personal puzzles store up to five verified plies without checking solution uniqueness. Attempts count toward streaks and leave ratings unchanged.
+- Autosave defaults to off. The switch controls `[library].autosave` in `settings.toml`. Once enabled, it saves modified manual analysis tabs, including inactive ones. Save training games and Vision fragments explicitly. Close the app before copying `games/library.sqlite3` from the profile data directory.
 
-## Вкладки и график · v0.7.0
+## Tabs and chart · v0.7.0
 
-- В Wide и Studio каждая вкладка владеет своей позицией, деревом ходов, выбранным продолжением, историей действий, движком и параметрами анализа. Новая вкладка не изменяет текущую. При переходе в узкий виджет показывать активную партию и сохранять остальные в памяти.
-- По умолчанию останавливать анализ неактивных вкладок. Результат поиска относится только к вкладке, позиции и запросу, которые его породили. При закрытии отменять её запросы. Не терять несохранённые изменения без решения пользователя.
-- Поддержать создание, переключение и закрытие вкладок, отмену и повтор действий, переход на полуход назад и вперёд, в начало и конец линии. Команды доступны из [палитры и сочетаний клавиш](SETTINGS.md). Продолжение из середины партии создаёт вариант и сохраняет исходную линию.
-- График в Studio и конструкторе виджета показывает оценку с точки зрения белых по полуходам текущей линии. Мат отмечается отдельно. При отсутствии оценки оставить пробел. Доступны масштабирование, переход к позиции по клику, экспорт PNG и SVG. После анализа партии отмечать ошибки и матовые варианты.
+- In Wide and Studio, each tab owns its position, move tree, selected continuation, action history, engine and analysis settings. Opening a tab leaves existing games intact. The narrow widget shows the active game and keeps others in memory.
+- Pause inactive analysis by default. Bind results to the originating tab, position and request. Cancel requests on close and ask before discarding unsaved changes.
+- Support creating, switching and closing tabs, undo, redo, stepping by ply and jumping to line endpoints through the [palette and shortcuts](SETTINGS.md). Playing from midgame creates a variation and preserves the original line.
+- Studio and the widget builder plot evaluation by ply from White's perspective. Mark mate separately and leave gaps for missing scores. Support zoom, click navigation and PNG/SVG export. Mark errors and mating lines after analysis.
 
-## Хранение · v0.9.0
+## Storage · v0.9.0
 
-Локальная SQLite-база в `games/` выбранного [каталога данных](SETTINGS.md). Пользователь работает без учётной записи и сети. Сохранение партии выполняется по команде. Автосохранение истории включается отдельно. Снимки экрана и видео не входят в базу. Отмена импорта или сбой записи не должны оставлять неполную партию.
+Use local SQLite in `games/` under the selected [data directory](SETTINGS.md). Work offline without an account. Save on request and enable history autosave separately. Keep screenshots and video outside the database. Prevent partial games on cancellation or write failure.
 
-| Данные | Что сохранять |
+| Data | Fields |
 |---|---|
-| Партия | Идентификатор, источник, заголовки PGN, имена игроков, дату, результат, исходный FEN, контроль времени, дебют и ECO при наличии. |
-| Дерево | Родительский узел, ход, порядок вариантов с указанием основной линии, комментарии, аннотации и доступные отметки времени. Не отождествлять два узла с одинаковой расстановкой, достигнутой разными путями. |
-| Анализ | Связь с узлом, движок, версия, профиль и лимиты, оценка или мат, глубина, WDL при наличии, варианты, версия методики Review. Отделять данные от локализованного текста. |
-| Организация | Избранное, теги, коллекции, последнее открытие, источник и статус удаления. |
+| Game | ID, source, PGN headers, players, date, result, initial FEN, time control, opening and ECO when known. |
+| Tree | Parent, move, ordered variations, main line, comments, annotations and available timestamps. Preserve distinct paths to identical positions. |
+| Analysis | Node, engine, version, profile, limits, score or mate, depth, optional WDL, variations and Review method version. Keep localized text separate. |
+| Organization | Favorites, tags, collections, last opened, source and deletion status. |
 
-**Library** содержит All Games, Favorites, Recent, Training, Imported, Collections и Trash. Искать по игроку, дебюту и датам, фильтровать по тегам. Перемещение в корзину обратимо. Подтверждать окончательное удаление. Одна партия может состоять в нескольких коллекциях без копирования ходов. Перед миграцией сохранять возможность восстановления базы. Длительные запросы и импорт выполнять вне потока интерфейса.
+**Library** includes All Games, Favorites, Recent, Training, Imported, Collections and Trash. Search by player, opening and date. Filter by tag. Support restoration and confirm permanent deletion. Share games across collections without duplicating moves. Preserve database recovery before migration. Run imports and long queries off the UI thread.
 
-### Обмен
+### Data exchange
 
-1. Принимать файлы PGN с одной и несколькими партиями. Перед сохранением показывать список, дубликаты и ошибки с номером партии и проблемным ходом. Выбранные корректные партии можно импортировать отдельно.
-2. При экспорте PGN сохранять заголовки, результат, основную линию, вложенные варианты, комментарии и аннотации. Для произвольного старта передавать `SetUp` и `FEN`. Ходы в PGN записывать в стандартной SAN независимо от языка интерфейса.
-3. Копировать текущую позицию в FEN и открывать FEN в чистом анализе. FEN описывает одну позицию. Для повторений и разбора последовательности сохранять историю.
-4. Из [Vision](VISION.md) принимать только подтверждённые фрагменты. При подключении в середине партии сохранять согласованную начальную позицию. До экспорта предложить проверить неизвестные права и очередь хода. Не додумывать начало, пропущенные ходы и результат.
+1. Accept single and multi-game PGN files. Preview games, duplicates and errors with game number and offending move. Allow selective import of valid games.
+2. Export headers, result, main line, nested variations, comments and annotations. Include `SetUp` and `FEN` for custom starts. Always use standard SAN in PGN.
+3. Copy the current FEN or open it in fresh analysis. FEN describes one position. Preserve history for repetition checks and sequence analysis.
+4. Accept only confirmed [Vision](VISION.md) fragments. When joining midgame, save the agreed start. Verify unknown rights and side to move before export. Never infer earlier moves, gaps or results.
 
 ## Game Review · v0.9.0
 
-После партии или импорта кнопка **Analyze Game** запускает локальный разбор выбранной линии с [движком и профилем анализа](ENGINE-MANAGER.md). Показывать прогресс и отмену. Незавершённый отчёт помечать как частичный. Повторный запуск с другими параметрами не смешивает измерения.
+After play or import, **Analyze Game** runs locally on the selected line using the [engine and profile](ENGINE-MANAGER.md). Show progress, allow cancellation and mark incomplete reports as partial. Keep measurements separate across settings.
 
-1. На каждом полуходе сравнить выбор игрока с лучшим вариантом при сопоставимом бюджете анализа. Обе оценки привести к стороне, которая делала ход. Перевес белых на графике и качество хода чёрных имеют разные точки отсчёта.
-2. Для каждой стороны показать точность, число оценённых ходов и разбивку на Best, Excellent, Good, Inaccuracy, Mistake, Blunder. По клику открыть исходную позицию, сыгранную и альтернативную линии, изменение оценки и объяснение категории.
-3. До выпуска опубликовать формулу точности, пороги категорий, обработку мата, единственного допустимого хода и отсутствующих оценок. Версионировать методику. Значения из макетов не являются эталоном. Когда данных недостаточно, показать причину вместо процента.
-4. **Review mistakes** перемещает по ошибкам и позволяет переиграть позицию в [тренажёре](TRAINING.md), сохранив оригинал. Для личного набора задач сохранять проверенную позицию, решение и связь с партией.
+1. Compare each played move with the best line at a similar search budget. Normalize both scores to the mover's perspective. The chart uses White's perspective even when judging Black's moves.
+2. For each side, show accuracy, scored move count and totals for Best, Excellent, Good, Inaccuracy, Mistake and Blunder. Click to inspect the preceding position, played and alternative lines, evaluation change and rationale.
+3. Publish and version the accuracy formula, thresholds and handling of mate, forced moves and missing scores before release. Mockup values are illustrative. Explain insufficient data instead of reporting a percentage.
+4. **Review mistakes** steps through errors and allows replay in [training](TRAINING.md) while preserving the original. Personal puzzles retain the verified position, solution and game link.
 
-## Приёмка
+## Acceptance
 
-- Переключить две вкладки с разными движками во время расчёта. Ни один запоздалый результат не попадает в чужую вкладку. Редактирование варианта не изменяет соседние ветви.
-- Проверить цикл «PGN → база → PGN → база» на вложенных вариантах, Unicode-комментариях, нестандартном старте, превращении в коня, рокировке и незавершённой партии. Сравнить смысл дерева и метаданных. Проверить отмену и частично повреждённый файл.
-- Перезапустить приложение с включённым и выключенным автосохранением. Проверить поиск, восстановление из корзины и открытие ранее сохранённого отчёта без сети.
-- По фиксированным ответам движка проверить обе стороны, мат, отсутствие оценки и граничные значения категорий. Сумма категорий равна числу оценённых ходов. Клик по точке графика открывает соответствующий узел, экспорт сохраняет выбранную линию.
+- Switch between two calculating tabs with different engines. Check late results stay isolated and variation edits leave siblings intact.
+- Round-trip PGN → database → PGN → database with nested variations, Unicode comments, custom starts, knight promotion, castling and unfinished games. Compare tree semantics and metadata. Test cancellation and partial corruption.
+- Restart with autosave on and off. Test search, trash recovery and reopening saved reports offline.
+- Use fixed engine responses for both sides, mate, missing scores and category boundaries. Category totals must equal scored moves. Chart clicks open the correct node and export preserves the selected line.
