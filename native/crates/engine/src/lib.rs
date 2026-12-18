@@ -7,7 +7,7 @@ mod uci;
 
 pub use benchmark::{Benchmark, Measurement, POSITIONS, REPEATS, Report, SUITE};
 pub use options::{Capabilities, Config, Strength, UciOption};
-pub use uci::{bundled_path, probe, probe_verified};
+pub use uci::{bundled_path, probe, probe_cancellable, probe_verified};
 
 #[cfg(test)]
 mod tests;

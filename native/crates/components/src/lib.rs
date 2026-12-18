@@ -159,21 +159,33 @@ pub fn install(
     mut progress: impl FnMut(Progress),
 ) -> Result<Installed, Error> {
     let pkg = package(id).ok_or(Error::Unknown)?;
-    let mut worker = Worker {
-        cancel,
-        progress: &mut progress,
-    };
-    stage(root, pkg, source, &mut worker, |path| probe(pkg, path))
+    install_package(root, pkg, source, cancel, &mut progress)
 }
 
-fn probe(pkg: &Package, path: &Path) -> Result<(), Error> {
+fn install_package(
+    root: &Path,
+    pkg: &Package,
+    source: Source<'_>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Installed, Error> {
+    let mut worker = Worker { cancel, progress };
+    stage(root, pkg, source, &mut worker, |path| {
+        probe(pkg, path, cancel)
+    })
+}
+
+fn probe(pkg: &Package, path: &Path, cancel: &AtomicBool) -> Result<(), Error> {
     let exe = pkg
         .payload()
         .find(|f| f.name == pkg.entry)
         .ok_or(Error::Integrity)?;
-    gazchess_engine::probe_verified(path, exe.sha256)
-        .map(|_| ())
-        .map_err(|_| Error::Probe)
+    let cancelled = || cancel.load(Ordering::Acquire);
+    let result = gazchess_engine::probe_cancellable(path, Some(exe.sha256), &cancelled);
+    if cancelled() {
+        return Err(Error::Cancelled);
+    }
+    result.map(|_| ()).map_err(|_| Error::Probe)
 }
 
 fn stage(

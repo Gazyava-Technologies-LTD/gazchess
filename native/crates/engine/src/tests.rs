@@ -7,7 +7,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -286,6 +290,74 @@ fn digest_mismatch_never_launches_the_process() {
 }
 
 #[test]
+fn verified_probe_cancels_and_reaps_during_either_handshake() {
+    let target = std::env::current_exe().unwrap();
+    let dir = tempfile::tempdir_in(target.parent().unwrap()).unwrap();
+    let source = dir.path().join("stall.rs");
+    let path = source.with_extension(std::env::consts::EXE_EXTENSION);
+    fs::write(
+        &source,
+        r#"
+use std::{io::{self, BufRead}, time::Duration};
+fn main() {
+    let stall = std::fs::read_to_string("stall-at").unwrap();
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        if line == stall {
+            std::fs::write("pid", std::process::id().to_string()).unwrap();
+            std::fs::write("stalled", []).unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+        }
+        if line == "uci" { println!("uciok"); }
+    }
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-C", "debuginfo=0"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let sha = digest(&path);
+    for command in ["uci", "isready"] {
+        fs::write(dir.path().join("stall-at"), command).unwrap();
+        let stalled = dir.path().join("stalled");
+        let stop = AtomicBool::new(false);
+        let (tx, rx) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                tx.send(crate::probe_cancellable(&path, Some(&sha), &|| {
+                    stop.load(Ordering::Acquire)
+                }))
+                .unwrap();
+            });
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while !stalled.is_file() {
+                if let Ok(result) = rx.try_recv() {
+                    panic!("probe ended before {command}: {result:?}");
+                }
+                assert!(Instant::now() < deadline, "probe never reached {command}");
+                thread::sleep(Duration::from_millis(10));
+            }
+            stop.store(true, Ordering::Release);
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(3))
+                    .unwrap()
+                    .unwrap_err(),
+                "UCI cancelled"
+            );
+        });
+        wait_for_exit(dir.path());
+        fs::remove_file(stalled).unwrap();
+    }
+}
+
+#[test]
 fn no_statistics_does_not_invent_scores() {
     let (dir, path) = fake("bare");
     let engine = Engine::configured(Config {
@@ -507,7 +579,7 @@ fn benchmark_cancels_and_reaps_even_without_a_reply() {
         5000,
     );
     let start = Instant::now();
-    while !dir.path().join("search-started").exists() {
+    while !dir.path().join("pid").exists() || !dir.path().join("search-started").exists() {
         if let Some(result) = benchmark.poll() {
             panic!("benchmark ended before reaching the search: {result:?}");
         }
