@@ -133,10 +133,13 @@ pub(crate) fn poll(w: &Window, cx: &mut App) {
                 acknowledge(cx);
                 true
             });
-            cx.observe_global_in::<preferences::Active>(w, |_, w, cx| {
-                theme::effects(w, &preferences::current(cx).appearance);
-                let size = size(px(584.), px(414.));
-                if w.viewport_size() != size {
+            let mut scale = preferences::current(cx).appearance.scale;
+            cx.observe_global_in::<preferences::Active>(w, move |_, w, cx| {
+                let appearance = &preferences::current(cx).appearance;
+                theme::effects(w, appearance);
+                if let Some(size) = resized_guide(&mut scale, appearance.scale)
+                    && w.viewport_size() != size
+                {
                     w.resize(size);
                     crate::platform::keep_visible(w);
                 }
@@ -155,6 +158,14 @@ pub(crate) fn poll(w: &Window, cx: &mut App) {
         cx.update(|cx| cx.global_mut::<State>().opening = false);
     })
     .detach();
+}
+
+fn resized_guide(previous: &mut u16, scale: u16) -> Option<Size<Pixels>> {
+    if std::mem::replace(previous, scale) == scale {
+        return None;
+    }
+    let factor = f32::from(scale) / 100.;
+    Some(size(gpui::px(584. * factor), gpui::px(414. * factor)))
 }
 
 struct Guide {
@@ -675,7 +686,18 @@ pub(crate) async fn smoke(page: Page, cx: &mut AsyncApp) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, VERSION, initial};
+    use super::{Page, VERSION, initial, resized_guide};
+
+    #[test]
+    fn only_a_scale_change_resizes_the_guide() {
+        let mut scale = 100;
+        assert_eq!(resized_guide(&mut scale, 100), None);
+        assert_eq!(
+            resized_guide(&mut scale, 150),
+            Some(gpui::size(gpui::px(876.), gpui::px(621.)))
+        );
+        assert_eq!(resized_guide(&mut scale, 150), None);
+    }
     #[test]
     fn whats_new_uses_localized_feature_names() {
         let _guard = crate::LOCALE_TEST.lock().unwrap();

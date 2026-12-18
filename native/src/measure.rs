@@ -18,7 +18,31 @@ enum Target {
 struct Probe {
     pending: Option<Target>,
     ready: Option<Instant>,
-    motion: Option<Vec<Instant>>,
+    motion: Option<Motion>,
+}
+
+struct Motion {
+    duration: Duration,
+    moves: Vec<Vec<Instant>>,
+}
+
+impl Motion {
+    fn new(enabled: bool, ms: u16) -> Option<Self> {
+        (enabled && ms > 0).then(|| Self {
+            duration: Duration::from_millis(u64::from(ms)),
+            moves: Vec::new(),
+        })
+    }
+
+    fn sample(&mut self, now: Instant) {
+        if let Some(frames) = self.moves.last_mut()
+            && frames
+                .first()
+                .is_none_or(|first| now - *first < self.duration)
+        {
+            frames.push(now);
+        }
+    }
 }
 impl Global for Probe {}
 pub(crate) fn install(cx: &mut App) {
@@ -47,9 +71,9 @@ pub(crate) fn widget(carbon: bool, w: &Window, cx: &mut App) {
         return;
     }
     let p = cx.global_mut::<Probe>();
-    if let Some(times) = &mut p.motion {
-        times.push(Instant::now());
-        w.request_animation_frame();
+    if let Some(motion) = &mut p.motion {
+        // The board itself requests frames while its move is animating.
+        motion.sample(Instant::now());
     }
     if matches!(p.pending, Some(Target::Widget)) || p.pending == Some(Target::Theme(carbon)) {
         acknowledge(w, cx);
@@ -103,16 +127,20 @@ fn idle(cores: u32) -> Option<Value> {
     )
 }
 
-fn motion(times: &[Instant]) -> Result<Value, String> {
-    if times.len() < 3 {
-        return Err("not enough frames".into());
+fn motion(moves: &[Vec<Instant>]) -> Option<Value> {
+    let mut intervals: Vec<f64> = moves
+        .iter()
+        .flat_map(|frames| frames.windows(2).map(|p| millis(p[1] - p[0])))
+        .collect();
+    if intervals.len() < 2 {
+        return None;
     }
-    let mut intervals: Vec<f64> = times.windows(2).map(|p| millis(p[1] - p[0])).collect();
     intervals.sort_by(f64::total_cmp);
     let n = intervals.len();
-    let span = millis(times[n] - times[0]);
-    Ok(
-        json!({"frames":times.len(),"elapsed_ms":span,"fps":n as f64*1000./span,
+    let span: f64 = intervals.iter().sum();
+    let frames: usize = moves.iter().map(Vec::len).sum();
+    Some(
+        json!({"frames":frames,"elapsed_ms":span,"fps":n as f64*1000./span,
         "median_ms":intervals[n/2],"p95_ms":intervals[(n*95/100).min(n-1)],"max_ms":intervals[n-1]}),
     )
 }
@@ -207,20 +235,35 @@ async fn measure(
     cx.background_executor()
         .timer(Duration::from_millis(200))
         .await;
-    cx.update(|cx| cx.global_mut::<Probe>().motion = Some(Vec::new()));
+    let animation = main
+        .read_with(cx, |v, _| {
+            Motion::new(v.prefs.appearance.animations, v.prefs.board.animation_ms)
+        })
+        .map_err(|e| e.to_string())?;
+    let duration = animation
+        .as_ref()
+        .map_or(Duration::ZERO, |motion| motion.duration);
+    cx.update(|cx| cx.global_mut::<Probe>().motion = animation);
     for mv in [
         "e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5c6", "d7c6",
     ] {
+        cx.update(|cx| {
+            if let Some(motion) = &mut cx.global_mut::<Probe>().motion {
+                motion.moves.push(Vec::new());
+            }
+        });
         crate::smoke::play(main, cx, mv)?;
         cx.background_executor()
-            .timer(Duration::from_millis(250))
+            .timer(duration + Duration::from_millis(250))
             .await;
     }
-    let frames = cx.update(|cx| cx.global_mut::<Probe>().motion.take().unwrap());
+    let animation = cx
+        .update(|cx| cx.global_mut::<Probe>().motion.take())
+        .and_then(|animation| motion(&animation.moves));
     Ok(
         json!({"version":env!("CARGO_PKG_VERSION"),"revision":env!("GAZCHESS_COMMIT"),"os":sysinfo::System::long_os_version(),
         "arch":std::env::consts::ARCH,"cpu":cpu,"logical_processors":cores,"gpu":gpu,"display_scale":dpi,"ui_scale":zoom,
-        "capture":false,"widget_ms_from_spawn":from_spawn,"widget_ms_from_main":ready,"settings_ms":settings,"theme_ms":themes,"animation":motion(&frames)?,"idle":baseline}),
+        "capture":false,"widget_ms_from_spawn":from_spawn,"widget_ms_from_main":ready,"settings_ms":settings,"theme_ms":themes,"animation":animation,"idle":baseline}),
     )
 }
 pub(crate) async fn run(main: View, start: Instant, full: bool, cx: &mut AsyncApp) {
@@ -243,11 +286,29 @@ mod tests {
     #[test]
     fn frame_distribution_uses_each_interval_once() {
         let now = Instant::now();
-        assert!(motion(&[now]).is_err());
+        assert!(motion(&[vec![now]]).is_none());
         let points = [0, 5, 20, 30].map(|n| now + Duration::from_millis(n));
-        let m = motion(&points).unwrap();
+        let m = motion(&[points.to_vec()]).unwrap();
         assert_eq!(m["fps"], 100.);
         assert_eq!(m["median_ms"], 10.);
         assert_eq!(m["max_ms"], 15.);
+    }
+
+    #[test]
+    fn motion_samples_exclude_idle_and_do_not_bridge_moves() {
+        let now = Instant::now();
+        let mut sample = Motion::new(true, 30).unwrap();
+        for start in [0, 280] {
+            sample.moves.push(Vec::new());
+            for frame in [0, 10, 20, 31, 100, 250] {
+                sample.sample(now + Duration::from_millis(start + frame));
+            }
+        }
+        let report = motion(&sample.moves).unwrap();
+        assert_eq!(report["frames"], 6);
+        assert_eq!(report["elapsed_ms"], 40.);
+        assert_eq!(report["p95_ms"], 10.);
+        assert!(Motion::new(false, 120).is_none());
+        assert!(Motion::new(true, 0).is_none());
     }
 }

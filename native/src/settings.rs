@@ -9,6 +9,7 @@ use crate::{
 use gazchess_i18n::{analysis_time, tr, tr_en};
 use gazchess_settings::{Preferences, Store};
 use gpui::{prelude::*, *};
+use std::{cell::Cell, rc::Rc};
 
 pub(crate) mod catalog;
 mod color;
@@ -198,6 +199,20 @@ enum Pending {
         key: String,
     },
 }
+#[derive(Debug, PartialEq, Eq)]
+enum RecordedKey {
+    Cancel,
+    Bind(String),
+    Invalid,
+}
+
+fn recorded_key(key: &Keystroke) -> RecordedKey {
+    if key.key == "escape" && !key.modifiers.modified() {
+        RecordedKey::Cancel
+    } else {
+        preferences::binding(key).map_or(RecordedKey::Invalid, RecordedKey::Bind)
+    }
+}
 fn reset(p: &mut Preferences, section: &str) {
     let d = Preferences::default();
     match section {
@@ -243,6 +258,9 @@ fn conflict(p: &Preferences, action: &str, key: &str) -> Option<String> {
 
 pub(crate) struct Settings {
     search: FocusHandle,
+    pane_focus: FocusHandle,
+    scroll: ScrollHandle,
+    scroll_page: Option<(&'static str, bool, bool, bool)>,
     cleanup: Option<bool>,
     section: &'static str,
     query: String,
@@ -291,6 +309,9 @@ impl Settings {
         .detach();
         Self {
             search,
+            pane_focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            scroll_page: None,
             section: "general",
             cleanup: None,
             query: String::new(),
@@ -454,25 +475,23 @@ impl Settings {
     }
 
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(action) = self.recording {
+            self.record_key(action, e, cx);
+        } else {
+            self.active_key(e, w, cx);
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn active_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.section == "appearance" && self.editor_key(e, w, cx) {
-            cx.stop_propagation();
             return;
         }
         let k = &e.keystroke;
         let key = k.key.as_str();
         let m = k.modifiers;
-        if let Some(action) = self.recording {
-            if !e.is_held {
-                if key == "escape" {
-                    self.recording = None;
-                    self.invalid = false;
-                } else if let Some(binding) = preferences::binding(k) {
-                    self.assign(action, binding, cx);
-                } else {
-                    self.invalid = true;
-                }
-            }
-        } else if key == "escape" && self.cleanup.is_some() {
+        if key == "escape" && self.cleanup.is_some() {
             self.cleanup = None;
             cx.notify();
         } else if key == "escape" && self.confirmation_action.is_some() {
@@ -484,6 +503,10 @@ impl Settings {
             } else {
                 w.focus_next(cx);
             }
+            if self.section == "appearance" {
+                self.edit_focused_color(w, cx);
+            }
+            w.dispatch_action(Box::new(RevealFocused), cx);
         } else if self.pending.is_some() || store(cx).preview().is_some() {
             if !e.is_held && key == "escape" {
                 self.act(Control::Cancel, w, cx);
@@ -530,10 +553,58 @@ impl Settings {
             );
             self.choose_match(cx);
         }
-        cx.stop_propagation();
-        cx.notify();
+    }
+
+    fn record_key(&mut self, action: &'static str, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        if !e.is_held {
+            match recorded_key(&e.keystroke) {
+                RecordedKey::Cancel => {
+                    self.recording = None;
+                    self.invalid = false;
+                }
+                RecordedKey::Bind(binding) => self.assign(action, binding, cx),
+                RecordedKey::Invalid => self.invalid = true,
+            }
+        }
     }
 }
+actions!(settings, [RevealFocused]);
+
+fn reveal_offset(viewport: Bounds<Pixels>, control: Bounds<Pixels>) -> Pixels {
+    if control.top() < viewport.top() || control.size.height > viewport.size.height {
+        viewport.top() - control.top()
+    } else {
+        (viewport.bottom() - control.bottom()).min(gpui::px(0.))
+    }
+}
+
+fn reveal_on_tab(control: Stateful<Div>, cx: &Context<Settings>) -> Stateful<Div> {
+    let geometry = Rc::new(Cell::new(None));
+    let measured = geometry.clone();
+    control
+        .child(
+            canvas(
+                move |bounds, _, _| measured.set(Some(bounds)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .on_action(cx.listener(move |s, _: &RevealFocused, w, cx| {
+            if s.pane_focus.contains_focused(w, cx)
+                && let Some(bounds) = geometry.get()
+            {
+                let delta = reveal_offset(s.scroll.bounds(), bounds);
+                if delta != gpui::px(0.) {
+                    let mut offset = s.scroll.offset();
+                    offset.y += delta;
+                    s.scroll.set_offset(offset);
+                    cx.notify();
+                }
+            }
+        }))
+}
+
 fn row() -> Div {
     div()
         .flex()
@@ -555,9 +626,26 @@ fn rule(t: Theme) -> Div {
     div().h(px(1.)).bg(rgb(t.rule)).flex_shrink_0()
 }
 
+fn button_id(action: Control, reset: bool) -> SharedString {
+    if reset {
+        format!("reset-{action:?}").into()
+    } else {
+        format!("{action:?}").into()
+    }
+}
+
 fn button(action: Control, active: bool, cx: &mut Context<Settings>) -> Stateful<Div> {
+    action_button(action, button_id(action, false), active, cx)
+}
+
+fn action_button(
+    action: Control,
+    id: SharedString,
+    active: bool,
+    cx: &mut Context<Settings>,
+) -> Stateful<Div> {
     let t = theme(cx);
-    row()
+    let control = row()
         .h(px(28.))
         .px(px(8.))
         .justify_center()
@@ -570,7 +658,7 @@ fn button(action: Control, active: bool, cx: &mut Context<Settings>) -> Stateful
             t.color(gazchess_palette::Role::Button)
         }))
         .border_color(rgb(if active { t.accent } else { t.rule }))
-        .id(SharedString::from(format!("{action:?}")))
+        .id(id)
         .focusable()
         .tab_stop(true)
         .cursor_pointer()
@@ -591,10 +679,11 @@ fn button(action: Control, active: bool, cx: &mut Context<Settings>) -> Stateful
                     s.act(action, w, cx);
                 }
             }
-        }))
+        }));
+    reveal_on_tab(control, cx)
 }
 fn reset_button(action: Control, cx: &mut Context<Settings>) -> Stateful<Div> {
-    button(action, false, cx)
+    action_button(action, button_id(action, true), false, cx)
         .text_size(px(11.5))
         .text_color(rgb(theme(cx).subtle))
         .child(label("setting_reset"))
@@ -805,7 +894,14 @@ impl Settings {
                                     )
                                     .child(reset_button(Control::Exclude(false), cx)),
                             )
-                            .child(small(t).child(label("capture_limits")));
+                            .child(small(t).child(label("capture_limits")))
+                            .when(crate::privacy::capture_failed(cx), |d| {
+                                d.child(
+                                    small(t)
+                                        .text_color(rgb(t.warning))
+                                        .child(label("capture_failed")),
+                                )
+                            });
                     }
                     #[cfg(target_os = "linux")]
                     {
@@ -945,6 +1041,7 @@ impl Render for Settings {
         crate::measure::settings(self.search.is_focused(w), w, cx);
         let catalog = cx.global_mut::<crate::theme_store::ThemeStore>();
         if let Some(theme) = catalog.preview.take() {
+            self.ticket += 1;
             self.colors = Some(color::ColorEditor::new(theme));
             self.saving = None;
         } else if !catalog.saving
@@ -1142,20 +1239,31 @@ impl Render for Settings {
                     ),
             );
         }
+        let scroll_page = (
+            self.section,
+            self.confirmation_action.is_some(),
+            self.colors.is_some(),
+            self.set_preview.is_some(),
+        );
+        if self.scroll_page != Some(scroll_page) {
+            self.scroll_page = Some(scroll_page);
+            self.scroll = ScrollHandle::new();
+        }
+        let pane_focus = self.pane_focus.clone();
         page = page.child(
             col()
+                // Include the pane in the focus path without making it a mouse target.
+                .on_children_prepainted(move |_, w, cx| w.set_focus_handle(&pane_focus, cx))
                 .flex_1()
                 .min_h_0()
                 .px(px(16.))
                 .py(px(12.))
                 .id(SharedString::from(format!(
                     "{}-{}-{}-{}",
-                    self.section,
-                    self.confirmation_action.is_some(),
-                    self.colors.is_some(),
-                    self.set_preview.is_some()
+                    scroll_page.0, scroll_page.1, scroll_page.2, scroll_page.3
                 )))
                 .overflow_y_scroll()
+                .track_scroll(&self.scroll)
                 .child(self.page(&q, cx)),
         );
         root.child(
@@ -1170,9 +1278,85 @@ impl Render for Settings {
     }
 }
 
+pub(crate) async fn smoke_tab_scroll(
+    view: WindowHandle<Settings>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    view.update(cx, |s, w, cx| {
+        s.act(Control::Section("keybinds"), w, cx);
+        s.search.focus(w, cx);
+    })
+    .map_err(|e| e.to_string())?;
+    let timer = cx.background_executor().clone();
+    timer.timer(std::time::Duration::from_millis(32)).await;
+    for backward in [false, true] {
+        let mut tab = crate::smoke::key("tab", false);
+        tab.keystroke.modifiers.shift = backward;
+        let start = view
+            .read_with(cx, |s, _| s.scroll.offset().y)
+            .map_err(|e| e.to_string())?;
+        let mut moved = false;
+        for _ in 0..80 {
+            view.update(cx, |s, w, cx| s.key(&tab, w, cx))
+                .map_err(|e| e.to_string())?;
+            timer.timer(std::time::Duration::from_millis(16)).await;
+            let offset = view
+                .read_with(cx, |s, _| s.scroll.offset().y)
+                .map_err(|e| e.to_string())?;
+            if (backward && offset > start + px(32.)) || (!backward && offset < start - px(100.)) {
+                moved = true;
+                break;
+            }
+        }
+        if !moved {
+            return Err(format!(
+                "Settings keybindings did not scroll with Shift={backward}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Preferences, conflict, differences, includes, reset};
+    use super::{
+        Control, Preferences, RecordedKey, button_id, conflict, differences, includes,
+        recorded_key, reset, reveal_offset,
+    };
+
+    #[test]
+    fn setting_resets_have_distinct_ids_from_value_buttons() {
+        for action in [
+            Control::Language("auto"),
+            Control::Time(900),
+            Control::Top(true),
+            Control::Remember(true),
+        ] {
+            assert_ne!(button_id(action, false), button_id(action, true));
+        }
+    }
+
+    #[test]
+    fn recording_cancels_only_on_unmodified_escape() {
+        let mut key = crate::smoke::key("escape", false).keystroke;
+        assert_eq!(recorded_key(&key), RecordedKey::Cancel);
+        key.modifiers.shift = true;
+        assert_eq!(recorded_key(&key), RecordedKey::Bind("Shift+Escape".into()));
+        key.modifiers.shift = false;
+        key.modifiers.control = true;
+        assert_eq!(recorded_key(&key), RecordedKey::Bind("Ctrl+Escape".into()));
+    }
+
+    #[test]
+    fn tab_reveal_scrolls_only_as_far_as_the_control_requires() {
+        use gpui::{Bounds, point, px, size};
+        let bounds = |y, h| Bounds::new(point(px(0.), px(y)), size(px(100.), px(h)));
+        let viewport = bounds(20., 100.);
+        assert_eq!(reveal_offset(viewport, bounds(10., 20.)), px(10.));
+        assert_eq!(reveal_offset(viewport, bounds(110., 20.)), px(-10.));
+        assert_eq!(reveal_offset(viewport, bounds(40., 20.)), px(0.));
+        assert_eq!(reveal_offset(viewport, bounds(35., 110.)), px(-15.));
+    }
     #[test]
     fn search_indexes_command_names_and_language_endonyms() {
         assert!(includes("fen", "keybinds"));

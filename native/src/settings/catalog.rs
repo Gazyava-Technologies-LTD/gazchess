@@ -5,7 +5,7 @@ use super::*;
 use crate::{art, board, pieces::Set, theme_store::ThemeStore};
 use gazchess_game::Game;
 use gazchess_palette::{BUILTINS, Role};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Source {
@@ -13,6 +13,26 @@ enum Source {
     Image,
     Pieces,
     Directory,
+}
+
+fn dropped_source(path: &Path, section: &str) -> Source {
+    let extension = |ext| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    };
+    if path
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("pieces.toml"))
+        || extension("zip")
+    {
+        Source::Pieces
+    } else if extension("toml") {
+        Source::Theme
+    } else if section == "board" {
+        Source::Pieces
+    } else {
+        Source::Image
+    }
 }
 
 pub(crate) fn choice(
@@ -24,7 +44,7 @@ pub(crate) fn choice(
     let f = std::rc::Rc::new(f);
     let click = f.clone();
     let t = theme(cx);
-    row()
+    let control = row()
         .h(px(28.))
         .px(px(7.))
         .justify_center()
@@ -56,7 +76,8 @@ pub(crate) fn choice(
                 }
                 cx.stop_propagation();
             }
-        }))
+        }));
+    reveal_on_tab(control, cx)
 }
 fn menu(
     key: &'static str,
@@ -176,21 +197,7 @@ impl Settings {
         let [path] = files.paths() else {
             return;
         };
-        let source = if self.section == "board"
-            || path.file_name().and_then(|n| n.to_str()) == Some("pieces.toml")
-            || path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
-        {
-            Source::Pieces
-        } else if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
-        {
-            Source::Theme
-        } else {
-            Source::Image
-        };
+        let source = dropped_source(path, self.section);
         self.query.clear();
         self.select(
             if matches!(source, Source::Theme | Source::Image) {
@@ -215,8 +222,7 @@ impl Settings {
                 let Some(editor) = &self.colors else {
                     return;
                 };
-                let palette = editor.theme.palette;
-                let pins = editor.pins.clone();
+                let (palette, pins, revision) = editor.palette_request();
                 let scan = cx.background_spawn(async move {
                     let image = art::read_image(&path, 240).ok()?;
                     palette.from_pixels(image.pixels().map(|p| p.0), &pins)
@@ -226,10 +232,9 @@ impl Settings {
                     let _ = view.update(cx, |s, cx| {
                         if ticket == s.ticket
                             && let Some(editor) = &mut s.colors
+                            && editor.apply_palette(revision, result)
                         {
-                            if let Some(colors) = result {
-                                editor.theme.palette = colors;
-                            } else {
+                            if result.is_none() {
                                 s.art_error = Some("display.image_error".into());
                             }
                             cx.notify();
@@ -312,7 +317,7 @@ impl Settings {
         .detach();
     }
 
-    fn start_editor(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn start_editor(&mut self, cx: &mut Context<Self>) {
         if self.colors.is_none() {
             let mut active = preferences::active_file(cx);
             active.name = format!("{} · {}", active.name, label("new_copy"));
@@ -472,16 +477,13 @@ impl Settings {
                         .child(menu("random", cx, |s, _| {
                             if let Some(e) = &mut s.colors {
                                 s.ticket += 1;
-                                e.theme.palette = e.theme.palette.random(&e.pins);
+                                e.randomize();
                             }
                         }))
                         .child(menu("from_color", cx, |s, _| {
                             if let Some(e) = &mut s.colors {
                                 s.ticket += 1;
-                                e.theme.palette = e
-                                    .theme
-                                    .palette
-                                    .generate(e.theme.palette[Role::Accent], &e.pins);
+                                e.generate();
                             }
                         }))
                         .child(menu("from_image", cx, |s, cx| {
@@ -618,7 +620,23 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{art_error_text, tr};
+    use super::{Path, Source, art_error_text, dropped_source, tr};
+
+    #[test]
+    fn exported_theme_dropped_on_board_opens_theme_preview() {
+        assert_eq!(
+            dropped_source(Path::new("my-theme.TOML"), "board"),
+            Source::Theme
+        );
+        assert_eq!(
+            dropped_source(Path::new("pieces.toml"), "appearance"),
+            Source::Pieces
+        );
+        assert_eq!(
+            dropped_source(Path::new("pieces.zip"), "appearance"),
+            Source::Pieces
+        );
+    }
 
     #[test]
     fn image_and_install_errors_follow_language_and_preserve_diagnostics() {
