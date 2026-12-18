@@ -203,6 +203,10 @@ def deb(app, path, version):
         "Maintainer: Gazyava Technologies LTD\nHomepage: https://github.com/Gazyava-Technologies-LTD/gazchess\n"
         f"Installed-Size: {size}\nDepends: {depends}\nDescription: Desktop chess widget with Stockfish and Vision\n"
         " Local analysis and training on Linux x86_64 with X11 capture.\n", encoding="utf-8")
+    # Installed files must be accessible to non-root users even under umask 077.
+    for entry in [root, *root.rglob("*")]:
+        if not entry.is_symlink():
+            entry.chmod(0o755 if entry.is_dir() or entry.stat().st_mode & 0o111 else 0o644)
     subprocess.run(["dpkg-deb", "--build", "--root-owner-group", "-Zgzip", "-z6", root, path], check=True)
 
 

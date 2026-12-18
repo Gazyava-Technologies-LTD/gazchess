@@ -1,5 +1,6 @@
 """Local packaging tests. Only the Linux fixture needs native Debian tools."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -135,7 +136,14 @@ class Editions(unittest.TestCase):
         for binary in fixture(app, "linux"):
             shutil.copy("/bin/true", app / binary)
         path = self.root / editions.asset_name(VERSION, "linux", "standard")
-        editions.bundle(app, path, VERSION, "linux", "standard")
+        previous = os.umask(0o077)
+        try:
+            editions.bundle(app, path, VERSION, "linux", "standard")
+        finally:
+            os.umask(previous)
+        root = self.root / "deb"
+        self.assertEqual((root / "DEBIAN").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((root / editions.DESKTOP).stat().st_mode & 0o777, 0o644)
         verify.verify_checksum(path)
         depends = subprocess.check_output(["dpkg-deb", "--field", path, "Depends"], text=True)
         names = [entry.split()[0] for entry in depends.split(",")]
