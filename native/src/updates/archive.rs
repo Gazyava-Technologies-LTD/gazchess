@@ -2,9 +2,11 @@
 //! archive may contain the empty data/ marker, never any profile contents.
 use super::{
     Error, Result,
+    apply::{Site, atomic},
     feed::{Asset, Build},
     transfer::{self, Worker, ensure_dir, plain},
 };
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
@@ -12,6 +14,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
@@ -44,6 +47,33 @@ const MAX_ENTRIES: usize = 8192;
 const MAX_ZIP_DIRECTORY: u64 = 8 * 1024 * 1024;
 const STAGE_PREFIX: &str = ".gazchess-stage-";
 const BACKUP_PREFIX: &str = ".gazchess-backup-";
+pub(super) const PENDING: &str = ".gazchess-update-pending.json";
+const JOURNAL_LIMIT: u64 = 1024 * 1024;
+static UPDATE_IO: Mutex<()> = Mutex::new(());
+
+pub(super) fn update_io() -> MutexGuard<'static, ()> {
+    UPDATE_IO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Journal {
+    pub backup: String,
+    pub stage: Option<String>,
+    pub receipt: String,
+    pub transaction: String,
+    pub files: Vec<PendingFile>,
+    pub new_dirs: BTreeSet<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PendingFile {
+    pub path: String,
+    pub old: Option<String>,
+}
 
 pub(super) fn temporary_tree(name: &str) -> Option<bool> {
     let (stage, suffix) = name
@@ -66,6 +96,7 @@ pub(super) struct Stage {
 fn allowed(part: &str) -> bool {
     let base = part.split('.').next().unwrap_or("").to_ascii_lowercase();
     !part.is_empty()
+        && !part.starts_with('.')
         && !part.ends_with([' ', '.'])
         && part.len() <= 180
         && part
@@ -132,6 +163,257 @@ fn existing(path: &Path) -> Result<bool> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e.into()),
     }
+}
+
+fn tree_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => plain(path, true).map(|()| true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn old_hash(path: &Path) -> Result<String> {
+    let mut file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 65536];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+    }
+    Ok(hex::encode(hash.finalize()))
+}
+
+pub(super) fn sync_dir(path: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    File::open(path)?.sync_all()?;
+    #[cfg(windows)]
+    let _ = path;
+    Ok(())
+}
+
+fn sync_parents(path: &Path, root: &Path) -> Result<()> {
+    for dir in path.ancestors().skip(1) {
+        sync_dir(dir)?;
+        if dir == root {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn move_file(source: &Path, target: &Path, replace: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = replace;
+        fs::rename(source, target)?;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(source: *const u16, target: *const u16, flags: u32) -> i32;
+        }
+        let wide = |path: &Path| -> Result<Vec<u16>> {
+            let parent = path.parent().ok_or(Error::Path)?.canonicalize()?;
+            Ok(parent
+                .join(path.file_name().ok_or(Error::Path)?)
+                .as_os_str()
+                .encode_wide()
+                .chain([0])
+                .collect())
+        };
+        let source = wide(source)?;
+        let target = wide(target)?;
+        const REPLACE_EXISTING: u32 = 1;
+        const WRITE_THROUGH: u32 = 8;
+        let flags = WRITE_THROUGH | if replace { REPLACE_EXISTING } else { 0 };
+        // Both buffers are NUL-terminated and live through the synchronous call.
+        if unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), flags) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+    }
+    Ok(())
+}
+
+impl Journal {
+    pub fn read(root: &Path, portable: bool) -> Result<Option<Self>> {
+        (|| {
+            plain(root, true)?;
+            let path = root.join(PENDING);
+            if !existing(&path)? {
+                return Ok(None);
+            }
+            let file = File::open(path)?;
+            if file.metadata()?.len() > JOURNAL_LIMIT {
+                return Err(Error::Restore);
+            }
+            let mut bytes = Vec::new();
+            file.take(JOURNAL_LIMIT + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > JOURNAL_LIMIT {
+                return Err(Error::Restore);
+            }
+            let journal: Self = serde_json::from_slice(&bytes).map_err(|_| Error::Restore)?;
+            journal.validate(portable)?;
+            Ok(Some(journal))
+        })()
+        .map_err(|_: Error| Error::Restore)
+    }
+
+    fn validate(&self, portable: bool) -> Result<()> {
+        if temporary_tree(&self.backup) != Some(false)
+            || self
+                .stage
+                .as_deref()
+                .is_some_and(|s| temporary_tree(s) != Some(true))
+            || !self
+                .receipt
+                .strip_suffix(".json")
+                .is_some_and(|name| transfer::is_cached_package(name, portable))
+            || !valid_hex(&self.transaction, 32)
+            || self.files.is_empty()
+            || self.files.len() > MAX_ENTRIES
+        {
+            return Err(Error::Restore);
+        }
+        let mut files = BTreeSet::new();
+        let mut parents = BTreeSet::new();
+        let new_dirs: BTreeSet<_> = self
+            .new_dirs
+            .iter()
+            .map(|dir| dir.to_ascii_lowercase())
+            .collect();
+        for file in &self.files {
+            relative(&format!("GazChess/{}", file.path), false)?;
+            if !files.insert(file.path.to_ascii_lowercase())
+                || file.old.as_ref().is_some_and(|hash| !valid_hex(hash, 64))
+            {
+                return Err(Error::Restore);
+            }
+            for (index, _) in file.path.match_indices('/') {
+                let parent = &file.path[..index];
+                if file.old.is_some() && new_dirs.contains(&parent.to_ascii_lowercase()) {
+                    return Err(Error::Restore);
+                }
+                parents.insert(parent);
+            }
+        }
+        if parents
+            .iter()
+            .any(|parent| files.contains(&parent.to_ascii_lowercase()))
+            || self
+                .new_dirs
+                .iter()
+                .any(|dir| !parents.contains(dir.as_str()))
+        {
+            return Err(Error::Restore);
+        }
+        Ok(())
+    }
+}
+
+fn valid_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(super) fn recover_interrupted(root: &Path, site: &Site) -> Result<bool> {
+    let _guard = update_io();
+    let Some(journal) = Journal::read(root, site.portable)? else {
+        return Ok(false);
+    };
+    recover(root, site, &journal).map_err(|_| Error::Restore)?;
+    Ok(true)
+}
+
+fn recover(root: &Path, site: &Site, journal: &Journal) -> Result<()> {
+    let committed = site.committed(&journal.receipt, &journal.transaction)?;
+    let backup = root.join(&journal.backup);
+    let has_backup = tree_exists(&backup)?;
+    let stage = journal.stage.as_ref().map(|name| root.join(name));
+    if let Some(stage) = &stage {
+        tree_exists(stage)?;
+    }
+    let mut restore = Vec::new();
+    for (index, file) in journal.files.iter().enumerate() {
+        let target = destination(root, &file.path, false)?;
+        let live = existing(&target)?;
+        let saved = destination(&backup, &file.path, false)?;
+        let backed_up = existing(&saved)?;
+        if let Some(stage) = &stage {
+            existing(&destination(stage, &file.path, false)?)?;
+        }
+        if committed {
+            if !live {
+                return Err(Error::Restore);
+            }
+            continue;
+        }
+        let saved = match (&file.old, backed_up) {
+            (Some(hash), true) if old_hash(&saved)? == *hash => Some(saved),
+            (Some(hash), false) if live && old_hash(&target)? == *hash => None,
+            (None, false) => None,
+            _ => return Err(Error::Restore),
+        };
+        let displaced = backup.join(format!(".displaced-{index}"));
+        if live && (saved.is_some() || file.old.is_none()) {
+            if !has_backup || existing(&displaced)? {
+                return Err(Error::Restore);
+            }
+            restore.push((target, saved, Some(displaced)));
+        } else {
+            restore.push((target, saved, None));
+        }
+    }
+    if !committed {
+        for (target, saved, displaced) in restore.into_iter().rev() {
+            if let Some(displaced) = displaced {
+                move_file(&target, &displaced, false)?;
+                sync_dir(&backup)?;
+                sync_parents(&target, root)?;
+            }
+            if let Some(saved) = saved {
+                move_file(&saved, &target, false)?;
+                sync_parents(&target, root)?;
+                sync_parents(&saved, root)?;
+                plain(&target, false)?;
+            } else if target.parent().is_some_and(Path::is_dir) {
+                sync_parents(&target, root)?;
+            }
+        }
+        for dir in journal.new_dirs.iter().rev() {
+            let path = destination(root, dir, false)?;
+            if tree_exists(&path)? {
+                match fs::remove_dir(&path) {
+                    Ok(()) => sync_parents(&path, root)?,
+                    Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+    } else if sync_dir(&site.root).is_err() {
+        return Ok(());
+    }
+    let cleanup = cleanup(root, journal);
+    if committed { Ok(()) } else { cleanup }
+}
+
+fn cleanup(root: &Path, journal: &Journal) -> Result<()> {
+    for name in journal.stage.iter().chain([&journal.backup]) {
+        let path = root.join(name);
+        if tree_exists(&path)? {
+            fs::remove_dir_all(path)?;
+        }
+    }
+    sync_dir(root)?;
+    fs::remove_file(root.join(PENDING))?;
+    sync_dir(root)
 }
 
 impl Stage {
@@ -360,46 +642,91 @@ impl Stage {
         Ok(target.join(EXE))
     }
 
-    // Only the files present in the official archive participate in the
-    // transaction. User data and unrelated files never enter the undo log.
-    pub fn replace(self, root: &Path, finish: impl FnOnce() -> Result<()>) -> Result<()> {
+    pub fn replace(
+        self,
+        root: &Path,
+        site: &Site,
+        receipt: String,
+        finish: impl FnOnce(&str) -> Result<()>,
+    ) -> Result<()> {
+        let _guard = update_io();
+        plain(root, true)?;
+        plain(self.dir.path(), true)?;
+        if self.dir.path().parent() != Some(root) || Journal::read(root, site.portable)?.is_some() {
+            return Err(Error::Restore);
+        }
         let backup = tempfile::Builder::new()
             .prefix(BACKUP_PREFIX)
             .tempdir_in(root)?;
-        let mut log = Vec::new();
+        let tree_name = |path: &Path| -> Result<String> {
+            Ok(path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or(Error::Path)?
+                .to_owned())
+        };
+        let mut journal = Journal {
+            backup: tree_name(backup.path())?,
+            stage: Some(tree_name(self.dir.path())?),
+            receipt,
+            transaction: format!("{:032x}", fastrand::u128(..)),
+            files: Vec::new(),
+            new_dirs: BTreeSet::new(),
+        };
+        for file in &self.files {
+            let path = &file.name;
+            relative(&format!("GazChess/{path}"), false)?;
+            plain(&destination(self.dir.path(), path, false)?, false)?;
+            let target = destination(root, path, false)?;
+            let old = existing(&target)?.then(|| old_hash(&target)).transpose()?;
+            for (index, _) in path.match_indices('/') {
+                let dir = &path[..index];
+                if !tree_exists(&root.join(dir))? {
+                    journal.new_dirs.insert(dir.to_owned());
+                }
+            }
+            journal.files.push(PendingFile {
+                path: path.clone(),
+                old,
+            });
+        }
+        journal.validate(site.portable)?;
+        let bytes = serde_json::to_vec(&journal).map_err(|_| Error::Restore)?;
+        if bytes.len() as u64 > JOURNAL_LIMIT {
+            return Err(Error::Restore);
+        }
+        let backup = backup.keep();
+        let stage = self.dir.keep();
+        let pending = root.join(PENDING);
+        if let Err(error) = atomic(&pending, &bytes, false) {
+            let _ = fs::remove_dir_all(backup);
+            let _ = fs::remove_dir_all(stage);
+            return Err(error);
+        }
         let operation = (|| {
-            for file in &self.files {
-                let target = destination(root, &file.name, true)?;
-                let old = if existing(&target)? {
-                    let backup = destination(backup.path(), &file.name, true)?;
-                    fs::rename(&target, &backup)?;
-                    Some(backup)
-                } else {
-                    None
-                };
-                log.push((target.clone(), old, false));
-                fs::rename(self.dir.path().join(&file.name), &target)?;
-                log.last_mut().unwrap().2 = true;
+            File::options().write(true).open(&pending)?.sync_all()?;
+            sync_dir(root)?;
+            for file in &journal.files {
+                let target = destination(root, &file.path, true)?;
+                if file.old.is_some() {
+                    let saved = destination(&backup, &file.path, true)?;
+                    move_file(&target, &saved, false)?;
+                    sync_parents(&saved, root)?;
+                    sync_parents(&target, root)?;
+                }
+                let staged = destination(&stage, &file.path, false)?;
+                move_file(&staged, &target, false)?;
+                sync_parents(&target, root)?;
+                sync_parents(&staged, root)?;
             }
-            finish()
+            finish(&journal.transaction)
         })();
-        if operation.is_err() {
-            let mut failed = false;
-            for (target, old, published) in log.into_iter().rev() {
-                if published && fs::remove_file(&target).is_err() {
-                    failed = true;
-                    continue;
-                }
-                if let Some(old) = old
-                    && fs::rename(old, target).is_err()
-                {
-                    failed = true;
-                }
+        if operation.is_ok() {
+            if sync_dir(&site.root).is_ok() {
+                let _ = cleanup(root, &journal);
             }
-            if failed {
-                let _ = backup.keep();
-                return Err(Error::Restore);
-            }
+        } else {
+            recover(root, site, &journal).map_err(|_| Error::Restore)?;
         }
         operation
     }
@@ -521,7 +848,7 @@ mod tests {
     }
 
     fn sample(parent: &Path) -> Stage {
-        let mut stage = Stage::new(parent, "test-").unwrap();
+        let mut stage = Stage::new(parent, STAGE_PREFIX).unwrap();
         for path in ["engine/stockfish", "licenses/new.md", EXE] {
             stage
                 .entry(
@@ -534,6 +861,211 @@ mod tests {
                 .unwrap();
         }
         stage
+    }
+
+    fn portable_site(root: &Path) -> Site {
+        let site = Site {
+            root: root.join("data/updates"),
+            portable: true,
+        };
+        fs::create_dir_all(&site.root).unwrap();
+        site
+    }
+
+    fn receipt_name() -> String {
+        format!("{}.json", Build::running().name(true))
+    }
+
+    fn interrupted(root: &Path) -> (Site, Journal) {
+        let site = portable_site(root);
+        fs::write(root.join("data/settings.toml"), b"profile").unwrap();
+        let stage = sample(root).dir.keep();
+        let backup = root.join(".gazchess-backup-123abc");
+        fs::create_dir_all(backup.join("engine")).unwrap();
+        fs::create_dir(root.join("engine")).unwrap();
+        fs::write(backup.join("engine/stockfish"), b"old engine").unwrap();
+        fs::write(backup.join(EXE), b"old exe").unwrap();
+        fs::rename(
+            stage.join("engine/stockfish"),
+            root.join("engine/stockfish"),
+        )
+        .unwrap();
+        let journal = Journal {
+            backup: backup.file_name().unwrap().to_str().unwrap().into(),
+            stage: Some(stage.file_name().unwrap().to_str().unwrap().into()),
+            receipt: receipt_name(),
+            transaction: "a".repeat(32),
+            files: ["engine/stockfish", "licenses/new.md", EXE]
+                .into_iter()
+                .map(|path| PendingFile {
+                    path: path.into(),
+                    old: existing(&backup.join(path))
+                        .unwrap()
+                        .then(|| old_hash(&backup.join(path)).unwrap()),
+                })
+                .collect(),
+            new_dirs: BTreeSet::from(["licenses".into()]),
+        };
+        write_journal(root, &journal);
+        (site, journal)
+    }
+
+    fn write_journal(root: &Path, journal: &Journal) {
+        fs::write(root.join(PENDING), serde_json::to_vec(journal).unwrap()).unwrap();
+    }
+
+    fn assert_restored(root: &Path, site: &Site, journal: &Journal) {
+        assert_eq!(recover_interrupted(root, site), Ok(true));
+        assert_eq!(fs::read(root.join(EXE)).unwrap(), b"old exe");
+        assert_eq!(
+            fs::read(root.join("engine/stockfish")).unwrap(),
+            b"old engine"
+        );
+        assert_eq!(
+            fs::read(root.join("data/settings.toml")).unwrap(),
+            b"profile"
+        );
+        assert!(!root.join("licenses").exists());
+        for name in [PENDING, &journal.backup, journal.stage.as_deref().unwrap()] {
+            assert!(!root.join(name).exists(), "{name}");
+        }
+        assert_eq!(recover_interrupted(root, site), Ok(false));
+    }
+
+    #[test]
+    fn interrupted_swap_restores_replaced_and_backed_up_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (site, journal) = interrupted(dir.path());
+        assert_restored(dir.path(), &site, &journal);
+    }
+
+    #[test]
+    fn replacement_keeps_the_published_journal_and_trees_on_unwind() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let site = portable_site(root);
+        fs::create_dir(root.join("engine")).unwrap();
+        fs::write(root.join("engine/stockfish"), b"old engine").unwrap();
+        fs::write(root.join(EXE), b"old exe").unwrap();
+        fs::write(root.join("data/settings.toml"), b"profile").unwrap();
+
+        let unwind = std::panic::catch_unwind(|| {
+            sample(root).replace(root, &site, receipt_name(), |_| {
+                panic!("interrupted before receipt")
+            })
+        });
+        assert!(unwind.is_err());
+        let journal = Journal::read(root, true).unwrap().unwrap();
+        assert_eq!(
+            fs::read(root.join(&journal.backup).join(EXE)).unwrap(),
+            b"old exe"
+        );
+        assert_eq!(fs::read(root.join(EXE)).unwrap(), b"new");
+        assert!(root.join(journal.stage.as_ref().unwrap()).is_dir());
+        assert_eq!(
+            sample(root).replace(root, &site, receipt_name(), |_| Ok(())),
+            Err(Error::Restore)
+        );
+        assert_restored(root, &site, &journal);
+    }
+
+    #[test]
+    fn interrupted_swap_removes_new_files_and_resumes_partial_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (site, journal) = interrupted(root);
+        fs::rename(root.join(&journal.backup).join(EXE), root.join(EXE)).unwrap();
+        fs::rename(
+            root.join(journal.stage.as_ref().unwrap()).join("licenses"),
+            root.join("licenses"),
+        )
+        .unwrap();
+        assert_restored(root, &site, &journal);
+        assert!(root.join("engine").is_dir());
+    }
+
+    #[test]
+    fn invalid_journals_leave_the_live_tree_and_backup_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (site, mut journal) = interrupted(root);
+        for path in [
+            "data/settings.toml",
+            "engine/../stockfish",
+            "/LICENSE",
+            "engine/.hidden",
+        ] {
+            journal.files[1].path = path.into();
+            write_journal(root, &journal);
+            assert_eq!(
+                recover_interrupted(root, &site),
+                Err(Error::Restore),
+                "{path}"
+            );
+        }
+        journal.files[1].path = "licenses/new.md".into();
+        let backup = journal.backup.clone();
+        journal.backup = "../outside".into();
+        write_journal(root, &journal);
+        assert_eq!(recover_interrupted(root, &site), Err(Error::Restore));
+        journal.backup = backup;
+        journal.receipt = "../last-error.json".into();
+        write_journal(root, &journal);
+        assert_eq!(recover_interrupted(root, &site), Err(Error::Restore));
+        for bytes in [b"{".to_vec(), vec![b' '; JOURNAL_LIMIT as usize + 1]] {
+            fs::write(root.join(PENDING), bytes).unwrap();
+            assert_eq!(recover_interrupted(root, &site), Err(Error::Restore));
+        }
+        assert_eq!(fs::read(root.join("engine/stockfish")).unwrap(), b"new");
+        assert_eq!(
+            fs::read(root.join(&journal.backup).join(EXE)).unwrap(),
+            b"old exe"
+        );
+        assert_eq!(
+            fs::read(root.join("data/settings.toml")).unwrap(),
+            b"profile"
+        );
+    }
+
+    #[test]
+    fn symlinked_journal_and_distribution_parent_are_rejected() {
+        #[cfg(target_os = "linux")]
+        use std::os::unix::fs::symlink as symlink_file;
+        #[cfg(target_os = "linux")]
+        use std::os::unix::fs::symlink as symlink_dir;
+        #[cfg(windows)]
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (site, journal) = interrupted(root);
+        let outside = tempfile::tempdir().unwrap();
+        let record = outside.path().join("record");
+        fs::rename(root.join(PENDING), &record).unwrap();
+        let link = symlink_file(&record, root.join(PENDING));
+        #[cfg(windows)]
+        if link.as_ref().is_err_and(|e| e.raw_os_error() == Some(1314)) {
+            eprintln!("Windows does not grant this test process symlink creation privileges");
+            return;
+        }
+        link.unwrap();
+        assert_eq!(recover_interrupted(root, &site), Err(Error::Restore));
+        assert!(
+            fs::symlink_metadata(root.join(PENDING))
+                .unwrap()
+                .is_symlink()
+        );
+        fs::remove_file(root.join(PENDING)).unwrap();
+        write_journal(root, &journal);
+        symlink_dir(outside.path(), root.join("licenses")).unwrap();
+        fs::write(outside.path().join("new.md"), b"outside").unwrap();
+        assert_eq!(recover_interrupted(root, &site), Err(Error::Restore));
+        assert_eq!(fs::read(outside.path().join("new.md")).unwrap(), b"outside");
+        assert_eq!(fs::read(root.join("engine/stockfish")).unwrap(), b"new");
+        assert_eq!(
+            fs::read(root.join("data/settings.toml")).unwrap(),
+            b"profile"
+        );
     }
 
     #[test]
@@ -553,6 +1085,7 @@ mod tests {
             "GazChess/engine/file. ",
             "GazChess/startup.sh",
             "GazChess/.hidden",
+            "GazChess/.gazchess-update-pending.json",
             "/GazChess/LICENSE",
             "GazChess/engine/a\0b",
         ] {
@@ -599,7 +1132,8 @@ mod tests {
         let stage = sample(base);
         stage.validate(base, true, &worker).unwrap();
         assert!(!base.join("licenses").exists());
-        let failed = stage.replace(base, || {
+        let site = portable_site(base);
+        let failed = stage.replace(base, &site, receipt_name(), |_| {
             assert_eq!(fs::read(base.join(EXE)).unwrap(), b"new");
             Err(Error::Io)
         });
@@ -607,7 +1141,10 @@ mod tests {
         assert_eq!(fs::read(base.join(EXE)).unwrap(), b"old");
         assert_eq!(fs::read(base.join("engine/stockfish")).unwrap(), b"old");
         assert!(!base.join("licenses/new.md").exists());
-        sample(base).replace(base, || Ok(())).unwrap();
+        assert!(!base.join("licenses").exists());
+        sample(base)
+            .replace(base, &site, receipt_name(), |_| Ok(()))
+            .unwrap();
         for file in ["engine/stockfish", EXE, "licenses/new.md"] {
             assert_eq!(fs::read(base.join(file)).unwrap(), b"new");
         }
@@ -629,6 +1166,7 @@ mod tests {
         let base = temp.path();
         let worker = Worker::default();
         fs::create_dir(base.join("data")).unwrap();
+        let site = portable_site(base);
         let sample_settings = b"# retained\n[general]\nlanguage = 'lv'\n";
         fs::write(base.join("data/settings.toml"), sample_settings).unwrap();
         fs::write(base.join("data/library.sqlite3"), b"preserve").unwrap();
@@ -637,7 +1175,7 @@ mod tests {
         let mut digests = Vec::new();
         for index in [0, 1, 0] {
             let stage = if inputs.iter().all(Option::is_none) {
-                let mut stage = Stage::new(base, "sample-").unwrap();
+                let mut stage = Stage::new(base, STAGE_PREFIX).unwrap();
                 stage
                     .entry(
                         &format!("GazChess/{EXE}"),
@@ -681,7 +1219,9 @@ mod tests {
                 Stage::prepare(base, file, &build, true, &worker).unwrap()
             };
             stage.validate(base, true, &worker).unwrap();
-            stage.replace(base, || Ok(())).unwrap();
+            stage
+                .replace(base, &site, receipt_name(), |_| Ok(()))
+                .unwrap();
             digests.push(transfer::fingerprint(&base.join(EXE), &worker).unwrap());
             assert_eq!(
                 fs::read(base.join("data/settings.toml")).unwrap(),

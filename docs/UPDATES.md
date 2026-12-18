@@ -44,7 +44,9 @@ Extract ZIP or tar.gz into a separate temporary directory. Accept only distribut
 
 ## Recovery
 
-If file replacement fails, undo completed moves in reverse order. If recovery fails too, preserve the `.gazchess-backup-…` directory and profile. Restore the application from a verified package. Power loss during replacement can require manual recovery.
+Portable and in-place Nightly updates write `.gazchess-update-pending.json` beside the executable before replacing any program files. GazChess checks for this journal in the background on startup and before preparing or applying another update. If the replacement stopped before it saved its receipt, recovery restores the previous files from `.gazchess-backup-…` in reverse order and removes files added by the interrupted update. If the receipt was saved, recovery keeps the updated files and clears the leftover staging and backup directories. Both paths preserve the profile, including Portable `data/`.
+
+If GazChess cannot start, or recovery reports an error because files are locked or the disk is damaged, close GazChess and keep the journal, backup directory and profile. Retry startup after resolving the disk or file lock problem. If recovery still fails, restore the program files from the backup or a verified package while retaining the profile.
 
 After launching the update, open Settings → Updates to return to the previous version. Verify the number and confirm rollback separately. The client reads the saved version pair and rechecks both full SHA-256 digests. Cached packages avoid another download. Rollback retains current settings and games. Back up your profile before trying a test build.
 
