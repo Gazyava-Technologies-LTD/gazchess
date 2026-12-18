@@ -30,6 +30,25 @@ use windows::{
 };
 
 pub struct Instance(HANDLE);
+pub(crate) const SHOW_FROM_SECOND_INSTANCE: u32 = WM_APP + 0x255;
+
+#[derive(Debug, PartialEq, Eq)]
+enum WakeWindow {
+    Tray,
+    Minimized,
+    Visible,
+}
+
+fn wake_window(visible: bool, minimized: bool) -> WakeWindow {
+    if !visible {
+        WakeWindow::Tray
+    } else if minimized {
+        WakeWindow::Minimized
+    } else {
+        WakeWindow::Visible
+    }
+}
+
 impl Instance {
     pub fn acquire() -> Option<Self> {
         unsafe {
@@ -38,10 +57,28 @@ impl Instance {
                 let _ = CloseHandle(handle);
                 for _ in 0..30 {
                     if let Ok(hwnd) = FindWindowW(None, w!("GazChess")) {
-                        if IsIconic(hwnd).as_bool() {
-                            let _ = ShowWindow(hwnd, SW_RESTORE);
+                        match wake_window(IsWindowVisible(hwnd).as_bool(), IsIconic(hwnd).as_bool())
+                        {
+                            WakeWindow::Tray => {
+                                let mut pid = 0;
+                                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                                if pid != 0 {
+                                    let _ = AllowSetForegroundWindow(pid);
+                                }
+                                let _ = PostMessageW(
+                                    Some(hwnd),
+                                    SHOW_FROM_SECOND_INSTANCE,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
+                            wake => {
+                                if wake == WakeWindow::Minimized {
+                                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                                }
+                                let _ = SetForegroundWindow(hwnd);
+                            }
                         }
-                        let _ = SetForegroundWindow(hwnd);
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -51,6 +88,19 @@ impl Instance {
                 Some(Self(handle))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    #[test]
+    fn hidden_main_window_wakes_through_the_tray() {
+        assert_eq!(wake_window(false, false), WakeWindow::Tray);
+        assert_eq!(wake_window(false, true), WakeWindow::Tray);
+        assert_eq!(wake_window(true, true), WakeWindow::Minimized);
+        assert_eq!(wake_window(true, false), WakeWindow::Visible);
     }
 }
 

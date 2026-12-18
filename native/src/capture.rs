@@ -11,8 +11,12 @@ pub struct Config {
     pub profile: Option<Calibration>,
 }
 use std::{
-    sync::mpsc::{self, Receiver, Sender},
-    thread,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Arc, LazyLock, Mutex,
+        mpsc::{self, Receiver, Sender, SyncSender},
+    },
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -30,16 +34,96 @@ pub enum Event {
 }
 pub struct Capture {
     pub monitor: Monitor,
-    events: Receiver<Event>,
+    events: Arc<Mutex<Events>>,
     _cancel: Sender<()>,
 }
+
+#[derive(Default)]
+struct Events {
+    problem: Option<Event>,
+    observation: Option<Event>,
+}
+
+impl Events {
+    fn push(&mut self, event: Event) {
+        match event {
+            Event::Lost(_) | Event::Failed(_) => {
+                self.observation = None;
+                self.problem = Some(event);
+            }
+            Event::Position(..) | Event::Preview(..) => self.observation = Some(event),
+        }
+    }
+
+    fn pop(&mut self) -> Option<Event> {
+        self.problem.take().or_else(|| self.observation.take())
+    }
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+struct Coordinator {
+    next: Arc<Mutex<Option<Job>>>,
+    wake: SyncSender<()>,
+}
+
+impl Coordinator {
+    fn new() -> (Self, JoinHandle<()>) {
+        let next = Arc::new(Mutex::new(None::<Job>));
+        let pending = next.clone();
+        let (wake, requests) = mpsc::sync_channel(1);
+        let worker = thread::spawn(move || {
+            while requests.recv().is_ok() {
+                let job = pending.lock().unwrap().take();
+                if let Some(job) = job {
+                    job();
+                }
+            }
+        });
+        (Self { next, wake }, worker)
+    }
+
+    fn submit(&self, cancel: Receiver<()>, job: impl FnOnce(Receiver<()>) + Send + 'static) {
+        let run = Box::new(move || {
+            if matches!(cancel.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                job(cancel);
+            }
+        });
+        let replaced = self.next.lock().unwrap().replace(run);
+        let _ = self.wake.try_send(());
+        drop(replaced);
+    }
+}
+
+static CAPTURE: LazyLock<Coordinator> = LazyLock::new(|| Coordinator::new().0);
+
+pub(crate) fn with_stream<T>(run: impl FnOnce() -> T) -> T {
+    // A snapshot can be requested while the live backend is still closing.
+    static STREAM: Mutex<()> = Mutex::new(());
+    let _stream = STREAM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    run()
+}
+
 impl Capture {
     pub fn start(monitor: Monitor, mode: Mode, config: Config) -> Self {
-        let (tx, events) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Events::default()));
+        let mailbox = events.clone();
         let (cancel, rx) = mpsc::channel();
-        thread::spawn(move || {
-            if let Err(message) = watch(monitor, mode, config, &tx, rx) {
-                let _ = tx.send(Event::Failed(message));
+        CAPTURE.submit(rx, move |rx| {
+            let report = |event| mailbox.lock().unwrap().push(event);
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                with_stream(|| {
+                    if !matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                        return Ok(());
+                    }
+                    watch(monitor, mode, config, &report, rx)
+                })
+            }))
+            .unwrap_or_else(|_| Err("Захват завершён".into()));
+            if let Err(message) = result {
+                report(Event::Failed(message));
             }
         });
         Self {
@@ -49,11 +133,11 @@ impl Capture {
         }
     }
     pub fn poll(&self) -> Option<Event> {
-        match self.events.try_recv() {
-            Ok(event) => Some(event),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Event::Failed("Захват завершён".into())),
-        }
+        self.events.lock().unwrap().pop()
+    }
+
+    pub(crate) fn has_problem(&self) -> bool {
+        self.events.lock().unwrap().problem.is_some()
     }
 }
 
@@ -61,7 +145,7 @@ fn watch(
     monitor: Monitor,
     mode: Mode,
     config: Config,
-    tx: &Sender<Event>,
+    report: &impl Fn(Event),
     cancel: Receiver<()>,
 ) -> Result<(), String> {
     monitor.validate()?;
@@ -87,7 +171,7 @@ fn watch(
     {
         if region.is_some_and(|r| stream.covered(r)) {
             if !missed {
-                let _ = tx.send(Event::Lost("sources.covered".into()));
+                report(Event::Lost("sources.covered".into()));
                 missed = true;
             }
             previous = None;
@@ -103,7 +187,7 @@ fn watch(
                 return Err("Нет кадров с экрана. Повтори поиск.".into());
             }
             if !missed && last_frame.elapsed() > Duration::from_millis(700) {
-                let _ = tx.send(Event::Lost("Нет новых кадров. Жду доску.".into()));
+                report(Event::Lost("Нет новых кадров. Жду доску.".into()));
                 missed = true;
                 previous = None;
                 confirmed = None;
@@ -113,7 +197,7 @@ fn watch(
         last_frame = Instant::now();
         if matches!(mode, Mode::Preview) {
             monitor.mask_widget(&mut data);
-            let _ = tx.send(Event::Preview(monitor, data));
+            report(Event::Preview(monitor, data));
             break;
         }
         let Some(area) = region else {
@@ -145,7 +229,7 @@ fn watch(
                 started = Instant::now();
             }
             if !missed && started.elapsed() > Duration::from_millis(700) {
-                let _ = tx.send(Event::Lost("Кадр меняется. Жду неподвижную доску.".into()));
+                report(Event::Lost("Кадр меняется. Жду неподвижную доску.".into()));
                 missed = true;
                 confirmed = None;
             }
@@ -172,9 +256,135 @@ fn watch(
                 Event::Lost(reason)
             }
         };
-        if tx.send(event).is_err() {
-            break;
-        }
+        report(event);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    #[test]
+    fn restart_waits_for_stream_cleanup_without_blocking_submitter() {
+        let (coordinator, worker) = Coordinator::new();
+        let active = Arc::new(AtomicUsize::new(0));
+        let (events, observed) = mpsc::channel();
+        let (release, cleanup) = mpsc::channel();
+        let (first, cancel) = mpsc::channel();
+        coordinator.submit(cancel, {
+            let (events, active) = (events.clone(), active.clone());
+            move |cancel| {
+                assert_eq!(active.fetch_add(1, SeqCst), 0);
+                events.send("opened first").unwrap();
+                assert!(cancel.recv().is_err());
+                events.send("closing first").unwrap();
+                cleanup.recv().unwrap();
+                assert_eq!(active.fetch_sub(1, SeqCst), 1);
+            }
+        });
+        let next_event = || observed.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(next_event(), "opened first");
+        drop(first);
+        assert_eq!(next_event(), "closing first");
+        for _ in 0..1000 {
+            let (stopped, cancel) = mpsc::channel();
+            coordinator.submit(cancel, |_| panic!("superseded capture opened"));
+            drop(stopped);
+        }
+        let (last, cancel) = mpsc::channel();
+        let final_active = active.clone();
+        coordinator.submit(cancel, move |cancel| {
+            events.send("starting last").unwrap();
+            assert_eq!(final_active.fetch_add(1, SeqCst), 0);
+            events.send("opened last").unwrap();
+            assert!(cancel.recv().is_err());
+            assert_eq!(final_active.fetch_sub(1, SeqCst), 1);
+            events.send("closed last").unwrap();
+        });
+        assert!(matches!(
+            observed.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert_eq!(active.load(SeqCst), 1);
+        release.send(()).unwrap();
+        assert_eq!(next_event(), "starting last");
+        assert_eq!(next_event(), "opened last");
+        drop(last);
+        assert_eq!(next_event(), "closed last");
+        drop(coordinator);
+        worker.join().unwrap();
+        assert_eq!(active.load(SeqCst), 0);
+    }
+
+    #[test]
+    fn snapshot_waits_for_live_stream_cleanup() {
+        let (live_open, live) = mpsc::channel();
+        let (release, cleanup) = mpsc::channel();
+        let (snapshot_open, snapshot) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                with_stream(|| {
+                    live_open.send(()).unwrap();
+                    cleanup.recv_timeout(Duration::from_secs(2)).unwrap();
+                });
+            });
+            live.recv_timeout(Duration::from_secs(2)).unwrap();
+            scope.spawn(move || with_stream(|| snapshot_open.send(()).unwrap()));
+            let before_cleanup = snapshot.recv_timeout(Duration::from_millis(100));
+            release.send(()).unwrap();
+            assert!(matches!(
+                before_cleanup,
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            snapshot.recv_timeout(Duration::from_secs(2)).unwrap();
+        });
+    }
+
+    fn position(x: usize) -> Event {
+        Event::Position(
+            Region { x, y: 0, side: 640 },
+            Box::new(Reading {
+                pieces: ['.'; 64],
+                flipped: false,
+                uncertain: false,
+                marked: vec![],
+                confidence: None,
+                backend: "test",
+            }),
+            Duration::ZERO,
+        )
+    }
+
+    #[test]
+    fn loss_and_failure_invalidate_backlog_before_recovered_positions() {
+        let mut mailbox = Events::default();
+        for x in 0..10_000 {
+            mailbox.push(position(x));
+        }
+        assert!(matches!(
+            mailbox.pop(),
+            Some(Event::Position(Region { x: 9_999, .. }, ..))
+        ));
+        assert!(mailbox.pop().is_none());
+        for x in 0..10_000 {
+            mailbox.push(position(x));
+        }
+        mailbox.push(Event::Lost("covered".into()));
+        assert!(matches!(mailbox.pop(), Some(Event::Lost(_))));
+        assert!(mailbox.pop().is_none());
+        mailbox.push(Event::Lost("covered again".into()));
+        mailbox.push(position(1));
+        mailbox.push(position(2));
+        assert!(matches!(mailbox.pop(), Some(Event::Lost(_))));
+        assert!(matches!(
+            mailbox.pop(),
+            Some(Event::Position(Region { x: 2, .. }, ..))
+        ));
+        mailbox.push(position(3));
+        mailbox.push(Event::Failed("stream closed".into()));
+        assert!(matches!(mailbox.pop(), Some(Event::Failed(_))));
+        assert!(mailbox.pop().is_none());
+    }
 }

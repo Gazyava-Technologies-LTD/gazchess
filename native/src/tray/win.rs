@@ -25,6 +25,13 @@ thread_local! {
     static PENDING:Cell<Option<Action>> = const {Cell::new(None)};
     static MENU_OPEN: Cell<bool> = const {Cell::new(false)};
 }
+fn request_show() {
+    PENDING.with(|pending| {
+        if pending.get().is_none() {
+            pending.set(Some(Action::Show));
+        }
+    });
+}
 pub(super) struct Icon(NOTIFYICONDATAW);
 impl Icon {
     pub(super) fn new(w: &Window) -> Option<Self> {
@@ -100,6 +107,10 @@ unsafe extern "system" fn dispatch(
     _: usize,
     restart: usize,
 ) -> LRESULT {
+    if msg == platform::SHOW_FROM_SECOND_INSTANCE {
+        request_show();
+        return LRESULT(0);
+    }
     if msg == CALLBACK && wp.0 == 1 {
         match lp.0 as u32 {
             WM_LBUTTONUP => PENDING.set(Some(Action::Show)),
@@ -262,4 +273,29 @@ pub(super) fn fullscreen(w: &Window, cx: &App) -> Option<bool> {
         EnumWindows(Some(check_window), LPARAM((&raw mut check) as isize)).ok()?;
     }
     check.answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_instance_wake_requests_the_existing_restore_action() {
+        PENDING.set(None);
+        unsafe {
+            dispatch(
+                HWND::default(),
+                platform::SHOW_FROM_SECOND_INSTANCE,
+                WPARAM(0),
+                LPARAM(0),
+                SUBCLASS,
+                0,
+            );
+        }
+        assert_eq!(PENDING.take(), Some(Action::Show));
+        assert_eq!(PENDING.take(), None);
+        PENDING.set(Some(Action::Settings));
+        request_show();
+        assert_eq!(PENDING.take(), Some(Action::Settings));
+    }
 }
