@@ -31,7 +31,7 @@ pub(super) fn chess(game: &Game) -> Option<Chess> {
 
 // Some engines encode castling as king-to-rook even in standard chess.
 fn canonical(position: &mut Chess, token: &str) -> Option<String> {
-    if position.halfmoves() >= 100 || position.is_insufficient_material() {
+    if position.halfmoves() >= 150 || position.is_insufficient_material() {
         return None;
     }
     let m = token.parse::<UciMove>().ok()?.to_move(position).ok()?;
@@ -41,9 +41,13 @@ fn canonical(position: &mut Chess, token: &str) -> Option<String> {
 }
 
 impl Sample {
-    pub fn terminal(game: &Game) -> Option<Self> {
-        game.outcome()?;
-        let score = if game.is_checkmate() {
+    pub fn terminal(game: &Game, at_end: bool) -> Option<Self> {
+        let mate = game.is_checkmate();
+        let ended = mate || game.automatic_draw() || (at_end && game.outcome().is_some());
+        if !ended {
+            return None;
+        }
+        let score = if mate {
             Score::Mate {
                 white: !game.white_turn(),
                 moves: 0,
@@ -99,8 +103,8 @@ impl Sample {
         })
     }
 
-    pub fn valid(&self, game: &Game, limit: usize, multipv: u32) -> bool {
-        if let Some(terminal) = Self::terminal(game) {
+    pub fn valid(&self, game: &Game, limit: usize, multipv: u32, at_end: bool) -> bool {
+        if let Some(terminal) = Self::terminal(game, at_end) {
             return *self == terminal;
         }
         let Some(board) = chess(game) else {

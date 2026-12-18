@@ -25,8 +25,28 @@ use std::{
     time::Duration,
 };
 
+#[cfg(test)]
+pub(crate) fn wait_for_event(db: &db::Library, request: u64) -> Result<Event, db::Error> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some((id, event)) = db.poll() {
+            assert_eq!(id, request);
+            return event;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no reply to {request}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn msg(id: &str) -> &'static str {
     tr(&format!("library.{id}"))
+}
+pub(crate) fn skipped_puzzles(cx: &App) -> usize {
+    cx.try_global::<bridge::Hub>()
+        .map_or(0, |hub| hub.skipped_puzzles)
 }
 fn players(row: &Row) -> String {
     fn player<'a>(name: &'a str, key: &str) -> &'a str {
@@ -274,7 +294,7 @@ enum TaskKind {
     Save,
     Archive,
     Report,
-    ReportSave,
+    ReportSave { final_checkpoint: bool },
     Import,
     Preview,
     Puzzle,
@@ -351,6 +371,11 @@ impl Library {
             || self.entry.as_ref().is_some_and(|e| e.dirty)
             || self.pending.is_some()
         {
+            if let Intent::Store(snapshot) = intent {
+                cx.global_mut::<bridge::Hub>()
+                    .writes
+                    .release(snapshot.stamp);
+            }
             self.notice = Some("in_progress");
             cx.notify();
             return;
@@ -374,10 +399,22 @@ impl Library {
         }
         cx.notify();
     }
-    fn commit_snapshot(&mut self, cx: &App) {
+    fn commit_snapshot(&mut self, cx: &mut App) {
         if let Some(s) = self.pending.as_ref() {
-            let req = s.request();
-            self.busy = Some(self.send(req, TaskKind::Archive, cx));
+            let hub = cx.global_mut::<bridge::Hub>();
+            if let Some(id) = hub.writes.send(&hub.db, s, false) {
+                self.tasks.insert(id, TaskKind::Archive);
+                self.busy = Some(id);
+            } else {
+                self.notice = Some("in_progress");
+            }
+        }
+    }
+    fn discard_snapshot(&mut self, cx: &mut App) {
+        if let Some(snapshot) = self.pending.take() {
+            cx.global_mut::<bridge::Hub>()
+                .writes
+                .release(snapshot.stamp);
         }
     }
     fn tick(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -477,12 +514,6 @@ impl Library {
                 self.notice = Some("saved");
                 if let Some(snapshot) = self.pending.take() {
                     self.resume = Some(snapshot.nodes);
-                    cx.global_mut::<bridge::Hub>().ack.push((
-                        snapshot.stamp,
-                        snapshot.revision,
-                        game_id,
-                        snapshot.doc.fingerprint(),
-                    ));
                     self.load_full(game_id, cx);
                 } else if let Some(e) = &mut self.entry
                     && e.row.id == game_id
@@ -512,8 +543,10 @@ impl Library {
                 if matches!(kind, TaskKind::Puzzle) {
                     self.notice = Some("created");
                     cx.global::<bridge::Hub>().db.send(Request::Puzzles);
-                } else if matches!(kind, TaskKind::ReportSave) {
-                    self.notice = Some("saved");
+                } else if let TaskKind::ReportSave { final_checkpoint } = kind {
+                    if final_checkpoint {
+                        self.notice = Some("saved");
+                    }
                 } else if !matches!(kind, TaskKind::Other) {
                     cx.global::<bridge::Hub>().db.send(Request::Puzzles);
                     if let Some(e) = &self.entry {
@@ -526,13 +559,14 @@ impl Library {
                 if let Some(e) = &mut self.entry
                     && id == e.row.id
                     && !e.dirty
-                    && !self.review.busy()
+                    && !self.review.available()
                     && let Some(nodes) = review::saved_nodes(&json)
                     && let Some(&last) = nodes.last()
                     && nodes == e.doc.line(last)
                     && let Ok(game) = e.doc.game(last)
                     && self.review.restore(&game, &nodes, &json)
                 {
+                    self.review.fingerprint = Some(e.original.clone());
                     e.switch(nodes, 0);
                     e.pane = Pane::Review;
                 }
@@ -550,9 +584,10 @@ impl Library {
         self.list(cx);
     }
     fn load_full(&mut self, id: Id, cx: &App) {
+        self.flush(cx);
         self.busy = Some(self.send(Request::LoadFull(id), TaskKind::Load, cx));
     }
-    fn save_copy(&mut self, cx: &App) {
+    fn save_copy(&mut self, cx: &mut App) {
         if let Some(e) = &self.entry
             && self.busy.is_none()
         {
@@ -584,7 +619,7 @@ impl Library {
             ));
         }
     }
-    fn back(&mut self, cx: &App) {
+    fn back(&mut self, cx: &mut App) {
         if self.entry.as_ref().is_some_and(|e| e.dirty) {
             self.confirm = Some(Confirm::Leave);
             return;
@@ -594,7 +629,7 @@ impl Library {
         self.edit = None;
         self.entry = None;
         self.notice = None;
-        self.pending = None;
+        self.discard_snapshot(cx);
         self.confirm = None;
         if self.preview.take().is_some() {
             self.send(Request::Discard, TaskKind::Other, cx);
@@ -613,24 +648,26 @@ impl Library {
             return;
         }
         self.flush(cx);
+        self.discard_snapshot(cx);
         if self.preview.is_some() {
             self.send(Request::Discard, TaskKind::Other, cx);
         }
         w.remove_window();
     }
     fn persist(&mut self, cx: &App) {
-        if let Some(report) = self.review.take_saved()
-            && let Some(e) = self.entry.as_ref()
+        if let Some(e) = self.entry.as_ref()
+            && let Some(fingerprint) = self.review.fingerprint.clone()
+            && let Some((report, final_checkpoint)) =
+                self.review.take_saved(std::time::Instant::now())
         {
-            self.send(
-                Request::SaveReport {
-                    id: e.row.id,
-                    fingerprint: e.doc.fingerprint(),
-                    report,
-                },
-                TaskKind::ReportSave,
-                cx,
+            let id = cx.global::<bridge::Hub>().db.save_checkpoint(
+                e.row.id,
+                fingerprint,
+                report.checkpoint_run.clone(),
+                move || serde_json::to_string(&report),
             );
+            self.tasks
+                .insert(id, TaskKind::ReportSave { final_checkpoint });
         }
     }
     fn flush(&mut self, cx: &App) {
@@ -648,9 +685,12 @@ impl Library {
             self.notice = Some("save_first");
             return;
         }
+        self.persist(cx);
         let (game, path) = self.review_line();
         if !self.review.start(&game, path, cx) {
             self.notice = Some("error");
+        } else {
+            self.review.fingerprint = self.entry.as_ref().map(|e| e.original.clone());
         }
         cx.notify();
     }
@@ -675,17 +715,17 @@ impl Library {
         solution: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(e) = &self.entry {
-            self.send(
-                Request::Puzzle {
-                    id: e.row.id,
-                    node,
-                    fen,
-                    solution,
-                },
-                TaskKind::Puzzle,
-                cx,
+        if let Some(e) = &self.entry
+            && let Some(fingerprint) = self.review.fingerprint.clone()
+        {
+            let id = cx.global::<bridge::Hub>().db.create_puzzle(
+                e.row.id,
+                fingerprint,
+                node,
+                fen,
+                solution,
             );
+            self.tasks.insert(id, TaskKind::Puzzle);
         }
     }
 }

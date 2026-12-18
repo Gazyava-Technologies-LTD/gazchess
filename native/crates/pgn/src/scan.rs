@@ -113,6 +113,7 @@ pub fn scan(
         if mode.blank
             && mode.body
             && !mode.comment
+            && mode.variation == 0
             && trimmed.starts_with(b"1.")
             && !trimmed.starts_with(b"1...")
         {
@@ -161,6 +162,11 @@ pub fn scan(
             mode.body = true;
             let begin = i;
             i += 1;
+            match b {
+                b'(' => mode.variation += 1,
+                b')' => mode.variation = mode.variation.saturating_sub(1),
+                _ => {}
+            }
             if !b"()*".contains(&b) {
                 while i < trimmed.len()
                     && !trimmed[i].is_ascii_whitespace()
@@ -169,10 +175,11 @@ pub fn scan(
                     i += 1;
                 }
             }
-            mode.complete = matches!(
-                &trimmed[begin..i],
-                b"*" | b"1-0" | b"0-1" | b"1/2-1/2" | b"\xc2\xbd-\xc2\xbd"
-            );
+            mode.complete = mode.variation == 0
+                && matches!(
+                    &trimmed[begin..i],
+                    b"*" | b"1-0" | b"0-1" | b"1/2-1/2" | b"\xc2\xbd-\xc2\xbd"
+                );
         }
     }
     send(bytes.len())
@@ -203,6 +210,7 @@ struct Boundary {
     header: bool,
     body: bool,
     comment: bool,
+    variation: usize,
     closes: bool,
     complete: bool,
     blank: bool,

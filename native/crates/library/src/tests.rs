@@ -483,3 +483,86 @@ fn clearing_history_retains_every_game_in_the_trash() {
     ask(&db, Request::Trash(id, false));
     assert_eq!(page(&db, Section::All).total, 1);
 }
+#[test]
+fn replace_updates_document_and_search_when_export_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(dir.path());
+    let mut doc = gazchess_pgn::parse("[White \"?\"]\n[Black \"BlackName\"]\n\n1.e4 *").unwrap();
+    let id = save(&db, doc.clone());
+    let expected = doc.fingerprint();
+    assert_eq!(page(&db, Section::All).games[0].white, "?");
+    doc.tags.remove("White");
+    assert_eq!(doc.fingerprint(), expected);
+    ask(
+        &db,
+        Request::Replace {
+            id,
+            expected,
+            doc: doc.clone(),
+        },
+    );
+    let Event::Full(row, actual) = ask(&db, Request::LoadFull(id)) else {
+        panic!();
+    };
+    assert_eq!(actual, doc);
+    assert_eq!(row.white, "");
+    let Event::Listed(found) = ask(
+        &db,
+        Request::List(Filter {
+            text: "?\nBlackName".into(),
+            ..Default::default()
+        }),
+    ) else {
+        panic!();
+    };
+    assert_eq!(found.total, 0);
+}
+
+#[test]
+fn puzzle_loading_keeps_valid_rows_around_a_corrupt_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(dir.path());
+    let doc = gazchess_pgn::parse("1.e4 e5 *").unwrap();
+    let id = save(&db, doc.clone());
+    for (node, step) in [(0, "e2e4"), (1, "e7e5"), (2, "g1f3")] {
+        ask(
+            &db,
+            Request::Puzzle {
+                id,
+                node,
+                fen: doc.game(node).unwrap().fen(),
+                solution: vec![step.into()],
+            },
+        );
+    }
+    let sql = crate::schema::open(dir.path()).unwrap();
+    sql.execute("UPDATE exercises SET solution='[]' WHERE node=1", [])
+        .unwrap();
+    let Event::Puzzles(puzzles) = ask(&db, Request::Puzzles) else {
+        panic!();
+    };
+    assert_eq!(puzzles.iter().map(|p| p.node).collect::<Vec<_>>(), [2, 0]);
+    assert_eq!(db.take_skipped_puzzles(), 1);
+}
+
+#[test]
+fn stale_review_cannot_create_a_puzzle_even_if_node_and_fen_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(dir.path());
+    let mut doc = gazchess_pgn::parse("1.e4 e5 *").unwrap();
+    let id = save(&db, doc.clone());
+    let old = doc.fingerprint();
+    let fen = doc.game(1).unwrap().fen();
+    doc.tags.insert("White".into(), "Edited".into());
+    ask(
+        &db,
+        Request::Replace {
+            id,
+            expected: old.clone(),
+            doc,
+        },
+    );
+    let job = db.create_puzzle(id, old, 1, fen, vec!["e7e5".into()]);
+    assert_eq!(wait(&db, job).unwrap_err(), Error::Conflict);
+    assert!(matches!(ask(&db, Request::Puzzles), Event::Puzzles(p) if p.is_empty()));
+}

@@ -242,6 +242,16 @@ impl Workbench {
             Kind::Opening => 0,
         };
         let mut d = col().children(warning(cx));
+        if kind == Kind::Puzzle {
+            let skipped = crate::library::skipped_puzzles(cx);
+            if skipped > 0 {
+                d = d.child(div().text_color(rgb(self.theme.warning)).child(format!(
+                    "{} · {} ({skipped})",
+                    msg("personal"),
+                    tr("library.invalid")
+                )));
+            }
+        }
         if has_extra || personal {
             let mut line = row();
             for more in [false, true] {
@@ -283,12 +293,20 @@ impl Workbench {
             d = d.child(small(msg("get_sets"), cx));
         }
         if let Some(status) = a.status {
-            let color = if matches!(status, "incorrect" | "deviation" | "failed" | "limit") {
+            let color = if matches!(
+                status,
+                "incorrect" | "deviation" | "failed" | "limit" | "read_only" | "unsaved"
+            ) {
                 self.theme.warning
             } else {
                 self.theme.accent
             };
-            d = d.child(div().text_color(rgb(color)).child(msg(status)));
+            let text = if status == "read_only" {
+                tr("commands.unavailable")
+            } else {
+                msg(status)
+            };
+            d = d.child(div().text_color(rgb(color)).child(text));
         }
         if kind == Kind::Opening {
             return d.child(self.openings(cx));
@@ -550,9 +568,10 @@ impl Workbench {
                             a.status = Some("need_black");
                         } else {
                             a.selected = list.len();
-                            cx.global_mut::<Manager>()
-                                .edit(|p| p.repertoire.push(branch));
-                            a.status = Some("saved");
+                            a.status = cx
+                                .global_mut::<Manager>()
+                                .edit_repertoire(|p| p.repertoire.push(branch))
+                                .err();
                         }
                     })),
             );
@@ -608,18 +627,36 @@ impl Workbench {
 
     fn repertoire(&self, cx: &mut Context<Self>) -> Div {
         let a = &self.academy.study;
-        let list = &cx.global::<Manager>().progress.repertoire;
-        let n = list.len();
+        let manager = cx.global::<Manager>();
+        let write_status = manager.repertoire_status();
+        let n = manager.progress.repertoire.len();
         let mut d = col()
             .border_t_1()
             .border_color(rgb(self.theme.rule))
             .pt(px(6.))
             .child(msg("repertoire"));
+        match write_status {
+            Some("unsaved") => {
+                d = d.child(action(
+                    "study-retry-save",
+                    msg("save"),
+                    true,
+                    cx,
+                    |s, cx| {
+                        s.academy.study.status =
+                            cx.global_mut::<Manager>().edit_repertoire(|_| {}).err();
+                    },
+                ));
+            }
+            Some("loading") => d = d.child(small(tr("layout_editor.saving"), cx)),
+            Some("saved") => d = d.child(small(tr("library.saved"), cx)),
+            _ => {}
+        }
         if n == 0 {
             return d.child(small(msg("new_branch"), cx));
         }
         let index = a.selected % n;
-        let b = &list[index];
+        let b = &cx.global::<Manager>().progress.repertoire[index];
         let white = b.white;
         let notation = b.notation.clone();
         let mut line = row().child(format!("{}/{} · {}", index + 1, n, side(white)));
@@ -648,11 +685,12 @@ impl Workbench {
                         true,
                         cx,
                         move |s, cx| {
-                            cx.global_mut::<Manager>().edit(|p| {
+                            let result = cx.global_mut::<Manager>().edit_repertoire(|p| {
                                 p.repertoire.remove(index);
                             });
                             s.academy.study.remove = false;
                             s.academy.study.selected = index.min(n.saturating_sub(2));
+                            s.academy.study.status = result.err();
                         },
                     ))
                     .child(action(

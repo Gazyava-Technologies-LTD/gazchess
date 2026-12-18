@@ -261,3 +261,17 @@ fn scan_recovers_after_bad_utf8_moves_and_comments_and_cancels() {
     assert_eq!(count, 1);
     assert_eq!(scan(&path, &cancel, |_, _| panic!()), Err(Cancelled));
 }
+#[test]
+fn scan_keeps_blank_lines_inside_variations() {
+    let first = "1. e4 (\n\n1. d4 d5)\n1... e5 *";
+    let second = "1. c4 *";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("variations.pgn");
+    std::fs::write(&path, format!("{first}\n\n{second}")).unwrap();
+    let mut games = Vec::new();
+    scan(&path, &AtomicBool::new(false), |index, game| {
+        games.push((index, game));
+    })
+    .unwrap();
+    assert_eq!(games, [(1, parse(first)), (2, parse(second))]);
+}

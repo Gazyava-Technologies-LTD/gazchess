@@ -46,17 +46,82 @@ pub(crate) enum Intent {
     Import,
     Store(Snapshot),
 }
+pub(super) struct Write {
+    stamp: u64,
+    revision: u64,
+    fingerprint: String,
+    automatic: bool,
+    replacing: bool,
+}
+
+impl Write {
+    fn apply(self, timeline: &mut Timeline, game: Id) {
+        timeline.db_id = Some(game);
+        timeline.original = self.fingerprint;
+        if timeline.revision == self.revision {
+            timeline.dirty = false;
+            timeline.verified = true;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Writes {
+    reserved: BTreeSet<u64>,
+    active: HashMap<u64, Write>,
+}
+
+impl Writes {
+    fn in_flight(&self, stamp: u64) -> bool {
+        self.active.values().any(|write| write.stamp == stamp)
+    }
+
+    fn blocked(&self, stamp: u64) -> bool {
+        self.reserved.contains(&stamp) || self.in_flight(stamp)
+    }
+
+    fn reserve(&mut self, stamp: u64) -> bool {
+        !self.in_flight(stamp) && self.reserved.insert(stamp)
+    }
+
+    pub fn release(&mut self, stamp: u64) {
+        self.reserved.remove(&stamp);
+    }
+
+    pub fn send(&mut self, db: &db::Library, snapshot: &Snapshot, automatic: bool) -> Option<u64> {
+        let stamp = snapshot.stamp;
+        if stamp != 0 && (self.in_flight(stamp) || (automatic && self.reserved.contains(&stamp))) {
+            return None;
+        }
+        let request = db.send(snapshot.request());
+        if stamp != 0 {
+            self.release(stamp);
+            self.active.insert(
+                request,
+                Write {
+                    stamp,
+                    revision: snapshot.revision,
+                    fingerprint: snapshot.doc.fingerprint(),
+                    automatic,
+                    replacing: snapshot.id.is_some(),
+                },
+            );
+        }
+        Some(request)
+    }
+}
+
 pub(super) struct Hub {
     pub db: db::Library,
     pub starts: VecDeque<Intent>,
     pub replies: VecDeque<(u64, Result<Event, db::Error>)>,
-    pub ack: Vec<(u64, u64, Id, String)>,
     pub train: Option<Game>,
     pub studio: Option<Timeline>,
     trash: Option<u64>,
     opening: bool,
     trainer_opening: bool,
-    automatic: HashMap<u64, (u64, u64, String)>,
+    pub writes: Writes,
+    pub skipped_puzzles: usize,
     failed: HashMap<u64, u64>,
     next: Instant,
 }
@@ -67,13 +132,13 @@ pub(crate) fn install(cx: &mut App) {
         db,
         starts: VecDeque::new(),
         replies: VecDeque::new(),
-        ack: vec![],
         train: None,
         studio: None,
         trash: None,
         opening: false,
         trainer_opening: false,
-        automatic: HashMap::new(),
+        writes: Writes::default(),
+        skipped_puzzles: 0,
         failed: HashMap::new(),
         next: Instant::now(),
     });
@@ -91,7 +156,7 @@ fn handle(cx: &App) -> Option<WindowHandle<Library>> {
 pub(crate) fn clear_history(cx: &mut App) {
     if preferences::current(cx).autosave
         || handle(cx).is_some()
-        || !cx.global::<Hub>().automatic.is_empty()
+        || !cx.global::<Hub>().writes.active.is_empty()
     {
         crate::alerts::post("experience.busy", cx);
         return;
@@ -156,7 +221,11 @@ fn launch(intent: Intent, w: &Window, cx: &mut App) {
                 let hub = cx.global_mut::<Hub>();
                 hub.opening = false;
                 if failed {
-                    hub.starts.clear();
+                    for intent in hub.starts.drain(..) {
+                        if let Intent::Store(snapshot) = intent {
+                            hub.writes.release(snapshot.stamp);
+                        }
+                    }
                     eprintln!("{}", msg("error"));
                 }
             }
@@ -173,21 +242,13 @@ pub(crate) fn open(
 ) {
     let intent = match cmd {
         Command::SaveGame if view.layout == Layout::Trainer => {
-            let game = view.game.clone();
-            let result = view.academy.result();
-            let replay = view.academy.mode == crate::academy::Mode::Replay;
-            let source = replay.then(|| view.academy.tools.source()).flatten();
+            let snapshot = view.academy.pgn_snapshot(&view.game);
             cx.spawn_in(w, async move |view, cx| {
                 let parsed = cx
-                    .background_spawn(async move {
-                        match source {
-                            Some(text) => gazchess_pgn::parse(&text).ok(),
-                            None => Some(Document::from_game(&game, result)),
-                        }
-                    })
+                    .background_spawn(async move { snapshot.document() })
                     .await;
                 let _ = view.update_in(cx, |view, w, cx| {
-                    if let Some(doc) = parsed {
+                    if let Ok(doc) = parsed {
                         launch(
                             Intent::Store(Snapshot {
                                 id: None,
@@ -217,12 +278,7 @@ pub(crate) fn open(
                 view.message = "library.invalid".into();
                 return;
             }
-            if cx
-                .global::<Hub>()
-                .automatic
-                .values()
-                .any(|(stamp, _, _)| *stamp == t.stamp)
-            {
+            if !cx.global_mut::<Hub>().writes.reserve(t.stamp) {
                 view.message = "library.in_progress".into();
                 return;
             }
@@ -246,17 +302,10 @@ fn autosave(main: &Workbench, cx: &mut App) {
         .timelines()
         .filter(|t| t.dirty && t.verified && t.source != Source::Vision)
     {
-        if hub
-            .automatic
-            .values()
-            .any(|(stamp, _, _)| *stamp == t.stamp)
-            || hub.failed.get(&t.stamp) == Some(&t.revision)
-        {
+        if hub.writes.blocked(t.stamp) || hub.failed.get(&t.stamp) == Some(&t.revision) {
             continue;
         }
-        let key = hub.db.send(Snapshot::capture(t).request());
-        hub.automatic
-            .insert(key, (t.stamp, t.revision, t.tree.fingerprint()));
+        hub.writes.send(&hub.db, &Snapshot::capture(t), true);
     }
 }
 pub(crate) fn pump(main: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>) {
@@ -264,6 +313,7 @@ pub(crate) fn pump(main: &mut Workbench, w: &mut Window, cx: &mut Context<Workbe
         return;
     }
     let mut refresh = false;
+    let mut notify = false;
     while let Some((id, event)) = cx.global::<Hub>().db.poll() {
         let hub = cx.global_mut::<Hub>();
         if hub.trash == Some(id) {
@@ -280,42 +330,56 @@ pub(crate) fn pump(main: &mut Workbench, w: &mut Window, cx: &mut Context<Workbe
             refresh = true;
             continue;
         }
-        if let Some((stamp, rev, hash)) = hub.automatic.remove(&id) {
-            if let Ok(Event::Saved(game)) = event {
-                hub.ack.push((stamp, rev, game, hash));
-                refresh = true;
+        if let Some(write) = hub.writes.active.remove(&id) {
+            let automatic = write.automatic;
+            if let Ok(Event::Saved(game)) = &event {
+                hub.failed.remove(&write.stamp);
+                if let Some(timeline) = main.timeline_mut(write.stamp) {
+                    write.apply(timeline, *game);
+                    notify = true;
+                }
+                refresh |= automatic;
             } else {
-                hub.failed.insert(stamp, rev);
-                main.message = format!("library.{}", event.err().map(failure).unwrap_or("error"));
-                cx.notify();
+                hub.failed.insert(write.stamp, write.revision);
+                if automatic {
+                    main.message = format!(
+                        "library.{}",
+                        event
+                            .as_ref()
+                            .err()
+                            .copied()
+                            .map(failure)
+                            .unwrap_or("error")
+                    );
+                    notify = true;
+                } else if write.replacing && matches!(event, Err(db::Error::Conflict)) {
+                    hub.writes.reserve(write.stamp);
+                }
             }
-            continue;
+            if automatic {
+                continue;
+            }
         }
         match event {
             Ok(Event::Ready) => {
                 hub.db.send(Request::Puzzles);
             }
-            Ok(Event::Puzzles(p)) => study::set_personal(cx, p),
+            Ok(Event::Puzzles(p)) => {
+                hub.skipped_puzzles = hub.db.take_skipped_puzzles();
+                study::set_personal(cx, p);
+            }
             Err(_) if id == 0 => {
                 main.message = "library.error".into();
-                cx.notify();
+                notify = true;
             }
             other => hub.replies.push_back((id, other)),
         }
     }
+    if notify {
+        cx.notify();
+    }
     if refresh && let Some(h) = handle(cx) {
         let _ = h.update(cx, |v, _, cx| v.list(cx));
-    }
-    for (stamp, rev, id, hash) in std::mem::take(&mut cx.global_mut::<Hub>().ack) {
-        if let Some(t) = main.timeline_mut(stamp) {
-            t.db_id = Some(id);
-            t.original = hash;
-            if t.revision == rev {
-                t.dirty = false;
-                t.verified = true;
-            }
-            cx.notify();
-        }
     }
     if main.phase == Phase::Manual
         && let Some(t) = cx.global_mut::<Hub>().studio.take()
@@ -368,4 +432,86 @@ pub(crate) fn save_vision(doc: Document, w: &Window, cx: &mut App) {
         w,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Snapshot, Timeline, Writes};
+    use crate::{Game, library::wait_for_event};
+    use gazchess_library::{self as db, Event, Filter, Request};
+
+    #[test]
+    fn delayed_manual_save_binds_later_autosaves_to_one_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::Library::open(dir.path().into());
+        wait_for_event(&db, 0).unwrap();
+        let mut writes = Writes::default();
+        let mut game = Game::default();
+        let mut timeline = Timeline::default();
+        game.record_notation("e4").unwrap();
+        timeline.track(&game);
+        assert!(writes.reserve(timeline.stamp));
+        assert!(
+            writes
+                .send(&db, &Snapshot::capture(&timeline), true)
+                .is_none()
+        );
+        let first = writes
+            .send(&db, &Snapshot::capture(&timeline), false)
+            .unwrap();
+        let expected = timeline.tree.fingerprint();
+
+        game.record_notation("e5").unwrap();
+        timeline.track(&game);
+        assert!(
+            writes
+                .send(&db, &Snapshot::capture(&timeline), true)
+                .is_none()
+        );
+        let Event::Saved(id) = wait_for_event(&db, first).unwrap() else {
+            panic!()
+        };
+        writes
+            .active
+            .remove(&first)
+            .unwrap()
+            .apply(&mut timeline, id);
+        assert_eq!(timeline.db_id, Some(id));
+        assert_eq!(timeline.original, expected);
+        assert!(timeline.dirty);
+
+        let second = writes
+            .send(&db, &Snapshot::capture(&timeline), true)
+            .unwrap();
+        assert!(matches!(wait_for_event(&db, second).unwrap(), Event::Saved(game) if game == id));
+        writes
+            .active
+            .remove(&second)
+            .unwrap()
+            .apply(&mut timeline, id);
+        assert!(!timeline.dirty);
+
+        game.record_notation("Nf3").unwrap();
+        timeline.track(&game);
+        let third = writes
+            .send(&db, &Snapshot::capture(&timeline), true)
+            .unwrap();
+        assert!(matches!(wait_for_event(&db, third).unwrap(), Event::Saved(game) if game == id));
+        writes
+            .active
+            .remove(&third)
+            .unwrap()
+            .apply(&mut timeline, id);
+        let Event::Listed(page) =
+            wait_for_event(&db, db.send(Request::List(Filter::default()))).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(page.total, 1);
+        let Event::Loaded(_, doc) = wait_for_event(&db, db.send(Request::Load(id))).unwrap() else {
+            panic!()
+        };
+        assert_eq!(doc.game(3).unwrap().uci_line(), ["e2e4", "e7e5", "g1f3"]);
+        assert_eq!(timeline.original, doc.fingerprint());
+    }
 }

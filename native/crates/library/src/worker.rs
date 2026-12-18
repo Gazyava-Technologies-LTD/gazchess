@@ -1,4 +1,4 @@
-use crate::{Error, Event, Request, exchange, games, review, schema};
+use crate::{Error, Event, Id, NodeId, Request, exchange, games, review, schema};
 use rusqlite::{Connection, TransactionBehavior, params};
 use std::{
     cell::{Cell, RefCell},
@@ -13,12 +13,20 @@ use std::{
 };
 
 type Reply = (u64, Result<Event, Error>);
+type WorkerReply = (u64, Result<Event, Error>, usize);
 type Stop = Arc<AtomicBool>;
+type WriteOperation = Box<dyn FnOnce(&mut Connection, &Job) -> Result<Event, Error> + Send>;
+
+enum Work {
+    Request(Request),
+    Write(WriteOperation),
+}
 
 pub(super) struct Job {
     id: u64,
     pub stop: Stop,
-    reply: mpsc::Sender<Reply>,
+    reply: mpsc::Sender<WorkerReply>,
+    skipped_puzzles: Cell<usize>,
 }
 impl Job {
     pub fn check(&self) -> Result<(), Error> {
@@ -29,15 +37,16 @@ impl Job {
         }
     }
     pub fn progress(&self, n: usize) {
-        let _ = self.reply.send((self.id, Ok(Event::Progress(n))));
+        let _ = self.reply.send((self.id, Ok(Event::Progress(n)), 0));
     }
 }
 
 pub struct Library {
     sequence: Cell<u64>,
-    tx: Option<mpsc::Sender<(Job, Request)>>,
-    reply: mpsc::Sender<Reply>,
-    rx: mpsc::Receiver<Reply>,
+    tx: Option<mpsc::Sender<(Job, Work)>>,
+    reply: mpsc::Sender<WorkerReply>,
+    rx: mpsc::Receiver<WorkerReply>,
+    skipped_puzzles: Cell<usize>,
     pending: RefCell<BTreeMap<u64, (Stop, bool)>>,
     handle: Option<thread::JoinHandle<()>>,
 }
@@ -45,7 +54,7 @@ pub struct Library {
 impl Library {
     /// `dir` is the profile's games directory. The startup result has id zero.
     pub fn open(dir: PathBuf) -> Self {
-        let (tx, work) = mpsc::channel::<(Job, Request)>();
+        let (tx, work) = mpsc::channel::<(Job, Work)>();
         let (reply, rx) = mpsc::channel();
         let startup = reply.clone();
         let handle = thread::Builder::new()
@@ -54,34 +63,35 @@ impl Library {
                 let mut db = match schema::open(&dir) {
                     Ok(conn) => conn,
                     Err(e) => {
-                        let _ = startup.send((0, Err(e)));
+                        let _ = startup.send((0, Err(e), 0));
                         return;
                     }
                 };
-                let _ = startup.send((0, Ok(Event::Ready)));
-                for (job, request) in work {
-                    let result = run(&mut db, &job, request);
-                    let _ = job.reply.send((job.id, result));
+                let _ = startup.send((0, Ok(Event::Ready), 0));
+                for (job, work) in work {
+                    let result = match work {
+                        Work::Request(request) => run(&mut db, &job, request),
+                        Work::Write(write) => job.check().and_then(|()| write(&mut db, &job)),
+                    };
+                    let _ = job.reply.send((job.id, result, job.skipped_puzzles.get()));
                 }
             })
             .ok();
         if handle.is_none() {
-            let _ = reply.send((0, Err(Error::Open)));
+            let _ = reply.send((0, Err(Error::Open), 0));
         }
         Self {
             sequence: Cell::new(0),
             tx: Some(tx),
             reply,
             rx,
+            skipped_puzzles: Cell::new(0),
             pending: RefCell::default(),
             handle,
         }
     }
     /// Each request has exactly one final event and may deliver progress first.
     pub fn send(&self, request: Request) -> u64 {
-        let id = self.sequence.get() + 1;
-        self.sequence.set(id);
-        let stop = Arc::new(AtomicBool::new(false));
         let transient = matches!(
             request,
             Request::List(_)
@@ -91,6 +101,50 @@ impl Library {
                 | Request::Load(_)
                 | Request::LoadFull(_)
         );
+        self.enqueue(Work::Request(request), transient)
+    }
+
+    pub fn save_checkpoint(
+        &self,
+        id: Id,
+        fingerprint: String,
+        run: String,
+        encode: impl FnOnce() -> Result<String, serde_json::Error> + Send + 'static,
+    ) -> u64 {
+        self.enqueue(
+            Work::Write(Box::new(move |db, job| {
+                let report = encode()?;
+                write(db, job, |tx| {
+                    review::checkpoint(tx, id, &fingerprint, &run, &report)
+                })
+            })),
+            false,
+        )
+    }
+
+    pub fn create_puzzle(
+        &self,
+        id: Id,
+        fingerprint: String,
+        node: NodeId,
+        fen: String,
+        solution: Vec<String>,
+    ) -> u64 {
+        self.enqueue(
+            Work::Write(Box::new(move |db, job| {
+                write(db, job, |tx| {
+                    games::check(tx, id, &fingerprint)?;
+                    review::add(tx, id, node, &fen, &solution)
+                })
+            })),
+            false,
+        )
+    }
+
+    fn enqueue(&self, work: Work, transient: bool) -> u64 {
+        let id = self.sequence.get() + 1;
+        self.sequence.set(id);
+        let stop = Arc::new(AtomicBool::new(false));
         self.pending
             .borrow_mut()
             .insert(id, (stop.clone(), transient));
@@ -98,13 +152,14 @@ impl Library {
             id,
             stop,
             reply: self.reply.clone(),
+            skipped_puzzles: Cell::new(0),
         };
         if self
             .tx
             .as_ref()
-            .is_none_or(|tx| tx.send((job, request)).is_err())
+            .is_none_or(|tx| tx.send((job, work)).is_err())
         {
-            let _ = self.reply.send((id, Err(Error::Open)));
+            let _ = self.reply.send((id, Err(Error::Open), 0));
         }
         id
     }
@@ -114,7 +169,7 @@ impl Library {
         }
     }
     pub fn poll(&self) -> Option<Reply> {
-        let (id, r) = match self.rx.try_recv() {
+        let (id, r, skipped_puzzles) = match self.rx.try_recv() {
             Ok(reply) => reply,
             Err(_)
                 if self
@@ -124,14 +179,21 @@ impl Library {
             {
                 // A failed startup or worker exit must not leave the UI busy.
                 let id = *self.pending.borrow().keys().next()?;
-                (id, Err(Error::Open))
+                (id, Err(Error::Open), 0)
             }
             Err(_) => return None,
         };
+        if matches!(r, Ok(Event::Puzzles(_))) {
+            self.skipped_puzzles.set(skipped_puzzles);
+        }
         if !matches!(r, Ok(Event::Progress(_))) {
             self.pending.borrow_mut().remove(&id);
         }
         Some((id, r))
+    }
+
+    pub fn take_skipped_puzzles(&self) -> usize {
+        self.skipped_puzzles.take()
     }
 }
 impl Drop for Library {
@@ -148,6 +210,19 @@ impl Drop for Library {
             let _ = handle.join();
         }
     }
+}
+
+fn write(
+    db: &mut Connection,
+    job: &Job,
+    work: impl FnOnce(&Connection) -> Result<(), Error>,
+) -> Result<Event, Error> {
+    job.check()?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    work(&tx)?;
+    job.check()?;
+    tx.commit()?;
+    Ok(Event::Changed)
 }
 
 fn run(db: &mut Connection, job: &Job, request: Request) -> Result<Event, Error> {
@@ -233,7 +308,11 @@ fn execute(db: &mut Connection, job: &Job, request: Request) -> Result<Event, Er
             fen,
             solution,
         } => review::add(&tx, id, node, &fen, &solution)?,
-        Puzzles => event = review::puzzles(&tx)?,
+        Puzzles => {
+            let (puzzles, skipped) = review::puzzles(&tx)?;
+            job.skipped_puzzles.set(skipped);
+            event = Event::Puzzles(puzzles);
+        }
     }
     job.check()?;
     tx.commit()?;
@@ -265,6 +344,7 @@ mod tests {
             id: 1,
             stop: Arc::new(AtomicBool::new(false)),
             reply,
+            skipped_puzzles: Cell::new(0),
         };
         let signal = job.stop.clone();
         let before = db.total_changes();

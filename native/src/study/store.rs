@@ -164,14 +164,14 @@ fn apply(root: &Path, op: Operation, stop: &AtomicBool) -> Result<Library> {
 }
 
 enum Request {
-    Save(Progress),
+    Save(u64, Progress),
     Change(Operation, Arc<AtomicBool>),
     Close,
 }
 enum Done {
     Load(Result<Progress>),
     Change(Result<Box<Library>>),
-    Save(Result<()>),
+    Save(u64, Result<()>),
 }
 
 pub(super) struct Manager {
@@ -183,6 +183,8 @@ pub(super) struct Manager {
     pub confirm: Option<Operation>,
     pub running: Option<Arc<AtomicBool>>,
     pub note: Option<&'static str>,
+    save_sequence: u64,
+    repertoire_write: Option<(u64, &'static str)>,
     tx: mpsc::Sender<Request>,
     rx: mpsc::Receiver<Done>,
     handle: Option<thread::JoinHandle<()>>,
@@ -203,9 +205,35 @@ impl Drop for Manager {
 impl Manager {
     pub fn edit(&mut self, f: impl FnOnce(&mut Progress)) {
         f(&mut self.progress);
-        if !self.read_only && self.tx.send(Request::Save(self.progress.clone())).is_err() {
-            self.unsaved = true;
+        if !self.read_only {
+            let _ = self.queue_save();
         }
+    }
+    fn queue_save(&mut self) -> Result<()> {
+        self.save_sequence += 1;
+        self.tx
+            .send(Request::Save(self.save_sequence, self.progress.clone()))
+            .map_err(|_| {
+                self.unsaved = true;
+                "unsaved"
+            })
+    }
+
+    pub fn edit_repertoire(&mut self, f: impl FnOnce(&mut Progress)) -> Result<()> {
+        if self.read_only {
+            return Err("read_only");
+        }
+        f(&mut self.progress);
+        let result = self.queue_save();
+        self.repertoire_write = Some((
+            self.save_sequence,
+            if result.is_ok() { "loading" } else { "unsaved" },
+        ));
+        result
+    }
+
+    pub fn repertoire_status(&self) -> Option<&'static str> {
+        self.repertoire_write.map(|(_, status)| status)
     }
     pub fn change(&mut self, op: Operation) {
         if self.running.is_some() {
@@ -220,44 +248,91 @@ impl Manager {
             self.note = Some(ERROR);
         }
     }
+    fn open(root: PathBuf) -> Self {
+        let (tx, requests) = mpsc::channel();
+        let (reply, rx) = mpsc::channel();
+        let handle = thread::Builder::new()
+            .name("gazchess-academy".into())
+            .spawn(move || {
+                let _ = reply.send(Done::Load(progress(&root)));
+                let _ = reply.send(Done::Change(load(&root).map(Box::new)));
+                while let Ok(job) = requests.recv() {
+                    let response = match job {
+                        Request::Save(sequence, p) => Done::Save(sequence, save(&root, &p)),
+                        Request::Change(op, stop) => {
+                            Done::Change(apply(&root, op, &stop).map(Box::new))
+                        }
+                        Request::Close => break,
+                    };
+                    if reply.send(response).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
+        Self {
+            library: None,
+            pending_personal: Pack::default(),
+            progress: Progress::default(),
+            read_only: true,
+            unsaved: false,
+            confirm: None,
+            running: handle.as_ref().map(|_| Arc::new(AtomicBool::new(false))),
+            note: handle.is_none().then_some(ERROR),
+            save_sequence: 0,
+            repertoire_write: None,
+            tx,
+            rx,
+            handle,
+        }
+    }
+
+    fn receive(&mut self, event: Done) -> bool {
+        match event {
+            Done::Load(Ok(p)) => {
+                self.progress = p;
+                self.read_only = false;
+            }
+            Done::Load(Err(_)) => self.read_only = true,
+            Done::Save(sequence, result) => {
+                if sequence == self.save_sequence {
+                    self.unsaved = result.is_err();
+                }
+                if let Some((latest, status)) = &mut self.repertoire_write
+                    && sequence >= *latest
+                    && *status != "saved"
+                {
+                    *status = if result.is_ok() { "saved" } else { "unsaved" };
+                }
+            }
+            Done::Change(result) => {
+                self.running = None;
+                match result {
+                    Ok(mut lib) => {
+                        lib.personal = std::mem::take(match self.library.as_deref_mut() {
+                            Some(previous) => &mut previous.personal,
+                            None => &mut self.pending_personal,
+                        });
+                        let bad = lib.installed.iter().any(Result::is_err);
+                        self.note = if bad {
+                            Some(BAD)
+                        } else {
+                            self.library.is_some().then_some("done")
+                        };
+                        self.library = Some(lib);
+                        return self.note == Some("done");
+                    }
+                    Err(key) => self.note = Some(key),
+                }
+            }
+        }
+        false
+    }
 }
 
 pub(crate) fn install(cx: &mut App) {
     let root = preferences::store(cx).paths().data.join("academy");
-    let (tx, requests) = mpsc::channel();
-    let (reply, rx) = mpsc::channel();
-    let handle = thread::Builder::new()
-        .name("gazchess-academy".into())
-        .spawn(move || {
-            let _ = reply.send(Done::Load(progress(&root)));
-            let _ = reply.send(Done::Change(load(&root).map(Box::new)));
-            while let Ok(job) = requests.recv() {
-                let response = match job {
-                    Request::Save(p) => Done::Save(save(&root, &p)),
-                    Request::Change(op, stop) => {
-                        Done::Change(apply(&root, op, &stop).map(Box::new))
-                    }
-                    Request::Close => break,
-                };
-                if reply.send(response).is_err() {
-                    break;
-                }
-            }
-        })
-        .ok();
-    cx.set_global(Manager {
-        library: None,
-        pending_personal: Pack::default(),
-        progress: Progress::default(),
-        read_only: true,
-        unsaved: false,
-        confirm: None,
-        running: handle.as_ref().map(|_| Arc::new(AtomicBool::new(false))),
-        note: handle.is_none().then_some(ERROR),
-        tx,
-        rx,
-        handle,
-    });
+    cx.set_global(Manager::open(root));
     cx.on_app_quit(|cx| {
         let manager = cx.remove_global::<Manager>();
         cx.background_spawn(async move { drop(manager) })
@@ -273,34 +348,7 @@ pub(crate) fn poll(cx: &mut App) {
     let mut refresh = false;
     let mut installed = false;
     while let Ok(event) = manager.rx.try_recv() {
-        match event {
-            Done::Load(Ok(p)) => {
-                manager.progress = p;
-                manager.read_only = false;
-            }
-            Done::Load(Err(_)) => manager.read_only = true,
-            Done::Save(result) => manager.unsaved = result.is_err(),
-            Done::Change(result) => {
-                manager.running = None;
-                match result {
-                    Ok(mut lib) => {
-                        lib.personal = std::mem::take(match manager.library.as_deref_mut() {
-                            Some(previous) => &mut previous.personal,
-                            None => &mut manager.pending_personal,
-                        });
-                        let bad = lib.installed.iter().any(Result::is_err);
-                        manager.note = if bad {
-                            Some(BAD)
-                        } else {
-                            manager.library.is_some().then_some("done")
-                        };
-                        installed = manager.note == Some("done");
-                        manager.library = Some(lib);
-                    }
-                    Err(key) => manager.note = Some(key),
-                }
-            }
-        }
+        installed |= manager.receive(event);
         refresh = true;
     }
     if installed {
@@ -312,9 +360,72 @@ pub(crate) fn poll(cx: &mut App) {
 }
 #[cfg(test)]
 mod tests {
-    use super::{BAD, CANCEL, Operation, SETS, apply, progress, read_set, save};
+    use super::{BAD, CANCEL, Manager, Operation, SETS, apply, progress, read_set, save};
     use crate::study::data::Branch;
     use std::{fs, sync::atomic::AtomicBool};
+
+    fn ready(root: &std::path::Path) -> Manager {
+        let mut manager = Manager::open(root.to_path_buf());
+        receive(&mut manager);
+        receive(&mut manager);
+        manager
+    }
+
+    fn receive(manager: &mut Manager) {
+        let event = manager
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        manager.receive(event);
+    }
+
+    fn branch() -> Branch {
+        Branch::from_game(
+            &{
+                let mut game = crate::Game::default();
+                game.record_notation("e4").unwrap();
+                game
+            },
+            true,
+        )
+    }
+
+    #[test]
+    fn damaged_progress_refuses_repertoire_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress.json");
+        fs::write(&path, "broken progress").unwrap();
+        let mut manager = ready(dir.path());
+        assert_eq!(
+            manager.edit_repertoire(|p| p.repertoire.push(branch())),
+            Err("read_only")
+        );
+        assert!(manager.progress.repertoire.is_empty());
+        assert_eq!(manager.repertoire_status(), None);
+        drop(manager);
+        assert_eq!(fs::read(path).unwrap(), b"broken progress");
+    }
+
+    #[test]
+    fn repertoire_reports_pending_failure_and_success_after_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress.json");
+        let mut manager = ready(dir.path());
+        fs::create_dir(&path).unwrap();
+        manager
+            .edit_repertoire(|p| p.repertoire.push(branch()))
+            .unwrap();
+        assert_eq!(manager.repertoire_status(), Some("loading"));
+        receive(&mut manager);
+        assert_eq!(manager.repertoire_status(), Some("unsaved"));
+        assert!(path.is_dir());
+        fs::remove_dir(&path).unwrap();
+        manager.edit_repertoire(|_| {}).unwrap();
+        assert_eq!(manager.repertoire_status(), Some("loading"));
+        receive(&mut manager);
+        assert_eq!(manager.repertoire_status(), Some("saved"));
+        assert_eq!(progress(dir.path()).unwrap().repertoire, [branch()]);
+    }
 
     #[test]
     fn install_verify_cancel_repair_remove_preserves_other_sets() {
