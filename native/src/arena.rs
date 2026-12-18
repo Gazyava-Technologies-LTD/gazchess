@@ -185,6 +185,12 @@ pub fn poll(cx: &mut App) {
             }
             Event::Blocked(i) => {
                 st.blocked.insert(i);
+                if let Some((_, tour)) = &st.pending {
+                    st.live.retain(|idx, _| {
+                        let (a, b, _) = tour.pair(*idx);
+                        a != i && b != i
+                    });
+                }
                 st.message = msg("blocked").into();
                 notice = Some("blocked");
             }
@@ -439,4 +445,120 @@ impl Arena {
         })
         .detach()
     }
+}
+
+// Isolated release check. No real capture, no component downloads.
+pub async fn smoke(main: WindowHandle<crate::Workbench>, cx: &mut AsyncApp) {
+    let delay = |cx: &AsyncApp, ms| cx.background_executor().timer(Duration::from_millis(ms));
+    delay(cx, 400).await;
+    main.update(cx, |v, _, cx| {
+        for _ in 0..2 {
+            crate::vision::lost(cx, false, "capture.missing");
+            let reading = gazchess_vision::Reading {
+                pieces: crate::Game::default().pieces(),
+                flipped: false,
+                marked: vec![],
+                uncertain: true,
+                confidence: None,
+                backend: "Fenshot",
+            };
+            crate::vision::reading(
+                v,
+                cx,
+                crate::Region {
+                    x: 0,
+                    y: 0,
+                    side: 320,
+                },
+                reading,
+                Duration::ZERO,
+            );
+        }
+    })
+    .unwrap();
+    delay(cx, 500).await;
+    cx.update(|cx| {
+        assert!(
+            !cx.windows()
+                .iter()
+                .any(|w| w.downcast::<crate::settings::Settings>().is_some())
+        );
+        open(cx)
+    });
+    delay(cx, 700).await;
+    let view = cx.update(|cx| {
+        cx.windows()
+            .iter()
+            .find_map(|h| h.downcast::<Arena>())
+            .unwrap()
+    });
+    for lang in ["ru", "uk", "be", "lv", "en-femboy", "en"] {
+        main.update(cx, |v, w, cx| {
+            preferences::edit(cx, |p| p.language = lang.into());
+            v.toggle_themes(w, cx);
+            v.theme_key("down", cx)
+        })
+        .unwrap();
+        delay(cx, 250).await;
+        main.update(cx, |v, _, cx| {
+            assert_eq!(preferences::current(cx).theme, "graphite");
+            assert_ne!(
+                preferences::theme(cx).editor,
+                preferences::themed("graphite", cx).editor
+            );
+            v.theme_key("escape", cx);
+        })
+        .unwrap();
+        delay(cx, 250).await;
+        cx.update(|cx| {
+            assert_eq!(
+                preferences::theme(cx).editor,
+                preferences::themed("graphite", cx).editor
+            )
+        });
+    }
+    main.update(cx, |v, w, cx| {
+        v.toggle_themes(w, cx);
+        v.theme_key("down", cx);
+        v.theme_key("enter", cx);
+    })
+    .unwrap();
+    delay(cx, 350).await;
+    cx.update(|cx| assert_ne!(preferences::store(cx).prefs().theme, "graphite"));
+    view.update(cx, |v, _, cx| {
+        let e = &power::entries(cx)[0];
+        v.seats = (1..=4).map(|i| Seat::from(e, 1, 16 * i)).collect();
+        v.tab = 1;
+        v.grid = true;
+        let mut tour = v.tour(cx);
+        tour.clock = [10, 0];
+        tour.lanes = 2;
+        tour.openings = vec![Opening::line("mate", "f3 e5 g4").unwrap()];
+        submit(Request::Start(tour), cx);
+        cx.notify();
+    })
+    .unwrap();
+    for _ in 0..300 {
+        delay(cx, 100).await;
+        if cx.update(|cx| !state(cx).running) {
+            break;
+        }
+    }
+    cx.update(|cx| {
+        let st = state(cx);
+        assert_eq!(st.history.len(), 12);
+        assert_eq!(st.ratings.len(), 4);
+        assert!(st.history.iter().all(|g| g.result == "0-1"));
+    });
+    for i in 0..5 {
+        view.update(cx, |v, _, cx| {
+            v.tab = if i < 4 { 2 } else { 3 };
+            v.plot = i;
+            cx.notify()
+        })
+        .unwrap();
+        delay(cx, 180).await;
+    }
+    println!("ARENA PASS");
+    cx.update(|cx| cx.quit());
 }

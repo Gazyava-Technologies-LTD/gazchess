@@ -1075,9 +1075,15 @@ fn main() {
         Some("--measure-ui-quick") => Some(false),
         _ => None,
     };
-    let isolated = smoke || measure.is_some();
-    let Some(_instance) = platform::Instance::acquire() else {
-        return;
+    let arena_check = mode.as_deref() == Some("--smoke-arena");
+    let isolated = smoke || measure.is_some() || arena_check;
+    let _instance = if arena_check {
+        None
+    } else {
+        let Some(instance) = platform::Instance::acquire() else {
+            return;
+        };
+        Some(instance)
     };
     let store = if isolated {
         gazchess_settings::Store::isolated()
@@ -1125,7 +1131,9 @@ fn main() {
                 .detach();
                 cx.activate(true);
             });
-            if smoke {
+            if arena_check {
+                arena::smoke(main, cx).await;
+            } else if smoke {
                 smoke::run(main, start, cx).await;
             } else if let Some(full) = measure {
                 measure::run(main, start, full, cx).await;

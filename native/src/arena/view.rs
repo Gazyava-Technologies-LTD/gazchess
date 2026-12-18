@@ -54,7 +54,7 @@ fn step(
     cx: &Context<Arena>,
     key: &'static str,
     value: impl ToString,
-    change: fn(&mut Arena, bool),
+    change: impl Fn(&mut Arena, bool) + Copy + 'static,
 ) -> Div {
     row()
         .child(button(
@@ -99,9 +99,15 @@ impl Arena {
             ))
             .child(s.stats.gpu.clone());
         let mut profiles = row();
-        for (i, key) in ["Eco", "Balanced", "Performance", "Scientific", "Custom"]
-            .iter()
-            .enumerate()
+        for (i, key) in [
+            power::msg("eco"),
+            power::msg("balanced"),
+            power::msg("performance"),
+            msg("science"),
+            power::msg("custom"),
+        ]
+        .iter()
+        .enumerate()
         {
             profiles = profiles.child(button(
                 cx,
@@ -134,7 +140,7 @@ impl Arena {
                 .child(step(
                     cx,
                     "gpu-batch",
-                    ["Auto", "8", "16", "32", "64", "128", "256"][self.batch],
+                    [msg("automatic"), "8", "16", "32", "64", "128", "256"][self.batch],
                     |v, up| v.batch = alter(v.batch as u32, up, 1, 0, 6) as usize,
                 ));
         } else {
@@ -220,11 +226,11 @@ impl Arena {
         let roster = card(t, msg("seats")).child(add).child(selected);
         let mut modes = row();
         for (i, label) in [
-            "Quick · 2",
-            "Balanced · 10",
-            "Thorough · 50",
-            "Marathon · 200",
-            "Custom",
+            format!("{} · 2", msg("quick")),
+            format!("{} · 10", power::msg("balanced")),
+            format!("{} · 50", msg("thorough")),
+            format!("{} · 200", msg("marathon")),
+            power::msg("custom").to_owned(),
         ]
         .iter()
         .enumerate()
@@ -232,7 +238,7 @@ impl Arena {
             modes = modes.child(button(
                 cx,
                 format!("format{i}"),
-                *label,
+                label.clone(),
                 self.mode == i,
                 move |v, _, _| v.mode = i,
             ))
@@ -248,12 +254,12 @@ impl Arena {
         }
         let mut clocks = row();
         for (i, label) in [
-            msg("auto"),
-            "Bullet · 1+0",
-            "Blitz · 3+2",
-            "Rapid · 10+0",
-            "Classical · 30+0",
-            "Custom",
+            msg("auto").to_owned(),
+            format!("{} · 1+0", tr("coach.bullet")),
+            format!("{} · 3+2", tr("coach.blitz")),
+            format!("{} · 10+0", tr("coach.rapid")),
+            format!("{} · 30+0", tr("coach.classical")),
+            power::msg("custom").to_owned(),
         ]
         .iter()
         .enumerate()
@@ -261,7 +267,7 @@ impl Arena {
             clocks = clocks.child(button(
                 cx,
                 format!("clock{i}"),
-                *label,
+                label.clone(),
                 self.clock == i,
                 move |v, _, _| v.clock = i,
             ))
@@ -302,6 +308,9 @@ impl Arena {
                 let mut tour = v.tour(cx);
                 tour.openings = v.openings.clone();
                 fastrand::shuffle(&mut tour.openings);
+                v.scientific = tour.scientific;
+                v.filter = None;
+                v.clock_filter = None;
                 submit(Request::Start(tour), cx);
                 v.tab = 1;
                 v.cache.clear()
@@ -370,8 +379,8 @@ impl Arena {
             let names = format!(
                 "#{} · {} — {}",
                 idx + 1,
-                tour.seats[a].name,
-                tour.seats[b].name
+                tour.seats[a].label(),
+                tour.seats[b].label()
             );
             games = games.child(button(
                 cx,
@@ -396,17 +405,25 @@ impl Arena {
                     .or_default()
                     .image(board::Board::new(&g, None, "", t, false, dim as u32), w);
                 boards = boards.child(
-                    card(t, names)
-                        .w(px(dim + 26.))
-                        .child(div().truncate().child(tour.openings[o].name.clone()))
-                        .child(img(image).size(px(dim)))
-                        .child(format!(
-                            "{}  ·  {}  ·  {}   #{}",
-                            duration(c[0] / 1000),
-                            l.score,
-                            duration(c[1] / 1000),
-                            l.ply
-                        )),
+                    card(
+                        t,
+                        format!(
+                            "#{} · {} — {}",
+                            idx + 1,
+                            tour.seats[a].name,
+                            tour.seats[b].name
+                        ),
+                    )
+                    .w(px(dim + 26.))
+                    .child(div().truncate().child(tour.openings[o].name.clone()))
+                    .child(img(image).size(px(dim)))
+                    .child(format!(
+                        "{}  ·  {}  ·  {}   #{}",
+                        duration(c[0] / 1000),
+                        l.score,
+                        duration(c[1] / 1000),
+                        l.ply
+                    )),
                 );
             }
         }
@@ -437,13 +454,14 @@ impl Arena {
         let t = preferences::theme(cx);
         let mut out = card(t, msg("archive"));
         let page = self.page.min(s.history.len().saturating_sub(1) / 20);
+        let last = s.history.len().saturating_sub(1) / 20;
         out = out.child(step(
             cx,
             "page",
             format!("{} / {}", page + 1, s.history.len().div_ceil(20).max(1)),
-            |v, up| {
+            move |v, up| {
                 v.page = if up {
-                    v.page + 1
+                    (v.page + 1).min(last)
                 } else {
                     v.page.saturating_sub(1)
                 }
@@ -505,9 +523,14 @@ impl Render for Arena {
                 .font_weight(FontWeight::BOLD)
                 .child("Engine Arena"),
         );
-        for (i, caption) in [msg("setup"), "Live", "Strength", msg("archive")]
-            .into_iter()
-            .enumerate()
+        for (i, caption) in [
+            msg("setup"),
+            msg("live"),
+            power::msg("strength"),
+            msg("archive"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             nav = nav.child(button(
                 cx,
@@ -520,6 +543,7 @@ impl Render for Arena {
         let s = state(cx);
         if let Some((id, tour)) = &s.pending {
             let id = *id;
+            let scientific = tour.scientific;
             let count = s.history.iter().filter(|g| g.tour == id).count();
             let remaining = tour.total().saturating_sub(count);
             let played = s.history.len().saturating_sub(s.at_start);
@@ -545,6 +569,9 @@ impl Render for Arena {
                         msg("resume"),
                         true,
                         move |v, _, cx| {
+                            v.scientific = scientific;
+                            v.filter = None;
+                            v.clock_filter = None;
                             submit(Request::Resume(id), cx);
                             v.tab = 1
                         },
@@ -630,7 +657,14 @@ impl Arena {
             let name = CLOCKS
                 .iter()
                 .position(|c| *c == clock)
-                .map_or("Custom", |i| ["Bullet", "Blitz", "Rapid", "Classical"][i]);
+                .map_or(power::msg("custom"), |i| {
+                    [
+                        tr("coach.bullet"),
+                        tr("coach.blitz"),
+                        tr("coach.rapid"),
+                        tr("coach.classical"),
+                    ][i]
+                });
             clocks = clocks.child(button(
                 cx,
                 format!("clock-{clock:?}"),
@@ -650,7 +684,7 @@ impl Arena {
         let mut nav = row().child(button(
             cx,
             "scientific",
-            "Scientific",
+            msg("science"),
             self.scientific,
             |v, _, _| v.scientific = !v.scientific,
         ));
@@ -663,7 +697,7 @@ impl Arena {
                 move |v, _, _| v.plot = i,
             ));
         }
-        let mut panel = card(t, "Strength · Δ Elo")
+        let mut panel = card(t, format!("{} · Δ Elo", power::msg("strength")))
             .child(filters)
             .child(clocks)
             .child(nav)
@@ -679,8 +713,15 @@ impl Arena {
         if self.plot == 3 {
             grid = grid.child(
                 row()
-                    .child(div().w(px(265.)).child(msg("heat")))
-                    .children((1..=sorted.len()).map(|i| div().w(px(49.)).child(format!("#{i}")))),
+                    .flex_nowrap()
+                    .child(div().w(px(390.)).flex_shrink_0().child(msg("heat")))
+                    .children((1..=sorted.len()).map(|i| {
+                        div()
+                            .w(px(49.))
+                            .flex_shrink_0()
+                            .text_center()
+                            .child(format!("#{i}"))
+                    })),
             )
         }
         let threads: BTreeMap<_, _> = history
@@ -706,7 +747,7 @@ impl Arena {
         for (i, &(name, r)) in sorted.iter().enumerate() {
             let mut line = row().flex_nowrap().child(
                 div()
-                    .w(px(265.))
+                    .w(px(390.))
                     .flex_shrink_0()
                     .truncate()
                     .child(format!("#{}  {}", i + 1, name)),
@@ -726,7 +767,10 @@ impl Arena {
                         div()
                             .w(px(49.))
                             .flex_shrink_0()
-                            .bg(rgb(t.selected))
+                            .bg(rgba(
+                                (color << 8)
+                                    | pct.map_or(0u32, |v| (20. + (v - 50.).abs() * 1.5) as u32),
+                            ))
                             .text_color(rgb(color))
                             .text_center()
                             .child(pct.map_or("—".into(), |v| format!("{v:.0}%"))),
@@ -793,9 +837,9 @@ impl Arena {
                 .w_full()
                 .overflow_x_scroll()
                 .child(grid.min_w(px(if self.plot == 3 {
-                    280. + sorted.len() as f32 * 56.
+                    405. + sorted.len() as f32 * 56.
                 } else {
-                    900.
+                    1050.
                 }))),
         )
     }

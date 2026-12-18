@@ -266,3 +266,10 @@ fn preview_export_recovery_and_failed_import_are_atomic() {
     assert_eq!(recovered.prefs(), &expected);
     assert_eq!(fs::read_to_string(active).unwrap(), bad);
 }
+#[test]
+fn gpu_editions_survive_settings_import() {
+    for id in ["lc0-cudnn", "lc0-cuda12", "lc0-dml"] {
+        let text = format!("schema_version=1\n[engine]\nname='{id}'\n");
+        assert_eq!(load(&text).unwrap().engines.session.engine, id);
+    }
+}

@@ -110,6 +110,21 @@ pub fn monitor() -> String {
         sys.used_memory() as f64 / 1073741824.,
         sys.total_memory() as f64 / 1073741824.
     );
+    let sensors = sysinfo::Components::new_with_refreshed_list();
+    if let Some(temp) = sensors
+        .iter()
+        .filter(|s| {
+            let name = s.label().to_ascii_lowercase();
+            ["cpu", "package", "tctl", "tdie", "coretemp"]
+                .iter()
+                .any(|key| name.contains(key))
+        })
+        .map(|s| s.temperature())
+        .filter(|v| (0.0..140.).contains(v))
+        .max_by(f32::total_cmp)
+    {
+        line.push_str(&format!(" · CPU {temp:.0}°C"));
+    }
     if let Some(card) = nvidia() {
         line.push_str(" · ");
         line.push_str(&card)
