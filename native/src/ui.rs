@@ -153,6 +153,16 @@ fn percentages(wdl: [u16; 3]) -> [u16; 3] {
 
 impl Workbench {
     fn button(&self, cmd: Cmd, tip: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.styled_button(cmd, tip, None, cx)
+    }
+
+    fn styled_button(
+        &self,
+        cmd: Cmd,
+        tip: &'static str,
+        colors: Option<(u32, u32)>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t = self.theme;
         if let Some(reason) = self.unavailable(cmd) {
             return row(28.)
@@ -175,8 +185,16 @@ impl Workbench {
             .cursor_pointer()
             .focusable()
             .tab_stop(true)
-            .hover(move |s| s.bg(rgb(t.color(Role::Hover))).text_color(rgb(t.text)))
-            .active(move |s| s.bg(rgb(t.color(Role::Pressed))))
+            .hover(move |s| match colors {
+                Some((hover, _)) => s.bg(rgb(hover)),
+                None if cmd == Cmd::Close => s.bg(rgb(0x813437)),
+                None => s.bg(rgb(t.color(Role::Hover))).text_color(rgb(t.text)),
+            })
+            .active(move |s| {
+                s.bg(rgb(
+                    colors.map_or(t.color(Role::Pressed), |(_, pressed)| pressed)
+                ))
+            })
             .focus_visible(move |s| s.border_2().border_color(rgb(t.color(Role::Focus))))
             .tooltip(move |_, cx| cx.new(|_| Hint(tip.clone())).into())
             .on_click(cx.listener(move |s, _, w, cx| s.command(cmd, w, cx)))
@@ -300,10 +318,7 @@ impl Workbench {
                     ))
             })
             .child(self.tool(Cmd::Minimize, "M3 8H13", tr("widget.minimize"), cx))
-            .child(
-                self.tool(Cmd::Close, "M3 3L13 13M13 3L3 13", tr("widget.close"), cx)
-                    .hover(|s| s.bg(rgb(0x813437))),
-            )
+            .child(self.tool(Cmd::Close, "M3 3L13 13M13 3L3 13", tr("widget.close"), cx))
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -945,13 +960,14 @@ impl Workbench {
                 0x1e2838, 0x344761, 0xc7d5e9, 0x23344d, 0x3d567a, 0x26354b, 0x192231,
             )
         };
-        self.button(
+        self.styled_button(
             cmd,
             if stop {
                 tr("capture.stop_tip")
             } else {
                 tr("capture.start_tip")
             },
+            Some((hover, press)),
             cx,
         )
         .h(px(32.))
@@ -964,8 +980,6 @@ impl Workbench {
         .border_1()
         .border_color(rgb(line))
         .text_color(rgb(fg))
-        .hover(move |s| s.bg(rgb(hover)))
-        .active(move |s| s.bg(rgb(press)))
         .child(
             label(title)
                 .text_size(px(if stacked { 12. } else { 14. }))
