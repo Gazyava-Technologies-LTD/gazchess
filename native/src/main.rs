@@ -1305,12 +1305,17 @@ fn begin_trainer_open(opening: &mut bool) -> bool {
 }
 
 pub(crate) fn request_update_exit(cx: &mut App) -> bool {
-    if config_editor::hold_exit(cx)
+    request_update_exit_with(cx, vision::busy)
+}
+
+fn request_update_exit_with(cx: &mut App, vision_busy: fn(&App) -> bool) -> bool {
+    if arena::hold_exit(cx)
+        || config_editor::hold_exit(cx)
         || library::hold_exit(cx)
         || layout_editor::hold_exit(cx)
         || power::hub(cx).running.is_some()
         || power::hub(cx).series.is_some()
-        || vision::busy(cx)
+        || vision_busy(cx)
         || vision_package::busy(cx)
         || recording::busy(cx)
         || vision_benchmark::busy(cx)

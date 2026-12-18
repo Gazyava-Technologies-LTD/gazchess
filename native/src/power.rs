@@ -228,16 +228,30 @@ fn approved_hash(path: &Path, expected: &str) -> std::io::Result<bool> {
     Ok(bytes == expected.as_bytes())
 }
 
-fn known(folder: &Path, canonical: &Path, record: &ExternalEngine) -> bool {
-    if record.sha256.len() != 64 || !record.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return false;
-    }
-    match approved_hash(&trust_file(folder, canonical), &record.sha256) {
-        Ok(matches) => matches,
+fn migrate_trust(
+    folder: &Path,
+    canonical: &Path,
+    record: &ExternalEngine,
+) -> std::io::Result<bool> {
+    use std::io::{ErrorKind, Write};
+    let path = trust_file(folder, canonical);
+    match approved_hash(&path, &record.sha256) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            approved_hash(&legacy_file(folder, record), &record.sha256).unwrap_or(false)
+            if !approved_hash(&legacy_file(folder, record), &record.sha256).unwrap_or(false) {
+                return Ok(false);
+            }
+            let mut file = tempfile::NamedTempFile::new_in(folder)?;
+            file.write_all(record.sha256.as_bytes())?;
+            file.as_file().sync_all()?;
+            match file.persist_noclobber(&path) {
+                Ok(_) => Ok(true),
+                Err(e) if e.error.kind() == ErrorKind::AlreadyExists => {
+                    approved_hash(&path, &record.sha256)
+                }
+                Err(e) => Err(e.error),
+            }
         }
-        Err(_) => false,
+        result => result,
     }
 }
 
@@ -318,20 +332,14 @@ fn verify(
     trust: &Path,
 ) -> Result<Approval, String> {
     if let Some(record) = existing
-        && (path != Path::new(&record.path) || !known(trust, path, record))
+        && path != Path::new(&record.path)
     {
         return Err("power.untrusted".into());
     }
     let canonical = canonical_engine(path)?;
-    if let Some(record) = existing
-        && path != canonical
-        && !known(trust, &canonical, record)
-    {
-        return Err("power.untrusted".into());
-    }
     let (sha256, size) = digest(&canonical)?;
     if let Some(record) = existing {
-        if record.sha256 != sha256 {
+        if record.sha256 != sha256 || !migrate_trust(trust, &canonical, record).unwrap_or(false) {
             return Err("power.untrusted".into());
         }
         // Startup only reads metadata. A verified but idle engine stays closed.
@@ -449,7 +457,9 @@ pub fn entries(cx: &App) -> Vec<Entry> {
             size: item.map_or(0, |i| i.bytes) + weights.map_or(0, |w| w.bytes),
             ready: item.is_some()
                 && pkg.compatible()
-                && (pkg.requires.is_none() || weights.is_some())
+                && pkg
+                    .requires
+                    .is_none_or(|id| weights.is_some() && !h.busy(id))
                 && !h.busy(pkg.id),
             hardware: pkg.hardware.into(),
             version: item.map_or(pkg.version, |i| &i.version).into(),
@@ -467,7 +477,7 @@ pub fn entries(cx: &App) -> Vec<Entry> {
         entries.push(Entry {
             id: e.id.clone(),
             name: e.name.clone(),
-            path: Some(e.path.clone().into()),
+            path: Some(trusted.map_or_else(|| PathBuf::from(&e.path), |a| a.canonical.clone())),
             sha: Some(e.sha256.clone()),
             size: trusted.map_or(0, |a| a.size),
             ready: trusted.is_some() && !h.busy(&e.id),
@@ -659,14 +669,33 @@ mod tests {
     fn approval_depends_on_actual_bytes_and_location() {
         let dir = tempfile::tempdir().unwrap();
         let trust = dir.path().join("trusted-uci");
-        let p = dir.path().join("untrusted");
-        std::fs::write(&p, "fixture only").unwrap();
+        let binary = dir.path().join("engine");
+        std::fs::write(&binary, "fixture only").unwrap();
+        #[cfg(unix)]
+        let p = {
+            let alias = dir.path().join("untrusted");
+            std::os::unix::fs::symlink(&binary, &alias).unwrap();
+            alias
+        };
+        #[cfg(windows)]
+        let p = binary.clone();
         let record = ExternalEngine {
             id: "user-uci".into(),
             name: "Fixture".into(),
             path: p.display().to_string(),
-            sha256: digest(&p).unwrap().0,
+            sha256: digest(&binary).unwrap().0,
         };
+        let profile = format!(
+            "[[engine.external]]\nid = {:?}\nname = {:?}\npath = {:?}\nsha256 = {:?}\n",
+            record.id, record.name, record.path, record.sha256
+        );
+        let record = gazchess_settings::editor::File::Settings
+            .validate(&profile)
+            .unwrap()
+            .engines
+            .external
+            .pop()
+            .unwrap();
         assert_eq!(
             verify(&p, Some(&record), &trust).unwrap_err(),
             "power.untrusted"
@@ -674,12 +703,23 @@ mod tests {
         std::fs::create_dir_all(&trust).unwrap();
         let canonical = canonical_engine(&p).unwrap();
         std::fs::write(legacy_file(&trust, &record), &record.sha256).unwrap();
+        std::fs::write(&binary, "modified before migration").unwrap();
+        assert!(verify(&p, Some(&record), &trust).is_err());
+        assert!(!trust_file(&trust, &canonical).exists());
+        std::fs::write(&binary, "fixture only").unwrap();
         let caps = Capabilities {
-            options: vec![uci::UciOption {
-                name: "Backend".into(),
-                default: Some("onnx-dml".into()),
-                ..Default::default()
-            }],
+            options: vec![
+                uci::UciOption {
+                    name: "Backend".into(),
+                    default: Some("onnx-dml".into()),
+                    ..Default::default()
+                },
+                uci::UciOption {
+                    name: "WeightsFile".into(),
+                    default: Some("gpu-network.pb.gz".into()),
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         };
         write_record(
@@ -690,14 +730,29 @@ mod tests {
         let approved = verify(&p, Some(&record), &trust).unwrap();
         assert_eq!(approved.external, record);
         assert_eq!(gpu_backend(&approved.capabilities), Some("onnx-dml"));
+        assert_eq!(
+            approved
+                .capabilities
+                .option("WeightsFile")
+                .unwrap()
+                .default
+                .as_deref(),
+            Some("gpu-network.pb.gz")
+        );
+        assert!(approved_hash(&trust_file(&trust, &canonical), &record.sha256).unwrap());
+        std::fs::remove_file(legacy_file(&trust, &record)).unwrap();
+        assert_eq!(
+            verify(&p, Some(&record), &trust).unwrap().external.id,
+            record.id
+        );
         assert!(verify(&dir.path().join("other"), Some(&record), &trust).is_err());
-        std::fs::write(&p, "modified").unwrap();
+        std::fs::write(&binary, "modified").unwrap();
         assert!(verify(&p, Some(&record), &trust).is_err());
         let modified = ExternalEngine {
-            sha256: digest(&p).unwrap().0,
+            sha256: digest(&binary).unwrap().0,
             ..record
         };
-        assert!(!known(&trust, &canonical, &modified));
+        assert!(verify(&p, Some(&modified), &trust).is_err());
     }
 
     #[test]
@@ -725,7 +780,7 @@ mod tests {
         };
         write_trust(&trust, &canonical, &v2.sha256).unwrap();
         assert!(verify(&canonical, Some(&v2), &trust).is_ok());
-        assert!(!known(&trust, &canonical, &v1));
+        assert!(!approved_hash(&trust_file(&trust, &canonical), &v1.sha256).unwrap());
         revoke(&trust, &canonical).unwrap();
         std::fs::write(&path, "version 1").unwrap();
         assert_eq!(

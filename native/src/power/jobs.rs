@@ -63,6 +63,12 @@ impl Drop for Running {
     }
 }
 impl Hub {
+    pub(crate) fn adding_external(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|job| matches!(job.action, Action::Add(_)))
+    }
+
     pub fn busy(&self, id: &str) -> bool {
         self.running
             .as_ref()
@@ -72,8 +78,25 @@ impl Hub {
             .any(|j| j.mutation() && j.id() == id)
     }
 }
+fn mutation_blocked(action: &Action, cx: &App) -> bool {
+    match action {
+        Action::Add(path) => {
+            current(cx)
+                .engines
+                .external
+                .iter()
+                .any(|e| Path::new(&e.path) == path && in_use(&e.id, cx))
+                || hub(cx)
+                    .approvals
+                    .iter()
+                    .any(|a| a.canonical == *path && in_use(&a.external.id, cx))
+        }
+        _ => action.mutation() && in_use(action.id(), cx),
+    }
+}
+
 pub fn enqueue(cx: &mut App, action: Action) {
-    if action.mutation() && in_use(action.id(), cx) {
+    if mutation_blocked(&action, cx) {
         cx.global_mut::<Hub>().feedback = Some("power.assigned".into());
         cx.refresh_windows();
         return;
@@ -116,6 +139,7 @@ fn perform(
     root: &Path,
     trust: &Path,
     approved_path: Option<&Path>,
+    reserved_paths: &[PathBuf],
     stop: &AtomicBool,
     tx: &mpsc::Sender<Event>,
 ) -> Result<Change, String> {
@@ -134,7 +158,11 @@ fn perform(
         Action::Check => {}
         Action::Remove(id) => components::remove(root, &id).map_err(error)?,
         Action::Add(path) => {
-            return verify(&path, None, trust).map(|approval| Change::Approve(approval, path));
+            let canonical = canonical_engine(&path)?;
+            if reserved_paths.contains(&canonical) {
+                return Err("power.assigned".into());
+            }
+            return verify(&canonical, None, trust).map(|approval| Change::Approve(approval, path));
         }
         Action::Forget(e) => {
             let path = Path::new(&e.path);
@@ -241,11 +269,21 @@ fn start(cx: &mut App) {
     if matches!(&action, Action::Probe(entry) if !active_probe(entry, cx)) {
         return;
     }
-    if action.mutation() && in_use(action.id(), cx) {
+    if mutation_blocked(&action, cx) {
         cx.global_mut::<Hub>().feedback = Some("power.assigned".into());
         cx.refresh_windows();
         return;
     }
+    let reserved_paths = if matches!(action, Action::Add(_)) {
+        hub(cx)
+            .approvals
+            .iter()
+            .filter(|a| in_use(&a.external.id, cx))
+            .map(|a| a.canonical.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let h = cx.global_mut::<Hub>();
     let root = h.root.clone();
     let trust = h.trust.clone();
@@ -266,7 +304,15 @@ fn start(cx: &mut App) {
         rx,
     });
     cx.background_spawn(async move {
-        let result = perform(action, &root, &trust, approved_path.as_deref(), &stop, &tx);
+        let result = perform(
+            action,
+            &root,
+            &trust,
+            approved_path.as_deref(),
+            &reserved_paths,
+            &stop,
+            &tx,
+        );
         let _ = tx.send(Event::Finish(result));
     })
     .detach();
@@ -482,6 +528,7 @@ mod tests {
             dir.path(),
             &trust,
             None,
+            &[],
             &AtomicBool::new(false),
             &tx,
         )
@@ -520,7 +567,7 @@ mod tests {
         };
         let legacy = legacy_file(&trust, &external);
         std::fs::write(&legacy, &external.sha256).unwrap();
-        assert!(known(&trust, &file, &external));
+        assert!(approved_hash(&legacy_file(&trust, &external), &external.sha256).unwrap());
         if block_cleanup {
             std::fs::remove_file(&legacy).unwrap();
             std::fs::create_dir(&legacy).unwrap();
@@ -537,7 +584,7 @@ mod tests {
             let action = Action::Forget(external.clone());
             let (tx, rx) = mpsc::channel();
             let stop = Arc::new(AtomicBool::new(false));
-            let result = perform(action.clone(), dir.path(), &trust, None, &stop, &tx);
+            let result = perform(action.clone(), dir.path(), &trust, None, &[], &stop, &tx);
             let caps = Capabilities::default();
             cx.set_global(Hub {
                 approvals: vec![Approval {
@@ -563,12 +610,12 @@ mod tests {
                 "{:?}",
                 hub(cx).feedback
             );
-            assert!(!known(&trust, &file, &external));
+            assert!(!approved_hash(&trust_file(&trust, &file), &external.sha256).unwrap());
             assert_eq!(legacy.exists(), block_cleanup);
             if block_cleanup {
                 std::fs::remove_dir(&legacy).unwrap();
                 std::fs::write(&legacy, &external.sha256).unwrap();
-                assert!(!known(&trust, &file, &external));
+                assert!(verify(&file, Some(&external), &trust).is_err());
             }
             let store = crate::preferences::store(cx);
             let gazchess_settings::editor::Response::Opened(doc) = store
@@ -734,4 +781,31 @@ fn main() {
             }
         }
     }
+}
+#[test]
+fn add_checks_the_resolved_path_before_probing_or_replacing_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("engine");
+    std::fs::write(&path, "fixture only").unwrap();
+    let canonical = canonical_engine(&path).unwrap();
+    let digest = digest(&canonical).unwrap().0;
+    write_trust(dir.path(), &canonical, &digest).unwrap();
+    #[cfg(unix)]
+    let path = {
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        alias
+    };
+    let (tx, _) = mpsc::channel();
+    let result = perform(
+        Action::Add(path),
+        dir.path(),
+        dir.path(),
+        None,
+        std::slice::from_ref(&canonical),
+        &AtomicBool::new(false),
+        &tx,
+    );
+    assert!(matches!(result, Err(error) if error == "power.assigned"));
+    assert!(approved_hash(&trust_file(dir.path(), &canonical), &digest).unwrap());
 }

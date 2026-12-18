@@ -35,6 +35,8 @@ fn button(
     let t = preferences::theme(cx);
     div()
         .id(id.into())
+        .focusable()
+        .tab_stop(true)
         .px(px(8.))
         .py(px(4.))
         .rounded(px(3.))
@@ -44,6 +46,7 @@ fn button(
         .bg(rgb(if selected { t.selected } else { t.editor }))
         .cursor_pointer()
         .hover(move |d| d.bg(rgb(t.selected)))
+        .focus_visible(move |d| d.border_color(rgb(t.color(gazchess_palette::Role::Focus))))
         .child(caption.into())
         .on_click(cx.listener(move |v, _, w, cx| {
             click(v, w, cx);
@@ -308,12 +311,14 @@ impl Arena {
                 let mut tour = v.tour(cx);
                 tour.openings = v.openings.clone();
                 fastrand::shuffle(&mut tour.openings);
-                v.scientific = tour.scientific;
-                v.filter = None;
-                v.clock_filter = None;
-                submit(Request::Start(tour), cx);
-                v.tab = 1;
-                v.cache.clear()
+                let scientific = tour.scientific;
+                if submit(Request::Start(tour), cx) {
+                    v.scientific = scientific;
+                    v.filter = None;
+                    v.clock_filter = None;
+                    v.tab = 1;
+                    v.cache.clear();
+                }
             }));
         }
         let opening = row()
@@ -373,6 +378,7 @@ impl Arena {
                 .map(|l| l.idx)
         };
         let dim = if self.grid { 230. } else { 380. };
+        let board_side = px(dim).min((w.viewport_size().width - px(50.)).max(px(0.)));
         self.cache.retain(|idx, _| s.live.contains_key(idx));
         for (&idx, l) in &s.live {
             let (a, b, o) = tour.pair(idx);
@@ -414,9 +420,11 @@ impl Arena {
                             tour.seats[b].name
                         ),
                     )
-                    .w(px(dim + 26.))
+                    .w(board_side + px(26.))
+                    .min_w_0()
+                    .max_w_full()
                     .child(div().truncate().child(tour.openings[o].name.clone()))
-                    .child(img(image).size(px(dim)))
+                    .child(img(image).size(board_side))
                     .child(format!(
                         "{}  ·  {}  ·  {}   #{}",
                         duration(c[0] / 1000),
@@ -487,27 +495,7 @@ impl Arena {
                         format!("save-{tour}-{idx}"),
                         msg("library"),
                         false,
-                        move |_, w, cx| {
-                            let path = state(cx).path.clone();
-                            let job =
-                                cx.background_spawn(
-                                    async move { runner::document(&path, tour, idx) },
-                                );
-                            cx.spawn_in(w, async move |view, cx| {
-                                let doc = job.await;
-                                let _ = view.update_in(cx, |_, w, cx| {
-                                    if let Some(doc) = doc {
-                                        crate::library::save_document(
-                                            doc,
-                                            gazchess_library::Source::Training,
-                                            w,
-                                            cx,
-                                        )
-                                    }
-                                });
-                            })
-                            .detach();
-                        },
+                        move |_, _, cx| save_game(tour, idx, cx),
                     )),
             );
         }
@@ -569,11 +557,12 @@ impl Render for Arena {
                         msg("resume"),
                         true,
                         move |v, _, cx| {
-                            v.scientific = scientific;
-                            v.filter = None;
-                            v.clock_filter = None;
-                            submit(Request::Resume(id), cx);
-                            v.tab = 1
+                            if submit(Request::Resume(id), cx) {
+                                v.scientific = scientific;
+                                v.filter = None;
+                                v.clock_filter = None;
+                                v.tab = 1;
+                            }
                         },
                     ))
                     .child(button(
@@ -581,7 +570,9 @@ impl Render for Arena {
                         "finish",
                         msg("finish"),
                         false,
-                        move |_, _, cx| submit(Request::Finish(id), cx),
+                        move |_, _, cx| {
+                            submit(Request::Finish(id), cx);
+                        },
                     ))
             }
         }

@@ -121,6 +121,9 @@ pub(super) struct Hub {
     opening: bool,
     trainer_opening: bool,
     pub writes: Writes,
+    document_reads: usize,
+    document_writes: BTreeSet<u64>,
+    document_error: bool,
     pub skipped_puzzles: usize,
     failed: HashMap<u64, u64>,
     next: Instant,
@@ -138,6 +141,9 @@ pub(crate) fn install(cx: &mut App) {
         opening: false,
         trainer_opening: false,
         writes: Writes::default(),
+        document_reads: 0,
+        document_writes: BTreeSet::new(),
+        document_error: false,
         skipped_puzzles: 0,
         failed: HashMap::new(),
         next: Instant::now(),
@@ -167,6 +173,13 @@ pub(crate) fn clear_history(cx: &mut App) {
     }
 }
 pub(crate) fn hold_exit(cx: &mut App) -> bool {
+    if cx
+        .try_global::<Hub>()
+        .is_some_and(|hub| hub.document_reads > 0 || !hub.document_writes.is_empty())
+    {
+        crate::alerts::post("experience.busy", cx);
+        return true;
+    }
     handle(cx).is_some_and(|handle| {
         handle
             .update(cx, |v, w, cx| {
@@ -313,9 +326,30 @@ pub(crate) fn pump(main: &mut Workbench, w: &mut Window, cx: &mut Context<Workbe
         return;
     }
     let mut refresh = false;
-    let mut notify = false;
+    let mut notify = std::mem::take(&mut cx.global_mut::<Hub>().document_error);
+    if notify {
+        main.message = "library.error".into();
+    }
+    let mut reveal_saved_document = false;
     while let Some((id, event)) = cx.global::<Hub>().db.poll() {
         let hub = cx.global_mut::<Hub>();
+        if hub.document_writes.remove(&id) {
+            let key = match event {
+                Ok(Event::Saved(_)) => {
+                    refresh = true;
+                    reveal_saved_document = true;
+                    "saved"
+                }
+                other => {
+                    let key = other.err().map(failure).unwrap_or("error");
+                    main.message = format!("library.{key}");
+                    notify = true;
+                    key
+                }
+            };
+            crate::alerts::post(&format!("library.{key}"), cx);
+            continue;
+        }
         if hub.trash == Some(id) {
             hub.trash = None;
             hub.db.send(Request::Puzzles);
@@ -381,6 +415,9 @@ pub(crate) fn pump(main: &mut Workbench, w: &mut Window, cx: &mut Context<Workbe
     if refresh && let Some(h) = handle(cx) {
         let _ = h.update(cx, |v, _, cx| v.list(cx));
     }
+    if reveal_saved_document {
+        launch(Intent::Browse, w, cx);
+    }
     if main.phase == Phase::Manual
         && let Some(t) = cx.global_mut::<Hub>().studio.take()
     {
@@ -418,16 +455,13 @@ pub(crate) fn pump(main: &mut Workbench, w: &mut Window, cx: &mut Context<Workbe
     autosave(main, cx);
 }
 pub(crate) fn save_vision(doc: Document, w: &Window, cx: &mut App) {
-    save_document(doc, Source::Vision, w, cx)
-}
-pub(crate) fn save_document(doc: Document, source: Source, w: &Window, cx: &mut App) {
     launch(
         Intent::Store(Snapshot {
             id: None,
             doc,
             stamp: 0,
             revision: 0,
-            source,
+            source: Source::Vision,
             confirm: false,
             nodes: vec![],
             expected: String::new(),
@@ -437,11 +471,126 @@ pub(crate) fn save_document(doc: Document, source: Source, w: &Window, cx: &mut 
     );
 }
 
+pub(crate) fn save_document(
+    read: impl FnOnce() -> Result<Document, String> + Send + 'static,
+    source: Source,
+    cx: &mut App,
+) {
+    cx.global_mut::<Hub>().document_reads += 1;
+    let task = cx.background_spawn(async move { read() });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            let hub = cx.global_mut::<Hub>();
+            hub.document_reads -= 1;
+            match result {
+                Ok(doc) => {
+                    let id = hub.db.send(Request::Save {
+                        id: None,
+                        source,
+                        doc,
+                    });
+                    hub.document_writes.insert(id);
+                }
+                Err(error) => {
+                    hub.document_error = true;
+                    eprintln!("{}: {error}", msg("error"));
+                    crate::alerts::post("library.error", cx);
+                }
+            }
+        });
+    })
+    .detach();
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Snapshot, Timeline, Writes};
     use crate::{Game, library::wait_for_event};
     use gazchess_library::{self as db, Event, Filter, Request};
+
+    #[test]
+    fn arena_document_save_outlives_its_view_and_reports_read_errors() {
+        use super::{Hub, hold_exit, install, save_document};
+        use crate::{preferences, theme_store::ThemeStore};
+        use gpui::QuitMode;
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+
+        let _locale = crate::LOCALE_TEST.lock().unwrap();
+        gpui_platform::headless()
+            .with_quit_mode(QuitMode::Explicit)
+            .run(|cx| {
+                let store = gazchess_settings::Store::isolated();
+                let themes = ThemeStore::new(store.config_dir().join("themes"));
+                preferences::install(store, themes, cx);
+                install(cx);
+                let document = gazchess_pgn::parse("1. f3 e5 2. g4 Qh4# 0-1").unwrap();
+                let expected = document.clone();
+                let (closed, read) = mpsc::channel();
+                save_document(
+                    move || {
+                        read.recv_timeout(Duration::from_secs(2)).unwrap();
+                        Ok(document)
+                    },
+                    db::Source::Training,
+                    cx,
+                );
+                assert!(hold_exit(cx));
+                assert!(cx.windows().is_empty());
+                closed.send(()).unwrap();
+                cx.spawn(async move |cx| {
+                    let timer = cx.background_executor().clone();
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    let game = loop {
+                        if let Some(game) = cx.update(|cx| {
+                            assert!(hold_exit(cx));
+                            let hub = cx.global_mut::<Hub>();
+                            while let Some((id, event)) = hub.db.poll() {
+                                if hub.document_writes.remove(&id) {
+                                    let Event::Saved(game) = event.unwrap() else {
+                                        panic!("missing save confirmation")
+                                    };
+                                    return Some(game);
+                                }
+                            }
+                            None
+                        }) {
+                            break game;
+                        }
+                        assert!(Instant::now() < deadline);
+                        timer.timer(Duration::from_millis(5)).await;
+                    };
+                    cx.update(|cx| {
+                        assert!(!hold_exit(cx));
+                        let hub = cx.global::<Hub>();
+                        let id = hub.db.send(Request::Load(game));
+                        let Event::Loaded(_, stored) = wait_for_event(&hub.db, id).unwrap() else {
+                            panic!("missing saved game")
+                        };
+                        assert_eq!(stored, expected);
+                        save_document(
+                            || Err("missing Arena game".into()),
+                            db::Source::Training,
+                            cx,
+                        );
+                        assert!(hold_exit(cx));
+                    });
+                    while cx.update(hold_exit) {
+                        assert!(Instant::now() < deadline);
+                        timer.timer(Duration::from_millis(5)).await;
+                    }
+                    cx.update(|cx| {
+                        assert!(cx.global::<Hub>().document_error);
+                        assert!(cx.global::<Hub>().document_writes.is_empty());
+                        cx.quit();
+                    });
+                })
+                .detach();
+            });
+    }
 
     #[test]
     fn delayed_manual_save_binds_later_autosaves_to_one_game() {
