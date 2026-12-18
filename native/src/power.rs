@@ -212,6 +212,23 @@ fn trusted_file(folder: &Path, record: &ExternalEngine) -> PathBuf {
 fn known(folder: &Path, record: &ExternalEngine) -> bool {
     std::fs::read_to_string(trusted_file(folder, record)).is_ok_and(|s| s == record.sha256)
 }
+fn gpu_backend(c: &Capabilities) -> Option<&str> {
+    c.option("Backend")?.default.as_deref().filter(|b| {
+        let name = b.to_ascii_lowercase();
+        [
+            "cuda",
+            "cudnn",
+            "opencl",
+            "onnx-dml",
+            "onnx-trt",
+            "onnx-cuda",
+            "vulkan",
+            "rocm",
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+    })
+}
 fn verify(
     path: &Path,
     existing: Option<&ExternalEngine>,
@@ -239,11 +256,26 @@ fn verify(
         return Ok(Approval {
             external: record.clone(),
             size,
-            capabilities: Capabilities::default(),
+            capabilities: std::fs::read(trusted_file(trust, record).with_extension("json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
         });
     }
     let path_str = path.to_str().ok_or("power.bad_path")?.to_owned();
     let capabilities = uci::probe_verified(path, &sha256)?;
+    if gpu_backend(&capabilities).is_some() {
+        let cfg = Config {
+            path: Some(path.to_owned()),
+            expected_sha256: Some(sha256.clone()),
+            ..Default::default()
+        };
+        gazchess_engine::Player::start(&cfg, &|| false)?.best(
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            500,
+            &|| false,
+        )?;
+    }
     if digest(path)?.0 != sha256 {
         return Err("power.untrusted".into());
     }
@@ -266,6 +298,9 @@ fn verify(
     };
     {
         std::fs::create_dir_all(trust).map_err(|e| e.to_string())?;
+        if let Ok(b) = serde_json::to_vec(&capabilities) {
+            let _ = std::fs::write(trusted_file(trust, &external).with_extension("json"), b);
+        }
         std::fs::write(trusted_file(trust, &external), &external.sha256)
             .map_err(|e| e.to_string())?;
     }
@@ -351,7 +386,9 @@ pub fn entries(cx: &App) -> Vec<Entry> {
             sha: Some(e.sha256.clone()),
             size: trusted.map_or(0, |a| a.size),
             ready: trusted.is_some() && !h.busy(&e.id),
-            hardware: "UCI".into(),
+            hardware: trusted
+                .and_then(|a| gpu_backend(&a.capabilities))
+                .map_or_else(|| "UCI".into(), |b| format!("GPU · {b}")),
             version: e.sha256.chars().take(12).collect(),
             weights: None,
         });
@@ -375,13 +412,13 @@ pub fn plan(cx: &App, task: Task) -> Plan {
             version: String::new(),
             weights: None,
         });
-    make_plan(
-        choice,
-        e,
-        prefs.analysis_ms,
-        &hub(cx).machine,
-        hub(cx).caps.get(&choice.engine),
-    )
+    candidate(cx, task, e)
+}
+pub fn candidate(cx: &App, task: Task, e: Entry) -> Plan {
+    let prefs = current(cx);
+    let choice = prefs.engines.choice(task);
+    let caps = hub(cx).caps.get(&e.id);
+    make_plan(choice, e, prefs.analysis_ms, &hub(cx).machine, caps)
 }
 
 pub fn in_use(id: &str, cx: &App) -> bool {
@@ -391,7 +428,8 @@ pub fn in_use(id: &str, cx: &App) -> bool {
             .any(|&task| current(cx).engines.choice(task).engine == name)
             || hub(cx).series.as_ref().is_some_and(|s| s.contains(name))
     };
-    assigned(id)
+    crate::arena::in_use(id, cx)
+        || assigned(id)
         || components::catalog()
             .iter()
             .any(|p| p.requires == Some(id) && assigned(p.id))

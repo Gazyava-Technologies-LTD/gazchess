@@ -17,6 +17,7 @@ fn load(code: &str) -> Messages {
         "color/",
         "power/",
         "compare/",
+        "arena/",
         "sources/",
         "workbench/",
         "academy/",

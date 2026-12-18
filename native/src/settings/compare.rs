@@ -56,6 +56,7 @@ impl Key {
 
 #[derive(Default)]
 pub(super) struct Comparison {
+    highlight: Option<usize>,
     checked: Option<BTreeSet<String>>,
     budget: Option<u32>,
     pinned: Option<Vec<Key>>,
@@ -94,7 +95,16 @@ impl Comparison {
                     && r.report.ms == ms
                     && r.profile == profile
                     && checked.contains(&r.id)
-                    && seen.insert((&r.id, &r.hardware, &r.version, &r.weights))
+                    && seen.insert((
+                        &r.id,
+                        &r.hardware,
+                        &r.version,
+                        &r.weights,
+                        r.report.config.threads,
+                        r.report.config.hash_mb,
+                        r.report.config.multipv,
+                        r.report.config.depth,
+                    ))
             })
             .collect()
     }
@@ -212,7 +222,7 @@ fn ink(t: Theme, i: usize) -> u32 {
 }
 
 // Draw with GPUI paths so labels use the selected UI font at every zoom.
-fn chart(rows: &[&Record], t: Theme) -> Div {
+fn chart(rows: &[&Record], t: Theme, highlight: Option<usize>) -> Div {
     let metrics = axes(rows);
     let count = metrics.len();
     let scores = metrics.iter().map(|m| m.scores(rows)).collect::<Vec<_>>();
@@ -265,9 +275,13 @@ fn chart(rows: &[&Record], t: Theme) -> Div {
                 if let Ok(path) = grid.build() {
                     w.paint_path(path, rgb(t.rule));
                 }
-                for k in 0..series {
+                for k in (0..series)
+                    .filter(|k| Some(*k) != highlight)
+                    .chain(highlight.filter(|&k| k < series))
+                {
                     let color = ink(t, k);
-                    let mut line = PathBuilder::stroke(px(2.));
+                    let mut line =
+                        PathBuilder::stroke(px(if highlight == Some(k) { 4. } else { 2. }));
                     if k != 0 {
                         line = line.dash_array(&[px(if k == 1 { 6. } else { 2. }), px(4.)]);
                     }
@@ -305,7 +319,7 @@ fn chart(rows: &[&Record], t: Theme) -> Div {
     )
 }
 
-fn measurements(rows: &[&Record], t: Theme) -> Div {
+fn measurements(rows: &[&Record], t: Theme, cx: &App) -> Div {
     let mut table = col().gap(px(2.)).flex_shrink_0();
     let line = |title: &'static str, values: Vec<String>| {
         row()
@@ -339,11 +353,22 @@ fn measurements(rows: &[&Record], t: Theme) -> Div {
         ))
         .child(line(
             msg("strength"),
-            vec![msg("no_rating").to_owned(); rows.len()],
+            rows.iter()
+                .map(|r| {
+                    crate::arena::strength(
+                        &r.id,
+                        &r.version,
+                        r.report.config.threads,
+                        r.report.config.hash_mb,
+                        cx,
+                    )
+                    .unwrap_or_else(|| msg("no_rating").to_owned())
+                })
+                .collect(),
         ))
 }
 
-fn results(rows: &[&Record], t: Theme) -> Div {
+fn results(rows: &[&Record], t: Theme, highlight: Option<usize>, cx: &Context<Settings>) -> Div {
     let mut legend = col().gap(px(9.)).flex_1().min_w_0();
     let mut header = row()
         .h(px(23.))
@@ -363,6 +388,13 @@ fn results(rows: &[&Record], t: Theme) -> Div {
         );
         legend = legend.child(
             col()
+                .id(("series", i))
+                .on_hover(cx.listener(move |v, over: &bool, _, cx| {
+                    if *over || v.compare.highlight == Some(i) {
+                        v.compare.highlight = over.then_some(i);
+                        cx.notify()
+                    }
+                }))
                 .child(
                     row().child(series_key(t, i)).child(
                         div()
@@ -390,7 +422,7 @@ fn results(rows: &[&Record], t: Theme) -> Div {
                     .rounded(px(4.))
                     .bg(rgb(t.panel))
                     .pr(px(6.))
-                    .child(chart(rows, t))
+                    .child(chart(rows, t, highlight))
                     .child(
                         div()
                             .id("series-legend")
@@ -419,7 +451,7 @@ fn results(rows: &[&Record], t: Theme) -> Div {
                 col()
                     .min_w(px(115. + rows.len() as f32 * 130.))
                     .child(header)
-                    .child(measurements(rows, t)),
+                    .child(measurements(rows, t, cx)),
             ),
         )
         .child(small(t).child(text("calculation")))
@@ -722,7 +754,7 @@ impl Settings {
             &current(cx).engines.choice(task).profile,
         );
         let selected = rows.iter().map(|r| Key::of(r)).collect::<Vec<_>>();
-        let comparison = (!rows.is_empty()).then(|| results(&rows, t));
+        let comparison = (!rows.is_empty()).then(|| results(&rows, t, self.compare.highlight, cx));
         panel = if let Some(result) = comparison {
             panel.child(result).child(rule(t))
         } else {

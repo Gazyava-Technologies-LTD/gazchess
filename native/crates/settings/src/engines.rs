@@ -140,8 +140,16 @@ impl EngineSettings {
             external.sha256.make_ascii_lowercase();
         }
         let validate = |section, field, engine: &str, profile: &str| {
-            if !matches!(engine, "stockfish" | "lc0" | "berserk" | "reckless")
-                && !ids.contains(engine)
+            if !matches!(
+                engine,
+                "stockfish"
+                    | "lc0"
+                    | "lc0-cudnn"
+                    | "lc0-cuda12"
+                    | "lc0-dml"
+                    | "berserk"
+                    | "reckless"
+            ) && !ids.contains(engine)
             {
                 return Err(Invalid::new(
                     section,

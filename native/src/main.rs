@@ -3,6 +3,7 @@
 mod about;
 mod academy;
 mod alerts;
+mod arena;
 mod art;
 mod audio;
 mod board;
@@ -532,6 +533,7 @@ impl Workbench {
             }
             library::pump(self, window, cx);
             power::poll(cx);
+            arena::poll(cx);
             study::poll(cx);
             vision_package::poll(cx);
             vision::poll(self, window, cx);
@@ -1089,6 +1091,7 @@ fn main() {
         study::install(cx);
         library::install(cx);
         alerts::install(cx);
+        arena::install(cx);
         audio::install(cx);
         tray::install(cx);
         updates::install(cx, isolated);

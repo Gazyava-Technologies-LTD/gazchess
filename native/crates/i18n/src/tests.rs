@@ -43,6 +43,7 @@ fn all_catalogs_match_english() {
         "color/",
         "power/",
         "compare/",
+        "arena/",
         "sources/",
         "workbench/",
         "academy/",

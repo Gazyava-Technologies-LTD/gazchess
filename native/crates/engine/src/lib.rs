@@ -28,6 +28,19 @@ impl Player {
         session.new_game(cancel)?;
         Ok(Self(session))
     }
+    pub fn minibatch(&self, size: u32, cancel: &dyn Fn() -> bool) -> Result<(), String> {
+        if size == 0 {
+            return Ok(());
+        }
+        let (lo, hi) = self.0.caps.range("MinibatchSize").ok_or("MinibatchSize")?;
+        if !(lo..=hi).contains(&size) {
+            return Err("MinibatchSize".into());
+        }
+        self.0.ready(
+            &format!("setoption name MinibatchSize value {size}\n"),
+            cancel,
+        )
+    }
     pub fn best(&self, fen: &str, ms: u32, cancel: &dyn Fn() -> bool) -> Result<Analysis, String> {
         let pos = position(fen).ok_or("FEN")?;
         self.0.search(1, &pos, ms, cancel, |_| {}).map(|p| p.0)
