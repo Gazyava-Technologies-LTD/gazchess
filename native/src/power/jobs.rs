@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn cancelled_probe_does_not_deduplicate_reselection() {
-        gpui_platform::headless().run(|cx| {
+        crate::tests::run_headless_test(|cx| {
             cx.set_global(Hub::default());
             let request = entry();
             let (_tx, rx) = mpsc::channel();
@@ -455,7 +455,6 @@ mod tests {
                 hub(cx).queue.iter().map(Action::id).collect::<Vec<_>>(),
                 ["other-uci", &request.id]
             );
-            cx.quit();
         });
     }
 
@@ -529,7 +528,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         std::fs::remove_dir(&root).unwrap();
 
-        gpui_platform::headless().run(move |cx| {
+        crate::tests::run_headless_test(move |cx| {
             let _locale = crate::LOCALE_TEST.lock().unwrap();
             let store = gazchess_settings::Store::isolated();
             let themes = crate::theme_store::ThemeStore::new(store.config_dir().join("themes"));
@@ -588,7 +587,6 @@ mod tests {
                     .external
                     .is_empty()
             );
-            cx.quit();
         });
     }
 
@@ -642,7 +640,7 @@ fn main() {
             path: path.to_str().unwrap().into(),
             sha256,
         };
-        gpui_platform::headless().run(move |cx| {
+        crate::tests::run_headless_test(move |cx| {
             cx.set_global(Active(gazchess_settings::Preferences::default()));
             cx.set_global(Hub {
                 loaded: true,
@@ -707,7 +705,6 @@ fn main() {
                 assert!(hub(cx).feedback.is_none());
                 fs::remove_file(stalled).unwrap();
             }
-            cx.quit();
         });
     }
 

@@ -1439,7 +1439,41 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{begin_trainer_open, focus_step};
+    use super::{App, begin_trainer_open, focus_step};
+
+    pub(super) fn run_headless_test(test: impl FnOnce(&mut App) + 'static) {
+        gpui_platform::headless().run(|cx| {
+            test(cx);
+            // Calloop clears any stop request made before its event loop starts.
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    #[test]
+    fn headless_test_exits_after_running_quit_hook() {
+        use std::{cell::Cell, rc::Rc, sync::mpsc, thread, time::Duration};
+
+        let (finished, result) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let quit = Rc::new(Cell::new(false));
+            let hook = quit.clone();
+            run_headless_test(move |cx| {
+                cx.on_app_quit(move |_| {
+                    let hook = hook.clone();
+                    async move { hook.set(true) }
+                })
+                .detach();
+            });
+            finished.send(quit.get()).unwrap();
+        });
+        assert!(
+            result
+                .recv_timeout(Duration::from_secs(10))
+                .expect("headless event loop did not exit"),
+            "headless app skipped its quit hook"
+        );
+        worker.join().unwrap();
+    }
 
     #[test]
     fn fen_tab_cycle_visits_input_cancel_copy_apply_in_both_directions() {

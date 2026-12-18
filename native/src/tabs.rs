@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn active_and_inactive_tab_assignments_end_when_the_owner_is_released() {
-        gpui_platform::headless().run(|cx| {
+        crate::tests::run_headless_test(|cx| {
             cx.set_global(preferences::Active(Preferences::default()));
             cx.set_global(power::Hub::default());
             let owner = cx.new(|cx| {
@@ -437,7 +437,6 @@ mod tests {
             let _flush = cx.new(|_| ());
             assert!(!power::in_use("old-tab-engine", cx));
             assert!(!power::in_use("current-tab-engine", cx));
-            cx.quit();
         });
     }
 
@@ -446,7 +445,7 @@ mod tests {
         use gazchess_settings::editor::{File, Response};
         use std::{fs, time::Duration};
 
-        gpui_platform::headless().run(|cx| {
+        crate::tests::run_headless_test(|cx| {
             let _locale = crate::LOCALE_TEST.lock().unwrap();
             let language = gazchess_i18n::language();
             let store = gazchess_settings::Store::isolated();
@@ -483,7 +482,6 @@ mod tests {
             assert_eq!(preferences::current(cx).analysis_ms, 2500);
             assert_eq!(persisted(), before);
             gazchess_i18n::set_language(language);
-            cx.quit();
         });
     }
 

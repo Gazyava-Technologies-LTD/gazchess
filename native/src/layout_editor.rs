@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn layout_writes_block_exit_until_the_persist_result_is_polled() {
-        gpui_platform::headless().run(|cx| {
+        crate::tests::run_headless_test(|cx| {
             cx.set_global(State::default());
             let dir = tempfile::tempdir().unwrap();
             for op in [Operation::Save, Operation::Apply, Operation::Delete] {
@@ -483,7 +483,6 @@ mod tests {
             poll(cx);
             assert!(!hold_exit(cx));
             assert_eq!(cx.global::<State>().error, Some("io"));
-            cx.quit();
         });
     }
 }
