@@ -73,6 +73,24 @@ pub(crate) fn crown(n: f32, scale: f32) -> impl IntoElement {
     .size(px(n))
 }
 
+/// A single-tone version of the tilted GazChess crown for small title bars.
+/// Use vector geometry so the tips stay crisp at fractional UI scales.
+pub(crate) fn title_crown(accent: u32) -> impl IntoElement {
+    let source = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 24 24">
+        <g fill="#{accent:06x}" transform="rotate(10 12 12)">
+        <path d="M2.5 8 8 11 12 5 16 11 21.5 8 19 17Q12 16 5 17ZM5.3 18.5Q12 17.5 18.7 18.5L19 21Q12 20 5 21Z"/>
+        <circle cx="2.5" cy="6.6" r="1.7"/><circle cx="12" cy="3.6" r="1.9"/><circle cx="21.5" cy="6.6" r="1.7"/>
+        </g></svg>"##
+    );
+    img(Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        source.into_bytes(),
+    )))
+    .size(px(14.))
+    .flex_shrink_0()
+}
+
 pub(crate) struct Hint(pub(crate) SharedString);
 impl Render for Hint {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -208,7 +226,7 @@ impl Workbench {
                     .when(cfg!(target_os = "linux"), |d| {
                         d.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                     })
-                    .child(crown(19., window.scale_factor()))
+                    .child(title_crown(t.accent))
                     .child(mono("GazChess", 12.).when(narrow, |d| {
                         d.text_size(theme::font(1, 12.).1.min(px(12.)))
                             .flex_shrink_0()

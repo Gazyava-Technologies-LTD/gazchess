@@ -398,7 +398,7 @@ impl Render for Editor {
                             .when(cfg!(target_os = "linux"), |r| {
                                 r.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                             })
-                            .child(crate::ui::crown(19., w.scale_factor()))
+                            .child(crate::ui::title_crown(t.accent))
                             .child(div().font_family(MONO).child("GazChess"))
                             .child(
                                 div()
