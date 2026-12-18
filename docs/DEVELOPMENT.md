@@ -1,33 +1,33 @@
-# Разработка и проверка GazChess
+# Developing and testing GazChess
 
-[Контракт продукта](PRODUCT.md) · [Этапы](ROADMAP.md) · [Структура модулей](ARCHITECTURE.md) · [Исходное задание Foundation](GOAL.md)
+[Product contract](PRODUCT.md) · [Roadmap](ROADMAP.md) · [Module structure](ARCHITECTURE.md) · [Original Foundation brief](GOAL.md)
 
-## Как работать в репозитории
+## Working in the repository
 
-1. Сверить текущую ветку и локальные правки. База для реализации должна содержать актуальную спецификацию и бренд. Для больших функций использовать отдельные ветки с понятными именами, например `codex/feature/settings`, `codex/feature/themes` и `codex/fix/window-bounds`.
-2. Вести изменения небольшими коммитами. Отдельно оформлять изменения данных, интерфейса, проверок и поставки, когда их можно проверять независимо. Описывать наблюдаемое поведение, способ проверки и ограничения.
-3. Для PR в `main` проверять Windows и Linux. У изменений интерфейса сверять узкое, компактное и широкое окна, ввод с клавиатуры и длинные переводы. Не включать в Git рабочие каталоги, загруженные среды выполнения, файлы пользователя и снимки чужих партий.
-4. После проверки этапа обновлять [дорожную карту](ROADMAP.md), [пользовательскую справку](../README.md) и соответствующий раздел спецификации. Изменение кода без выпуска ещё не означает, что оно доступно в текущей опубликованной версии.
+1. Check the current branch and local edits. Start from the latest specification and branding. Use descriptive branches for large changes, such as `codex/feature/settings`, `codex/feature/themes` and `codex/fix/window-bounds`.
+2. Make small commits. Separate data, interface, tests and packaging when independently verifiable. Describe observed behavior, verification and limitations.
+3. Check Windows and Linux for PRs targeting `main`. Test UI changes in narrow, compact and wide windows with keyboard input and long translations. Keep working directories, downloaded runtimes, user files and screenshots of other people's games out of Git.
+4. After verifying a milestone, update the [roadmap](ROADMAP.md), [user guide](../README.md) and relevant specification. Distinguish source changes from features available in published builds.
 
-## Сборка
+## Building
 
-Команды выполняются из корня репозитория. Подробные зависимости и варианты упаковки находятся в [native/README.md](../native/README.md). Платформы CI и закреплённые версии инструментов задаёт [Desktop](../.github/workflows/desktop.yml).
+Run commands from the repository root. See [native/README.md](../native/README.md) for dependencies and packaging options. [Desktop](../.github/workflows/desktop.yml) defines CI platforms and pinned tools.
 
-**Windows x64.** Понадобятся Rust MSVC, инструменты C++ и Windows SDK. Первая сборка загружает проверяемые зависимости. Если запущенный EXE блокирует каталог, выбрать другой каталог через `-OutputDirectory`.
+**Windows x64.** Install Rust MSVC, C++ tools and Windows SDK. The first build downloads and verifies dependencies. Use `-OutputDirectory` if a running executable locks the destination.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1
 & ./dist/GazChess-Rust/GazChess.exe --check-runtime
 ```
 
-**Linux x86_64.** Системные библиотеки соответствуют Ubuntu 24.04. Пример для среды с установленными зависимостями CI.
+**Linux x86_64.** System libraries target Ubuntu 24.04. This example assumes the CI dependencies are installed.
 
 ```sh
 python3 native/provision-unix.py
 cargo build --manifest-path native/Cargo.toml --release --locked
 ```
 
-**Общие проверки.** Для интеграционных тестов нужны подготовленные движок и ONNX Runtime. На машине с полным набором локальных кадров выполнить команду тестов ещё раз без `--skip fenshot_corpus`.
+**Shared checks.** Prepare the engine and ONNX Runtime for integration tests. With the full local frame corpus, rerun tests without `--skip fenshot_corpus`.
 
 ```sh
 cargo fmt --manifest-path native/Cargo.toml --all -- --check
@@ -36,124 +36,124 @@ cargo test --manifest-path native/Cargo.toml --locked --workspace --release -- -
 git diff --check
 ```
 
-`--check-runtime` проверяет распознавание синтетической позиции и ответ настоящего движка на задачу с матом. Для проверки интерфейса и захвата в интерактивном сеансе Windows есть [smoke.ps1](../native/smoke.ps1). Сценарий открывает тренировочную доску и виджет. Убедиться, что нет второго экземпляра, который помешает проверке.
+`--check-runtime` checks synthetic position recognition and a real engine's response to a mating problem. In an interactive Windows session, [smoke.ps1](../native/smoke.ps1) opens the training board and widget to test UI and capture. Close other instances first.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File native/smoke.ps1 -Runs 3
 ```
 
-## Проверка Foundation
+## Foundation checks
 
-Локальная сборка изменений `3a331bf` и `8b558e1` на Windows 11 x64, build 26300. Ryzen 5 7500F, GTX 1660 SUPER, 1920 × 1080, 100 %, Windows Graphics Capture. Эти результаты относятся к исходникам v0.3.0. Опубликованная v0.2.1 осталась без изменений.
+Local Windows 11 x64 build 26300 testing of `3a331bf` and `8b558e1` used Ryzen 5 7500F, GTX 1660 SUPER, 1920 × 1080 at 100% and Windows Graphics Capture. Results describe v0.3.0 source. Published v0.2.1 stayed unchanged.
 
-- Форматирование, строгий Clippy и 73 теста прошли. В тесты входят шесть PNG корпуса Fenshot, защита от ошибок в TOML, конфликт записей, переключение языка без изменения FEN, постраничная загрузка участников и обработка недоступности GitHub.
-- Три последовательных `--smoke` с изолированным профилем прошли. Проверялись FEN, мат и отмена хода, пауза анализа, поиск реальной доски тренажёра, одно окно Settings, смена всех шести языков, времени и темы в сессии, переназначение вызова, следующий ход, перекрытие, Compact, Wide, повторное обнаружение, ручная рамка и остановка. После закрытия не оставалось процесса Stockfish.
-- В трёх запусках от входа в main до создания виджета прошло 309, 475 и 311 мс. Медиана 311 мс, максимум 475 мс. До первой стрелки прошло 577, 878 и 603 мс. Эти значения не включают загрузку процесса ОС и не измеряют холодный запуск после перезагрузки. В момент завершения повторного анализа суммарная приватная память GazChess и Stockfish составила 266–267 МиБ.
-- Отдельная проверка в пути с пробелами и кириллицей подтвердила поиск FEN, показ обеих команд при конфликте, загрузку участника GitHub, диагностику повреждённого файла, применение исправления без перезапуска, восстановление Carbon, белорусского языка и 2500 мс после перезапуска. Проверка ZIP подтвердила SHA-256 и запуск движка и модели из распакованного архива.
-- Для Linux x86_64 на Windows выполнены проверка всех целей Cargo и кросс-сборка release с проверкой заголовков ELF и списка динамических библиотек. Для Windows-ресурса в build.rs учитывается целевая ОС. Интерактивный X11, физическое отключение монитора и сравнение нескольких значений DPI остаются отдельными проверками. Границы и отсутствующие дисплеи проверялись на тестовых данных.
+- Formatting, strict Clippy and 73 tests passed, including six Fenshot PNGs, malformed TOML, write conflicts, language switching with unchanged FEN, contributor pagination and GitHub outages.
+- Three consecutive isolated-profile `--smoke` runs passed. Coverage included FEN, mate, undo, analysis pause, real trainer board detection, a single Settings window, all six languages, time and theme during sessions, shortcut reassignment, next move, occlusion, Compact, Wide, rediscovery, manual region and stop. No Stockfish process remained.
+- From main entry, widget creation took 309, 475 and 311 ms (median 311, maximum 475). First arrows appeared at 577, 878 and 603 ms. These timings exclude OS process loading and cold boot. Combined GazChess and Stockfish private memory after repeat analysis was 266–267 MiB.
+- A path containing spaces and Cyrillic tested FEN search, both commands on conflicts, GitHub contributor loading, damaged-file diagnosis, live repair and restoration of Carbon, Belarusian and 2500 ms after restart. ZIP checks covered SHA-256 and running the extracted engine and model.
+- On Windows, Linux x86_64 passed all-target Cargo checks and release cross-compilation with ELF header and dynamic library inspection. Windows resources in build.rs respect target OS. Interactive X11, physical monitor removal and multiple DPI values required separate checks. Bounds and missing displays used test data.
 
-Дополнительно ELF запущен через QEMU с WHPX на Linux 6.8.0-31-generic x86_64 с корнем в памяти и отключённой сетью. Проверки `--check-edition 0.3.0 Stable standard`, `--check-runtime` и `--check-edition 0.3.0 Stable portable` завершились с кодом 0. Это проверка профилей и работы настоящих компонентов без дисплея. В ней не запускались установщик DEB и графическая оболочка.
+The ELF also ran offline in QEMU with WHPX on Linux 6.8.0-31-generic x86_64 with an in-memory root. `--check-edition 0.3.0 Stable standard`, `--check-runtime` and `--check-edition 0.3.0 Stable portable` exited 0. This headless check covered profiles and real components. The DEB installer and GUI were outside its scope.
 
-## Проверка Aesthetics
+## Aesthetics checks
 
-- Коммиты `c69e59c`, `e9bf1cc`, `c2c8285`. Прошли форматирование, Clippy, проверка diff и 118 тестов release, включая шесть локальных PNG, обмен темами, последнюю рабочую версию повреждённого файла, три линии на доске и импорт наборов.
-- На отрисованных кадрах тренировочной доски прошли 216 сочетаний девяти тем, шести наборов и четырёх вариантов позиции и ориентации. Дополнительный локальный прогон дал 1 836 успешных распознаваний на двух палитрах, шести наборах, трёх масштабах и всех размерах фигур от 50 до 100 %. В CI оставлена выборка.
-- В Windows три прогона `native/smoke.ps1` прошли на учебной доске с реальным захватом. Проверены открытые одновременно виджет и тренажёр, девять тем, отвязка доски, Pixel, шесть языков, FEN, перекрытие и восстановление. Создание виджета заняло 286, 255 и 212 мс. Первая стрелка появилась через 2263, 536 и 474 мс от входа в main. Медиана 536 мс, худший результат 2263 мс. Пиковое время требует повторной проверки при одинаковой нагрузке. После повторного анализа суммарная приватная память составляла 270–271 МиБ.
-- Отдельно проверены снимки настроек на светлом и тёмном фоне, генерация и сохранение копии, отображение фигур, внешняя смена эффектов. Снимок окна не доказывает качество размытия рабочего стола композитором. В Linux на промежуточной сборке этапа прошли cross-check, сборка и запуск без сети в WHPX с профилями Standard и Portable, распознаванием и Stockfish. Захват X11 и визуальная проверка эффектов недоступного композитора остаются открытыми.
+- Commits `c69e59c`, `e9bf1cc` and `c2c8285` passed formatting, Clippy, diff checks and 118 release tests covering six local PNGs, theme exchange, recovery from damaged files, three board lines and set imports.
+- Rendered training boards passed 216 combinations of nine themes, six sets and four position/orientation variants. Another local run passed 1,836 recognitions across two palettes, six sets, three scales and every piece size from 50 to 100%. CI retains a sample.
+- Three Windows `native/smoke.ps1` runs captured a real trainer board. Checks included concurrent widget and trainer, nine themes, board unlinking, Pixel, six languages, FEN, occlusion and recovery. Widget creation took 286, 255 and 212 ms. First arrows appeared 2263, 536 and 474 ms after main entry (median 536, worst 2263). Recheck the peak under matched load. Combined private memory after repeat analysis was 270–271 MiB.
+- Separate checks covered light and dark settings screenshots, generating and saving a copy, pieces and external effect changes. Window screenshots cannot establish compositor blur quality. An intermediate Linux build passed cross-checks, compilation and offline WHPX startup with Standard, Portable, recognition and Stockfish. X11 capture and visual compositor effects remained unverified at this stage.
 
-## Проверка Powerhouse
+## Powerhouse checks
 
-- Коммит `c9ffc13` и предшествующие изменения прошли 151 тест release с локальными скриншотами, Clippy, rustfmt и проверку diff. Тестовые программы UCI проверяют отсутствие WDL, отказ по контрольной сумме, аварию, тайм-аут, запоздалый результат и отмену. В тесте установки сверены файлы официального ZIP Leela. Запуск скачанных из каталога движков не проверен. Для проверки протокола и отката использовались локальные тестовые программы.
-- В Windows прошли один промежуточный и два итоговых прогона `--smoke`. Открытие вложенных меню в трёх компоновках, подключение штатного Stockfish как внешнего движка, три линии, возврат к штатной привязке без удаления файла, отмена и завершение замера. В последних двух запусках виджет создан через 259 и 213 мс, первая стрелка появилась через 2068 и 489 мс. Приватная память после повторного анализа 277 и 273 МиБ. Повторяется замедление первого запуска после сборки. В отдельном изолированном профиле проверены окно сравнения и JSON за девять измерений. Физические края нескольких мониторов не проверялись.
-- На промежуточной сборке ветки в Linux x86_64 прошли проверка всех целей, сборка release и офлайн-проверки Standard, Portable, распознавания и Stockfish в QEMU/WHPX. Графический сеанс X11 не запускался.
+- Commit `c9ffc13` and preceding changes passed 151 release tests with local screenshots, Clippy, rustfmt and diff checks. UCI fixtures covered missing WDL, checksum rejection, crashes, timeouts, late results and cancellation. Installation checks compared official Leela ZIP files. Catalog downloads were never executed. Protocol and rollback used local fixtures.
+- Windows passed one intermediate and two final `--smoke` runs. Checks included nested menus in three layouts, registering bundled Stockfish externally, three lines, restoring the bundled binding without file deletion and canceling and completing benchmarks. Final widget times were 259 and 213 ms, first arrows 2068 and 489 ms, private memory after repeat analysis 277 and 273 MiB. The first post-build launch was slower again. An isolated profile verified the comparison window and JSON for nine measurements. Physical multi-monitor edges remained untested.
+- An intermediate Linux x86_64 build passed all-target checks, release compilation and offline Standard, Portable, recognition and Stockfish checks in QEMU/WHPX without a graphical X11 session.
 
-## Проверка Vision
+## Vision checks
 
-- В ветке 0.6.0 прошли форматирование, Clippy и 175 тестов Windows с шестью локальными PNG. Тесты проверяют отказ при нескольких досках, шкалу доверия, маски нестандартного набора Pixel, проверку на другой позиции, сохранение, чтение и удаление профиля. В сценарии MJPEG AVI восстановлена партия `1. f3 e5 2. g4 Qh4# 0-1`. Отдельно проверены разрывы, исправления, отмена и экспорт. Внешний FFmpeg не запускался.
-- В трёх запусках Windows на тренажёре проверены G, реакция на ход и перекрытие, повторный поиск и рамка. В двух итоговых запусках рамка восстановилась после остановки, подтверждение в ручном режиме удерживало анализ на паузе. В отдельном тесте WGC проверены 64 клетки собственного окна 256 × 256, обрезка, отказ при выходе за границы и закрытии окна. Несколько физических дисплеев не проверены.
-- В интерфейсе проверены страницы захвата, видео и теста. Набор `vision-board-v1` включает 45 кадров. Правильно распознаны все 27 открытых позиций. Девять перекрытых пропущены, все они учтены в знаменателе. Итог по позициям 27/36, по клеткам 1728/2304, ложные срабатывания 0/9. Эти цифры относятся только к синтетическому набору.
-- Для проверки библиотеки служит `GazChess --check-vision`. На Windows проверены повреждение модели и DLL, переустановка, возврат к штатным файлам, удаление профиля и отмена загрузки. На промежуточной сборке Linux x86_64 в QEMU без сети прошли проверки Standard, Portable, Stockfish и Vision, установка из архива, восстановление и удаление. Проверка запуска компонентов не охватывает графическую сессию.
+- Branch 0.6.0 passed formatting, Clippy and 175 Windows tests including six local PNGs. Coverage included rejecting multiple boards, confidence scale, custom Pixel masks, a second calibration position and profile saving, loading and deletion. MJPEG AVI recovered `1. f3 e5 2. g4 Qh4# 0-1`. Separate tests covered gaps, corrections, cancellation and export. External FFmpeg remained untested.
+- Three Windows trainer runs checked G, move response, occlusion, retry and region selection. The final two restored the region after stopping and kept analysis paused for manual confirmation. WGC tests checked 64 squares in a 256 × 256 test window, cropping and rejection of out-of-bounds or closed windows. Multiple physical displays remained untested.
+- UI checks covered capture, video and benchmark pages. Of 45 frames in `vision-board-v1`, all 27 visible positions were correct. Nine occluded boards were missed and counted in the denominator. Results were 27/36 positions, 1728/2304 squares and 0/9 false positives, specific to this synthetic dataset.
+- Use `GazChess --check-vision` to test the library. Windows checks covered damaged model and DLL, reinstall, restoring bundled files, profile deletion and download cancellation. An intermediate offline Linux x86_64 QEMU build passed Standard, Portable, Stockfish, Vision, archive installation, recovery and removal. Component startup checks exclude GUI sessions.
 
-В отдельном сеансе X11 в QEMU проверены перечисление окон и мониторов, обрезка и XComposite на окне 544 × 544. В начальной позиции и после e2e4 совпали 64 клетки из 64. При перекрытии выбранное окно читалось через XComposite, монитор показывал перекрытие. Для скрытого окна получен отказ.
+A separate X11 session in QEMU verified window and monitor enumeration, cropping and XComposite on a 544 × 544 window. All 64 squares matched initially and after e2e4. XComposite read the occluded window while monitor capture showed the obstruction. Hidden window capture was rejected.
 
-## Проверка Workbench
+## Workbench checks
 
-- Для 0.7.0 на Windows прошли rustfmt, Clippy и 199 тестов с шестью локальными PNG. При переключении времени во время захвата первая проверка обнаружила ошибочную блокировку команды. После исправления проверены все семь компоновок, выход из Compact, поиск в палитре, вкладки с независимыми позициями, пауза, смена времени, отмена и повтор. Проверка выхода обнаружила задержку завершения Stockfish. В обработчик закрытия добавлена отмена заданий с ожиданием рабочих потоков в фоне. В трёх последовательных запусках Windows после исправления завершились и приложение, и движок.
-- В Windows проверены свободный размер 455 × 712 у Widget и 699 × 572 у Wide, повторная блокировка, привязка и восстановление координат после перезапуска. В редакторе создан и применён шаблон Custom. Преобразования масштаба и ограничение размеров проверены тестами. Физический переход между мониторами с разным DPI остаётся в матрице ручной проверки.
-- Под Linux x86_64 в QEMU без сети проверены Standard, Portable, Stockfish и Vision. В Xvfb 1920 × 1080 с Mesa Lavapipe прошли два запуска GPUI с `--smoke`. Через XTest проверены 1.e4 e5 в Studio, переход в Analysis, перетаскивание доски на первое место и изменение высоты с 334 до 390, включение истории, сохранение, сброс и повторное применение шаблона. В `layouts/custom.toml` совпадают блоки активной компоновки и шаблона. Длинные компоновки прокручиваются, остановка захвата остаётся снаружи прокрутки.
+- Windows 0.7.0 passed rustfmt, Clippy and 199 tests including six local PNGs. Initial testing found analysis time changes incorrectly blocked during capture. After correction, checks covered seven layouts, leaving Compact, palette search, independent tab positions, pause, time changes, undo and redo. Delayed Stockfish exit led to job cancellation on close with background worker joins. App and engine exited in three consecutive Windows runs after the fix.
+- Windows verified resizing Widget to 455 × 712 and Wide to 699 × 572, relocking, snapping and position restoration after restart. The editor created and applied a Custom template. Tests covered scale conversions and size constraints. Physical transitions across DPI levels remained manual checks.
+- Offline Linux x86_64 in QEMU verified Standard, Portable, Stockfish and Vision. Two GPUI `--smoke` runs passed in Xvfb 1920 × 1080 with Mesa Lavapipe. XTest covered 1.e4 e5 in Studio, switching to Analysis, dragging the board first, changing height from 334 to 390, enabling history, saving, resetting and reapplying a template. Active and template blocks matched in `layouts/custom.toml`. Long layouts scroll with stop outside the scrolling area.
 
-## Проверка Academy
+## Academy checks
 
-- В сборке 0.8.0 на Windows прошли rustfmt, Clippy и 228 тестов с локальными PNG и Stockfish 19. Отдельно проверены все четыре превращения обоих цветов, пат, мат на сотом полуходе без взятий и ходов пешкой, повторение, нехватка материала при падении флага, отмена с возвратом часов и защита от запоздалого ответа. Тест с настоящим Stockfish проверяет ограничение Elo для соперника и независимый запрос Coach.
-- Два последовательных прогона `--smoke` на Windows прошли за 22,4 и 20,8 с. После кэширования нотации повторный прогон занял 23,1 с. После проверки захвата, смены настроек и вкладок сценарий включает восемь режимов. Разыгрывается мат чёрными, затем выполняются экспорт и чтение PGN в памяти, переход в Replay и переигрывание с третьего полухода. Проверяются неверный FEN, превращение в коня, расхождение вариантов, неверный и верный ответ в задаче, дебютные ходы и отмена после ответа бота.
-- В интерфейсе Windows проверены поиск наборов, установка дополнительных задач с проверкой SHA-256, повторный вход в тренировку и решение. В основной выборке дебютов восемь партий, включая одну без результата. По семи завершённым доли белых, ничьих и чёрных составляют 42,9%, 14,3% и 42,9%. Это маленький учебный пример. Для репертуара и истории проверены повторное чтение с диска и повреждённые данные.
-- Linux x86_64 в QEMU без сети прошёл проверки Standard, Portable, Stockfish и Vision. GPUI в Xvfb 1920 × 1080 с Mesa Lavapipe прошёл `--smoke` за 30,1 с. Через секунду после выхода работающих процессов движка нет. XTest проверил перенос двух полуходов через буфер в пустой Replay, воспроизведение и экраны упражнений. После 1.e4 Stockfish 19 ответил e6. Тренер предложил d4, показал оценку +0,35 и линию d4 d5, на доске остались ровно два полухода. Открытие и сохранение файла проверены тестами функций чтения и записи, системный диалог отдельно не проверялся.
+- Windows 0.8.0 passed rustfmt, Clippy and 228 tests with local PNGs and Stockfish 19. Checks included four promotions for each side, stalemate, mate on the hundredth ply without captures or pawn moves, repetition, insufficient material on flag fall, undo with clock restoration and late responses. Real Stockfish verified opponent Elo limits and independent Coach requests.
+- Consecutive Windows `--smoke` runs took 22.4 and 20.8 s. After caching notation a repeat took 23.1 s. Following capture, settings and tab checks, the scenario covers eight modes. Black delivers mate, then PGN is exported and read in memory before Replay resumes from ply three. Checks include invalid FEN, knight promotion, diverging variations, wrong and correct puzzle answers, opening moves and undo after a bot reply.
+- Windows UI verified set search, extra puzzles with SHA-256 validation, training reentry and solving. The opening sample includes eight games with one unfinished. Among seven finished games White wins, draws and Black wins account for 42.9%, 14.3% and 42.9%. This is a small teaching sample. Repertoire and history checks included disk reload and corruption.
+- Offline Linux x86_64 in QEMU passed Standard, Portable, Stockfish and Vision. GPUI in Xvfb 1920 × 1080 with Mesa Lavapipe passed `--smoke` in 30.1 s. No engine remained one second after exit. XTest pasted two plies into empty Replay and checked playback and exercise screens. After 1.e4 Stockfish 19 replied e6. Coach suggested d4 with +0.35 and d4 d5, leaving exactly two plies on the board. File tests covered read/write functions only. The system dialog remained untested.
 
-После кэширования нотации финальный повтор Academy в Linux занял 25,6 с.
+After notation caching, the final Linux Academy repeat took 25.6 s.
 
-## Проверка Studio
+## Studio checks
 
-- На Windows в 0.9.0 прошли форматирование, строгий Clippy и 262 теста с учётом шести локальных PNG, экспорта графика и запуска Stockfish 19. Профиль проверяется в каталоге с кириллицей. Реальный движок прошёл отмену, сохранение частичного отчёта, повторное открытие, продолжение и смену лимита. Для категорий, обоих цветов, мата и пропусков в оценках предусмотрены фиксированные ответы.
-- Три прогона `--smoke` на Windows заняли 37,2, 31,4 и 30,4 с. Сценарий сохраняет 1.e4 e5 с вариантом 1…c5, добавляет 2.Nf3, отменяет и возвращает его, вводит комментарий с Unicode, проверяет сохранение и повторное открытие отчёта. Выбор точки графика переводит на 1.e4. Новая вкладка Studio получает исходную партию и три оценки. Другая вкладка сохраняет 1.Nc3 после явного включения автосохранения.
-- Отдельное окно Windows с 64 тестовыми партиями прошло проверку страниц, коллекции с 32 партиями, избранного, корзины и восстановления. После исправления фокуса ввод сразу после нажатия кнопки поиска нашёл 1 из 63 оставшихся партий. Клавиша Esc отменила окончательное удаление. Системные диалоги выбора пути не автоматизированы. Обмен PGN проверен через файлы с вариантами, комментариями, превращением, нестандартным FEN и ошибкой в середине набора. Прерывание транзакции на 17-й вставке из 64 не изменило библиотеку. Два соединения с одной базой проверяют конфликт правок. При смене схемы проверяется резервная копия.
-- Linux x86_64 в QEMU без сети прошёл Standard, Portable, запуск Stockfish и Vision. В гостевой системе прошли 24 теста правил, 10 тестов PGN и 8 тестов SQLite. В Xvfb 1920 × 1080 два запуска `--smoke` заняли 33,3 и 33,2 с. После завершения работающих процессов движка нет.
+- Windows 0.9.0 passed formatting, strict Clippy and 262 tests including six local PNGs, chart export and Stockfish 19 startup. The profile path included Cyrillic. A real engine verified cancellation, partial report saving, reopening, continuation and limit changes. Fixed responses covered categories, both sides, mate and missing scores.
+- Three Windows `--smoke` runs took 37.2, 31.4 and 30.4 s. The scenario saves 1.e4 e5 with 1…c5 as a variation, adds 2.Nf3, undoes and redoes it, enters a Unicode comment and checks report saving and reopening. Selecting a chart point navigates to 1.e4. A new Studio tab receives the original game and three scores. Another tab saves 1.Nc3 after autosave is explicitly enabled.
+- A separate Windows window with 64 test games verified pagination, a 32-game collection, favorites, trash and restoration. After a focus fix, typing immediately after clicking search found 1 of 63 remaining games. Esc canceled permanent deletion. System path dialogs were outside automation. PGN files covered variations, comments, promotion, custom FEN and a mid-batch error. Interrupting insert 17 of 64 left the library unchanged. Two connections tested conflicting edits. Schema changes included backup checks.
+- Offline Linux x86_64 in QEMU passed Standard, Portable, Stockfish and Vision startup checks. The guest passed 24 rules tests, 10 PGN tests and 8 SQLite tests. Two Xvfb 1920 × 1080 `--smoke` runs took 33.3 and 33.2 s. No engine remained after exit.
 
-В отдельном профиле Linux с XTest проверены четыре перезапуска. При выключенной истории 1.e4 не сохранился. После включения автосохранения 1.d4 появился в библиотеке. При следующем запуске проверены поиск, корзина, восстановление и отключение автосохранения. В четвёртом запуске осталась одна партия 1.d4.
+XTest checked four launches in an isolated Linux profile. With history disabled, 1.e4 was discarded. Enabling autosave added 1.d4 to the library. The next launch tested search, trash, restoration and disabling autosave. The fourth retained only 1.d4.
 
-## Проверка Experience
+## Experience checks
 
-- На Windows в 0.10.0 прошли форматирование, строгий Clippy и 298 тестов с локальными изображениями. Включены прерванная замена файлов, восстановление из локального пакета и повреждённые контрольные суммы. Чистые профили проверены в распакованном каталоге со смешанным алфавитом. Встроенный редактор проверен в отдельном профиле с неверным TOML и конфликтом внешней правки.
-- Два финальных прогона `--smoke` заняли 33,24 и 31,65 с. Проверены клавиатурные переходы мастера, тур и журнал, Developer, «Не беспокоить», карточка внутри виджета и ошибка сети обоих каналов. Первый тест счётчика ожидал кадр и в скрытом окне. Исправленная проверка требует кадр только у видимого окна, а для обоих вариантов проверяет показания памяти, границы, перечитывание тем и переводов и состав отчёта.
-- На изолированном рабочем столе Windows с тестовой панелью и в Linux X11/Xvfb с XEmbed проверены полный экран, сохранение фокуса при показе уведомления, возврат из трея и потеря панели. Проверены отказ регистрации значка в Windows и отсутствие менеджера в Linux. Реальный Explorer и все варианты оконных менеджеров не охвачены. Звуки проверены на уровне генерации сигнала, прослушивание на колонках не проводилось.
-- Локальные тесты обновления заменяют файлы во временной папке. Открытие системного установщика и реальное обновление через магазин ОС в них не входят. [Установка и откат](UPDATES.md).
-- Linux 0.10.0 в QEMU с X11/Xvfb на четырёх виртуальных процессорах прошёл два полных прогона за 37,09 и 37,38 с без оставшихся UCI-процессов. Предварительный прогон на двух виртуальных процессорах с параллельной съёмкой окон остановился при повторной проверке ручной области. Сбой не повторился при четырёх процессорах. Дополнительно проверены видимые окна мастера, тура, журнала, Developer и недоступного обновления.
+- Windows 0.10.0 passed formatting, strict Clippy and 298 tests with local images, including interrupted file replacement, local package recovery and corrupt checksums. Clean profiles used an extracted mixed-alphabet path. An isolated editor profile tested invalid TOML and conflicting external edits.
+- Final `--smoke` runs took 33.24 and 31.65 s. Checks covered wizard keyboard navigation, tour, changelog, Developer, Do Not Disturb, in-widget cards and network errors on both channels. The first counter test expected frames even in hidden windows. The corrected test requires frames only when visible and checks memory, bounds, theme and translation reload and report contents in both cases.
+- An isolated Windows desktop with a test taskbar and Linux X11/Xvfb with XEmbed verified full-screen behavior, notification focus preservation, tray restoration and panel loss. Checks included Windows icon registration failure and a missing Linux manager. Coverage excluded real Explorer and some window managers. Audio tests verified signal generation without speaker playback.
+- Local update tests replace files in a temporary directory. They exclude launching system installers and actual OS store updates. See [installation and rollback](UPDATES.md).
+- Linux 0.10.0 in QEMU with X11/Xvfb and four virtual CPUs passed two full runs in 37.09 and 37.38 s with no remaining UCI processes. An earlier two-CPU run with concurrent screenshots stopped while rechecking the manual region. The failure did not recur with four CPUs. Additional visual checks covered setup, tour, changelog, Developer and unavailable updates.
 
-## Проверка Stable
+## Stable checks
 
-[Протокол для 1.0.0](STABLE.md) разделяет запуск из распакованного пакета, миграцию данных, обновление архивов, системную установку и публичный выпуск.
+The [1.0.0 protocol](STABLE.md) distinguishes extracted package startup, data migration, archive updates, system installation and public release.
 
-## Матрица качества
+## Quality matrix
 
-| Область | Обязательная проверка при изменениях в ней |
+| Area | Required checks when changed |
 | --- | --- |
-| Приложение | Чистый профиль, запуск без сети, FEN, Generate Session, остановка, новая позиция, потеря и восстановление доски |
-| Конфигурация | Чтение и миграция, относительные и Unicode-пути, повреждение, внешняя правка, перезапуск, обычный и переносимый режимы |
-| Локализация | Все шесть файлов, полный набор ключей и параметров, сохранность нотации, отсутствие обрезки в узком окне |
-| Интерфейс | Graphite и Carbon, контраст, разные DPI, клавиатура, состояние фокуса, перенос между мониторами |
-| Компоненты | Отмена установки, неверная сумма, отказ сети, восстановление последней рабочей версии, проверка лицензий |
-| Выпуск | Установка или распаковка вне исходников, реальный запуск, проверка зависимостей, названий, загрузок и SHA-256 |
+| App | Clean profile, offline launch, FEN, Generate Session, stop, new position, board loss and recovery |
+| Configuration | Reading and migration, relative and Unicode paths, corruption, external edits, restart, Standard and Portable |
+| Localization | All six files, complete keys and parameters, preserved notation and narrow-window clipping |
+| Interface | Graphite and Carbon, contrast, DPI levels, keyboard, focus and monitor transitions |
+| Components | Canceled installation, invalid checksum, network failure, recovery of last working version and licenses |
+| Release | Install or extract outside the source tree, launch, inspect dependencies, filenames, downloads and SHA-256 |
 
-Сохранять отдельные результаты для тестов без дисплея и сценариев с настоящими окнами. Если среда не позволяет выполнить часть проверки, явно отметить непроверенную платформу или сценарий.
+Report headless tests and real window scenarios separately. Explicitly identify platforms and scenarios the environment could not cover.
 
-## Целевые показатели
+## Performance targets
 
-Это цели продукта. Исторические [замеры MVP](../native/README.md#замеры-на-одном-пк) сделаны в других условиях. Не считать их подтверждением новых порогов.
+These are product goals. Historical [MVP measurements](../native/README.md#single-machine-measurements) used different conditions and cannot establish compliance.
 
-| Метрика | Цель | Как проверяем |
+| Metric | Target | Measurement |
 | --- | --- | --- |
-| Запуск виджета | < 1 с | От старта процесса до первого интерактивного окна. Холодный запуск и повторные отдельно |
-| RAM в покое | < 100 МБ | Процесс интерфейса отдельно от Stockfish после завершения анализа, захват выключен |
-| CPU в покое | < 1 % | Среднее за минуту без входящих событий. Указать ОС и число ядер |
-| Интерактивность | ≥ 60 FPS | Во время перемещения, прокрутки и анимаций на подходящем дисплее. Измерять и время кадра |
-| Открытие Settings | < 150 мс | От команды до готовности поля поиска, холодный и повторный сценарии |
-| Смена темы | < 100 мс | До первого полностью обновлённого кадра с доской |
+| Widget startup | < 1 s | Process start to first interactive window. Separate cold and repeat runs |
+| Idle RAM | < 100 MB | UI process separately from Stockfish after analysis, capture off |
+| Idle CPU | < 1% | One-minute average without incoming events. Record OS and core count |
+| Responsiveness | ≥ 60 FPS | Moving, scrolling and animations on a suitable display. Include frame time |
+| Opening Settings | < 150 ms | Command to search field readiness, cold and repeat |
+| Theme switch | < 100 ms | First fully updated frame including board |
 
-Автоматизировать повторяемые замеры на одной контрольной машине. В отчёте фиксировать коммит, ОС, CPU, GPU, DPI, масштаб приложения, режим захвата, число запусков, медиану и худший результат. Сравнение между версиями проводить при одинаковой нагрузке. Выносить регрессии в отчёт перед релизом. Не смешивать эти цифры с пользовательскими Engine Benchmark и Vision Benchmark.
+Automate repeat measurements on one reference machine. Report commit, OS, CPU, GPU, DPI, app scale, capture mode, run count, median and worst result. Compare versions under equal load. Flag regressions before release. Keep these measurements separate from user-facing Engine Benchmark and Vision Benchmark.
 
 ## Developer Mode
 
-Скрытый раздел для разработчика. Счётчик FPS, время кадра, память, границы элементов, консоль UCI, диагностика Vision, перечитывание тем и переводов, открытие каталога журналов и экспорт диагностики. Инструменты по умолчанию выключены. Данные не отправляются автоматически. Не записывать сырой экран и содержимое буфера обмена. При экспорте показывать состав отчёта, исключать данные пользователя и позиции из UCI.
+Hidden developer tools include FPS, frame time, memory, element bounds, UCI console, Vision diagnostics, theme and translation reload, log directory access and diagnostic export. Tools default to off. Never automatically transmit data or record raw screens or clipboard contents. Preview exports and exclude personal data and UCI positions.
 
-В окне настроек нажмите **Ctrl+Shift+D**. Счётчик измеряет интервалы между вызовами отрисовки главного окна за последнюю секунду. Пока панель открыта, приложение запрашивает следующий кадр. Для измерения ресурсов в покое закройте Developer. RAM показывает память процесса интерфейса. Границы отмечают блоки виджета без изменения геометрии. Консоль отображает сводки обновлений UCI без текста движка, ходов и позиций. В отчёт входят версия, сборка, ОС, архитектура, FPS, время кадра, память и сводка Vision. Копируется именно открытый снимок отчёта.
+Press **Ctrl+Shift+D** in Settings. The counter measures intervals between main window renders over the last second. The open panel requests continuous frames. Close Developer for idle measurements. RAM covers the UI process. Bounds mark widget blocks without changing geometry. The console summarizes UCI updates without engine text, moves or positions. Reports include version, build, OS, architecture, FPS, frame time, memory and Vision summary. Copying uses the displayed snapshot.
 
-Кнопка перечитывания обновляет каталог тем и пробный перевод текущего языка из `locales/<код>.toml` рядом с `settings.toml`. Разрешены отдельные ключи из встроенного каталога с теми же параметрами. При ошибке сохраняется последний рабочий вариант. Удалите файл и перечитайте его либо закройте панель для возврата к встроенным строкам. На процесс допускается до 8192 уникальных пробных строк общим размером до 1 МиБ.
+Reload refreshes the theme catalog and trial translation for the current language from `locales/<code>.toml` beside `settings.toml`. Override individual built-in keys with matching parameters. Errors preserve the last working version. Remove the file and reload or close the panel to restore built-in strings. Each process permits up to 8192 unique trial strings totaling at most 1 MiB.
 
-## CI и релизы
+## CI and releases
 
-В ветке разработки [процесс выпуска](releasing.md) обрабатывает теги `vX.Y.Z` и сборки Nightly из `main`. Для проверки упаковки и таблицы ссылок без публикации доступны `python -B native/release/test_editions.py` и `python -B native/release/test_notes.py`.
+The development [release workflow](releasing.md) handles `vX.Y.Z` tags and Nightly builds from `main`. Test packaging and download tables without publishing via `python -B native/release/test_editions.py` and `python -B native/release/test_notes.py`.
 
-- **PR и main.** Проверять обе ОС. Проверка каталогов переводов входит в сборку. В тесты workspace входят обработка TOML и регрессии состояния окна и партии.
-- **Nightly.** Публиковать свежую тестовую сборку из прошедшего проверки `main` по расписанию при наличии изменений. Явно отмечать предварительную версию. Не повышать её до Latest.
-- **Stable.** Проверенный тег, сборки Standard и Portable, контрольные суммы и автоматические заметки об изменениях. На обоих каналах первым показывать [блок скачивания](RELEASE-DOWNLOADS.md).
-- **Проверка обновлений.** Сохранять канал, издание, настройки и пользовательские данные. Показывать изменения, получать подтверждение перед установкой и сохранять возможность отката.
-- **Публичная поставка.** Проверять наличие AGPL-3.0-only, уведомлений зависимостей и соответствующих исходников движка согласно действующему процессу упаковки. Не создавать сборки macOS.
+- **PRs and main.** Check both operating systems. Validate translation catalogs during builds. Workspace tests cover TOML and window and game state regressions.
+- **Nightly.** Publish a scheduled test build from verified `main` when changes exist. Mark as prerelease and keep it out of Latest.
+- **Stable.** Use a verified tag, Standard and Portable builds, checksums and automatic release notes. Start both channels with the [download block](RELEASE-DOWNLOADS.md).
+- **Update checks.** Preserve channel, edition, settings and user data. Show changes, confirm installation and support rollback.
+- **Public distribution.** Verify AGPL-3.0-only, dependency notices and corresponding engine sources according to the current packaging process. Exclude macOS builds.
