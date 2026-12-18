@@ -225,6 +225,9 @@ struct Text {
     cursor: usize,
 }
 
+// 20 px for the count, 24 px for clearing, two 8 px gaps.
+const SEARCH_TOOLS: f32 = 20. + 24. + 16.;
+
 impl Text {
     fn selection(&self) -> Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
@@ -242,6 +245,22 @@ impl Text {
                 .next()
                 .map_or(0, char::len_utf8)
     }
+    // Whitespace separates words. Keep shortcuts and notation like Ctrl+F4
+    // and O-O together, and always return UTF-8 byte boundaries.
+    fn word_left(&self) -> usize {
+        let before = self.value[..self.cursor].trim_end();
+        before.trim_end_matches(|c: char| !c.is_whitespace()).len()
+    }
+
+    fn word_right(&self) -> usize {
+        let after = &self.value[self.cursor..];
+        self.value.len()
+            - after
+                .trim_start_matches(|c: char| !c.is_whitespace())
+                .trim_start()
+                .len()
+    }
+
     fn move_to(&mut self, next: usize, extend: bool) {
         self.cursor = next;
         if !extend {
@@ -278,7 +297,9 @@ impl Text {
             }],
             None,
         );
-        let offset = (line.x_for_index(self.cursor) + px(11.) - (width - px(98.))).max(px(0.));
+        // Reserve the counter, clear target and gaps only for a nonempty field.
+        let offset = (line.x_for_index(self.cursor) + px(11.) - (width - px(98. + SEARCH_TOOLS)))
+            .max(px(0.));
         // Panel inset (7), field inset (11), prompt and gap (18).
         let start = (w.viewport_size().width - width) * 0.5 + px(36.) - offset;
         div()
@@ -376,10 +397,34 @@ impl Query {
         }
     }
 
+    fn word_key(&mut self, key: &str, extend: bool) -> bool {
+        let t = &mut self.text;
+        match key {
+            "left" => t.move_to(t.word_left(), extend),
+            "right" => t.move_to(t.word_right(), extend),
+            "backspace" | "delete" if !extend => {
+                let mut range = t.selection();
+                if range.is_empty() {
+                    if key == "backspace" {
+                        range.start = t.word_left();
+                    } else {
+                        range.end = t.word_right();
+                    }
+                }
+                self.replace(range, "");
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(crate) fn key(&mut self, k: &Keystroke, cx: &mut App) {
+        let mods = k.modifiers;
+        if mods.control && !mods.alt && !mods.platform && self.word_key(&k.key, mods.shift) {
+            return;
+        }
         let t = &mut self.text;
         let mut range = t.selection();
-        let mods = k.modifiers;
         if mods.control && !mods.alt {
             match preferences::binding(k).as_deref() {
                 Some("Ctrl+A") => {
@@ -852,6 +897,7 @@ impl Workbench {
         let viewport = window.viewport_size();
         let width = (viewport.width - px(16.)).min(px(480.));
         let height = (viewport.height - px(24.)).min(px(404.));
+        let rows = self.palette_items();
         let search = div()
             .flex()
             .flex_row()
@@ -878,6 +924,43 @@ impl Workbench {
                     .overflow_hidden()
                     .child(p.query.text.view(t, width, window, cx)),
             )
+            .when(!p.query.value().is_empty(), |d| {
+                let count = if p.signed() { 1 } else { rows.len() };
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(20.))
+                        .text_right()
+                        .text_size(px(11.))
+                        .font_family(MONO)
+                        .text_color(rgb(t.subtle))
+                        .child(count.to_string()),
+                )
+                .child(
+                    div()
+                        .id("command-clear")
+                        .flex_shrink_0()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.))
+                        .cursor_pointer()
+                        .text_color(rgb(t.subtle))
+                        .hover(move |d| d.bg(rgb(t.selected)).text_color(rgb(t.accent)))
+                        .tooltip(|_, cx| {
+                            cx.new(|_| Tooltip(tr("commands.clear_search").into()))
+                                .into()
+                        })
+                        .child("×")
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            let q = &mut s.palette.query;
+                            q.replace(0..q.value().len(), "");
+                            s.palette.select(&s.palette_items(), 0);
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 div()
                     .id("command-dismiss")
@@ -898,7 +981,6 @@ impl Workbench {
             .id("command-list")
             .overflow_y_scroll()
             .track_scroll(&p.scroll);
-        let rows = self.palette_items();
         if p.signed() {
             let busy = cx.global::<ThemeStore>().saving;
             list = list.child(
@@ -1290,6 +1372,31 @@ mod tests {
             assert!(trainer.blocked(cmd).is_some());
         }
         assert!(trainer.blocked(Cmd::Undo).is_none());
+    }
+
+    #[test]
+    fn word_navigation_handles_unicode_spaces_and_shortcuts() {
+        let mut q = Query::with_text("  Шах   Ctrl+F4 Šahs");
+        assert!(q.word_key("left", false));
+        assert_eq!(&q.value()[q.text.cursor..], "Šahs");
+        q.word_key("left", true);
+        assert_eq!(&q.value()[q.text.selection()], "Ctrl+F4 ");
+        q.word_key("delete", false);
+        assert_eq!(q.value(), "  Шах   Šahs");
+        q.word_key("backspace", false);
+        assert_eq!(q.value(), "  Šahs");
+        q.word_key("left", false);
+        q.word_key("left", false);
+        assert_eq!(q.text.cursor, 0);
+        q.word_key("right", false);
+        assert_eq!(q.text.cursor, 2);
+        q.word_key("delete", false);
+        assert_eq!(q.value(), "  ");
+        q.undo(false);
+        assert_eq!(q.value(), "  Šahs");
+        q.word_key("right", false);
+        q.word_key("right", false);
+        assert_eq!(q.text.cursor, q.value().len());
     }
 
     #[test]
