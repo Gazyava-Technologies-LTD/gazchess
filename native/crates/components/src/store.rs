@@ -66,7 +66,27 @@ pub(super) fn active(dir: &Path) -> Result<Option<(String, PathBuf)>, Error> {
 
 pub(super) struct Store {
     pub dir: PathBuf,
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // A concurrent fork can retain a duplicate until exec. Release the
+        // lock now so the next operation need not wait for the last close.
+        let _ = self.lock.unlock();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn lock_is_released_even_with_a_duplicate_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let pkg = package("reckless").unwrap();
+    let store = Store::lock(root.path(), pkg).unwrap();
+    let _duplicate = store.lock.try_clone().unwrap();
+    assert!(matches!(Store::lock(root.path(), pkg), Err(Error::Busy)));
+    drop(store);
+    Store::lock(root.path(), pkg).unwrap();
 }
 
 impl Store {
@@ -86,7 +106,7 @@ impl Store {
             .truncate(false)
             .open(lock)?;
         file.try_lock().map_err(|_| Error::Busy)?;
-        Ok(Self { dir, _lock: file })
+        Ok(Self { dir, lock: file })
     }
 
     pub fn publish(&self, pkg: &Package, staged: tempfile::TempDir) -> Result<(), Error> {
