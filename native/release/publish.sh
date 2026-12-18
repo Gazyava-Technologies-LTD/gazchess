@@ -13,7 +13,8 @@ args=(--tag "$tag" --commit "$commit" --releases releases.json)
 create=(--verify-tag --draft --title "GazChess $tag" --notes "Preparing verified downloads")
 publish=(--draft=false)
 if [[ "$tag" == nightly-* ]]; then
-    [[ "$GITHUB_EVENT_NAME" == schedule && "$GITHUB_REF" == refs/heads/main ]]
+    [[ "$GITHUB_REF" == refs/heads/main ]]
+    [[ "$GITHUB_EVENT_NAME" == schedule || ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "${PUBLISH_NIGHTLY:-false}" == true ) ]]
     [[ "$tag" =~ ^nightly-[0-9]{8}-[0-9a-f]{8}$ && "${tag: -8}" == "${commit:0:8}" ]]
     create+=(--prerelease --target "$commit")
     publish+=(--prerelease --latest=false)
