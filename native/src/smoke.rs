@@ -588,6 +588,29 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     cx.background_executor()
         .timer(Duration::from_millis(330))
         .await;
+    if cx.update(|cx| {
+        cx.windows()
+            .iter()
+            .any(|h| h.downcast::<settings::Settings>().is_some())
+    }) {
+        return Err("capture review opened Settings without a click".into());
+    }
+    main.update(cx, |v, w, cx| {
+        settings::open_at(w, cx, "capture", v.purpose(), false)
+    })
+    .map_err(|e| e.to_string())?;
+    for _ in 0..100 {
+        if cx.update(|cx| {
+            cx.windows()
+                .iter()
+                .any(|h| h.downcast::<settings::Settings>().is_some())
+        }) {
+            break;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
     cx.update(vision::accept);
     wait(main, cx, |v| {
         v.phase == Phase::Live && v.flipped && v.area == Some(region)

@@ -335,7 +335,6 @@ pub fn lost(cx: &mut App, failed: bool, reason: &str) {
 
 pub fn reading(
     widget: &mut Workbench,
-    w: &mut Window,
     cx: &mut Context<Workbench>,
     region: Region,
     reading: Reading,
@@ -386,12 +385,9 @@ pub fn reading(
                 }
             }
         }
-        let show = s.draft.is_none();
+        // A noisy frame can follow every loss. Keep review available without stealing focus.
         s.draft = Some(draft);
         widget.lost("vision.review".into());
-        if show {
-            settings::open_at(w, cx, "capture", widget.purpose(), false);
-        }
     } else {
         s.draft = None;
         widget.reading = Some(reading);

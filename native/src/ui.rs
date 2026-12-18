@@ -1185,7 +1185,8 @@ impl Workbench {
             .child(self.status_engine(cx))
     }
 
-    fn waiting(&self, height: f32) -> Div {
+    fn waiting(&self, height: f32, cx: &Context<Self>) -> Div {
+        let review = self.phase == Phase::Lost && self.message == "vision.review";
         let lost = self.phase == Phase::Lost;
         let t = self.theme;
         let message = if lost {
@@ -1219,7 +1220,9 @@ impl Workbench {
                     }),
             )
             .child(
-                label(if lost {
+                label(if review {
+                    tr("vision.review")
+                } else if lost {
                     tr("capture.missing")
                 } else {
                     tr("capture.searching")
@@ -1235,8 +1238,22 @@ impl Workbench {
                     .text_color(rgb(t.subtle))
                     .max_h(px(57.))
                     .overflow_hidden()
-                    .child(message.text)
+                    .child(if review {
+                        tr("vision.check").to_string()
+                    } else {
+                        message.text.to_string()
+                    })
                     .id("capture-message")
+                    .when(review, |d| {
+                        d.cursor_pointer()
+                            .text_color(rgb(t.accent))
+                            .underline()
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                if s.phase == Phase::Lost && s.message == "vision.review" {
+                                    settings::open_at(w, cx, "capture", s.purpose(), false)
+                                }
+                            }))
+                    })
                     .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()),
             )
     }

@@ -593,7 +593,7 @@ impl Workbench {
             match event {
                 Event::Position(area, reading, elapsed) => {
                     self.area = Some(area);
-                    vision::reading(self, window, cx, area, *reading, elapsed);
+                    vision::reading(self, cx, area, *reading, elapsed);
                 }
                 Event::Preview(monitor, pixels) => {
                     self.capture = None;
@@ -879,7 +879,7 @@ impl Workbench {
                 {
                     let mut reading = reading;
                     reading.flipped = !self.flipped;
-                    vision::reading(self, window, cx, area, reading, Duration::ZERO);
+                    vision::reading(self, cx, area, reading, Duration::ZERO);
                 } else {
                     self.flipped = !self.flipped;
                 }

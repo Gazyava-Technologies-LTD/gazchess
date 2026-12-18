@@ -565,7 +565,7 @@ impl Workbench {
         let t = self.theme;
         let mut work = col().h(px(h)).flex_shrink_0();
         if waiting {
-            work = work.child(self.waiting(h));
+            work = work.child(self.waiting(h, cx));
         } else {
             work = match self.layout {
                 Layout::Compact => work
