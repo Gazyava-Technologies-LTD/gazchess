@@ -16,7 +16,7 @@ Foundation introduced the crown in title bars and settings. About uses a white v
 | Welcome, About, installer | [Original pixel wordmark](branding/logo.png). Use white with identical alpha on dark backgrounds. Align to visible letters, accounting for transparent margins. |
 | Windows executable, taskbar, tray, Settings and installer | [Crown](../native/assets/gazchess.ico). Preserve shape, tilt, diamond, light checks and fade to white. Use `#191C20` for the body and `#F8997B` for three tips and band. Select the nearest ICO frame from 16 to 256 px for the display scale. |
 
-Use derivatives of the crown for Linux and GPUI. Keep chess pieces on the board. The app icon retains its colors across themes and languages. The `ui/themed-title` branch uses a 14 px monochrome crown in the current accent color for title bars. Use GazChess in the UI, filenames and accessible labels.
+Use derivatives of the crown for Linux and GPUI. Keep chess pieces on the board. The app icon retains its colors across themes and languages. Version 1.1.0 uses a 14 px monochrome crown in the current accent color for title bars. Use GazChess in the UI, filenames and accessible labels.
 
 The **Splash Screen** shows the logo, light checkerboard gradient and loading stage on first launch, updates or slow initialization. Open directly on fast starts. Dismiss as soon as the widget is ready. See [PRODUCT.md](PRODUCT.md) for Welcome, About and the tour.
 

@@ -449,6 +449,7 @@ impl Guide {
         let t = preferences::theme(cx);
         let mut d = col();
         for (version, key, description) in [
+            ("1.1.0", "changed", msg("palette_update").into()),
             ("1.0.0", "changed", msg("narrow").into()),
             ("1.0.0", "fixed", msg("profiles").into()),
             (

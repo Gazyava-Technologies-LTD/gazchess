@@ -12,8 +12,8 @@ Choose a package from the [latest stable release](https://github.com/Gazyava-Tec
 
 | Edition | Windows 11 x64 | Ubuntu 24.04 x86_64 |
 | --- | --- | --- |
-| Standard | Run the [MSI](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.0.0/GazChess-v1.0.0-standard-windows-x86_64.msi) and open GazChess from Start. | Download the [DEB](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.0.0/GazChess-v1.0.0-standard-linux-x86_64.deb), run `sudo apt install ./GazChess-v1.0.0-standard-linux-x86_64.deb` in your downloads folder and open GazChess from the applications menu. |
-| Portable | Extract the [ZIP](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.0.0/GazChess-v1.0.0-portable-windows-x86_64.zip) and run `GazChess\GazChess.exe`. | Extract the [tar.gz](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.0.0/GazChess-v1.0.0-portable-linux-x86_64.tar.gz) and run `./GazChess/gazchess`. |
+| Standard | Run the [MSI](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-standard-windows-x86_64.msi) and open GazChess from Start. | Download the [DEB](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-standard-linux-x86_64.deb), run `sudo apt install ./GazChess-v1.1.0-standard-linux-x86_64.deb` in your downloads folder and open GazChess from the applications menu. |
+| Portable | Extract the [ZIP](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-portable-windows-x86_64.zip) and run `GazChess\GazChess.exe`. | Extract the [tar.gz](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-portable-linux-x86_64.tar.gz) and run `./GazChess/gazchess`. |
 | Nightly | Extract the ZIP from a [prerelease](https://github.com/Gazyava-Technologies-LTD/gazchess/releases) when available. Run the EXE. | Extract the prerelease tar.gz and run the binary as above. |
 
 Check your download against `SHA256SUMS.txt` from the same release. Extract archives in full to a writable folder. Portable keeps settings and games in `data/` beside the executable, so copy the entire folder when moving it. Nightly shares the Standard profile.
@@ -92,7 +92,7 @@ Recordings support local MJPEG AVI files. Select an installed FFmpeg executable 
 
 ## Layouts and tabs
 
-Use the layout icon beside the theme switch or press **Ctrl+Shift+P**. Command search understands all six languages. Enable free resizing in Appearance. Size memory and edge snapping are separate Widget settings.
+Use the layout icon beside the theme switch or press **Ctrl+Shift+P**. [Command search](docs/COMMAND-PALETTE.md) understands all six languages. Enable free resizing in Appearance. Size memory and edge snapping are separate Widget settings.
 
 - In the layout editor, drag blocks by their titles, set heights and apply. Named presets and the current layout live in `layouts/custom.toml`.
 - In Wide or Studio, press **Ctrl+T** to open a tab. Ctrl+Tab and Ctrl+Shift+Tab cycle through games. Ctrl+W closes the active tab. Stop capture before switching.

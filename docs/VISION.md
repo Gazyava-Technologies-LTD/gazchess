@@ -66,6 +66,6 @@ Save history and settings locally. Recommend frequency and workload profile whil
 - On Windows and Linux X11, test offline startup, automatic detection, regions, display and orientation changes, occlusion, recovery and stopping. Check denied access, closed windows, missing components and manual analysis on Wayland.
 - Test image import, a recording with a missed move, invalid FEN and a custom theme profile. Compare exported confirmed moves with a reference. Release files and workers after canceling video or benchmarks.
 
-### Window exclusion after v1.0.0
+### Window exclusion in v1.1.0
 
-The `feature/capture-privacy` branch adds **Settings → Widget → Exclude GazChess from screen capture**. This option defaults to off. Windows can exclude GazChess windows from supported capture APIs. Check your recording preview before sharing. Other capture methods may still show the windows. X11 has no universal exclusion mechanism. Share just the intended window or use presentation mode. Masking the widget in GazChess's own board recognition is independent of third-party screen sharing.
+Version 1.1.0 adds **Settings → Widget → Exclude GazChess from screen capture**. This option defaults to off. Windows can exclude GazChess windows from supported capture APIs. Check your recording preview before sharing. Other capture methods may still show the windows. X11 has no universal exclusion mechanism. Share just the intended window or use presentation mode. Masking the widget in GazChess's own board recognition is independent of third-party screen sharing.

@@ -1,10 +1,10 @@
-### What’s new in GazChess 1.0.0
+### What’s new in GazChess 1.1.0
 
-- **Library and review.** Open a PGN with `Ctrl+O`, select games and save variations with comments. Pick a mistake on the review chart to replay it in the Academy or save a personal puzzle.
-- **Academy.** Eight modes cover engine play, two players, free analysis, position editing, openings, endgames, puzzles and game replay.
-- **Widget.** Choose from seven layouts, use tabs and open the command palette with `Ctrl+Shift+P`. Choose one of six languages, rebind shortcuts and customize any of nine themes or make your own.
-- **Engines.** Use independent profiles for analysis, training and review. The built-in benchmark compares engines on the same positions.
-- **Recognition.** Select a display, region or window. For a one-off review, open an image or local recording and verify uncertain positions before exporting PGN.
+- **Smaller title icon.** The 14 px crown follows your theme accent. The launcher and tray keep their original colors.
+- **Faster command search.** Press `Ctrl+Shift+P` to see match counts. Click × to clear the query and press `Ctrl+Z` to bring it back. Use Ctrl with the arrow keys, Backspace or Delete to edit by word in the palette and Library.
+- **Capture privacy.** On Windows, enable **Settings → Widget → Exclude GazChess from screen capture** to hide GazChess windows from supported capture tools. This is off by default. Check your recording preview before sharing. X11 has no universal equivalent. GazChess also masks its widget in manual region previews.
+- **English documentation.** The [guides and screenshots](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/v1.1.0) show the Wide and Widget layouts and explain setup, training and review.
+- **Reliability.** Fixed a debug startup failure in button styling and a release publishing failure caused by temporary GitHub draft links.
 
 ### Installation
 
@@ -27,4 +27,3 @@ Open Settings with the gear or `Ctrl+,`. Replay the tour in General. Choose Stab
 - The Windows executable is unsigned. For VCRUNTIME or MSVCP errors, install the [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe).
 - Linux live capture needs X11. Under Wayland, manual analysis works through XWayland. Portable audio needs libpulse0 and a PulseAudio-compatible service.
 - Percentages are engine forecasts. An image may leave game history and the turn ambiguous. Use GazChess for review and local practice.
-- A fresh EXE took 1.67 seconds to launch in [local tests](https://github.com/Gazyava-Technologies-LTD/gazchess/blob/main/docs/STABLE.md). The published [MSI and DEB installation checks](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/runs/50236300211) passed on Windows Server 2025 and Ubuntu 24.04.
