@@ -3,10 +3,13 @@
 use image::{DynamicImage, ImageDecoder, RgbaImage, codecs::jpeg::JpegDecoder};
 use std::{
     fs::File,
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::{self, BufReader, Read, Seek, SeekFrom},
     path::Path,
-    process::{Command, Stdio},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -265,51 +268,64 @@ fn external(
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    let child = command.spawn().map_err(|_| "decoder_error")?;
-    read_process(child, progress, accept)
+    let process = DecoderProcess::spawn(&mut command).map_err(|_| "decoder_error")?;
+    read_process(process, progress, Duration::from_secs(60), accept)
 }
 
 fn read_process(
-    mut child: std::process::Child,
+    mut process: DecoderProcess,
     progress: &Progress,
+    idle_timeout: Duration,
     accept: &mut impl FnMut(u64, &RgbaImage) -> Result,
 ) -> Result {
-    let mut pipe = BufReader::new(child.stdout.take().unwrap());
-    let done = AtomicBool::new(false);
+    let mut pipe = BufReader::new(process.child.stdout.take().unwrap());
     thread::scope(|scope| {
+        let (reader_done, watch_reader) = mpsc::channel::<bool>();
         // A sleeping or wedged decoder cannot prevent cancellation while the
         // reader is blocked waiting for the next byte on stdout.
-        let watch = scope.spawn(|| {
+        let watch = scope.spawn(move || {
+            let poll = Duration::from_millis(25);
             let mut last = progress.elapsed.load(Relaxed);
             let mut updated = Instant::now();
-            loop {
-                if let Ok(Some(status)) = child.try_wait() {
-                    return status.success();
+            let mut reader_pending = true;
+            let exited = loop {
+                match process.exited() {
+                    Ok(true) => break true,
+                    Err(_) => break false,
+                    Ok(false) => {}
                 }
                 let elapsed = progress.elapsed.load(Relaxed);
                 if elapsed != last {
                     last = elapsed;
                     updated = Instant::now();
                 }
-                if progress.cancelled.load(Relaxed)
-                    || done.load(Relaxed)
-                    || updated.elapsed() > Duration::from_secs(60)
-                {
-                    let _ = child.kill();
-                    return child.wait().is_ok_and(|s| s.success());
+                if progress.cancelled.load(Relaxed) || updated.elapsed() >= idle_timeout {
+                    break false;
                 }
-                thread::sleep(Duration::from_millis(25));
+                if reader_pending {
+                    match watch_reader.recv_timeout(poll) {
+                        Ok(eof) => {
+                            reader_pending = false;
+                            if !eof {
+                                break false;
+                            }
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                } else {
+                    thread::sleep(poll);
+                }
+            };
+            let success = process.terminate().is_ok_and(|status| status.success()) && exited;
+            if reader_pending {
+                // A descendant can keep stdout open after the decoder exits.
+                let _ = watch_reader.recv();
             }
+            success
         });
         let result = ppm(&mut pipe, accept);
-        if result.is_err() {
-            done.store(true, Relaxed);
-        }
+        let _ = reader_done.send(result.is_ok());
         let success = watch.join().unwrap_or(false);
         progress.check()?;
         result?;
@@ -319,6 +335,253 @@ fn read_process(
             Err("decoder_error")
         }
     })
+}
+
+struct DecoderProcess {
+    child: Child,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+    #[cfg(target_os = "linux")]
+    group: Option<i32>,
+}
+
+impl DecoderProcess {
+    #[cfg(windows)]
+    fn spawn(command: &mut Command) -> io::Result<Self> {
+        windows_job::spawn(command)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn spawn(command: &mut Command) -> io::Result<Self> {
+        use std::os::unix::process::CommandExt;
+        let child = command.process_group(0).spawn()?;
+        let group = Some(child.id() as i32);
+        Ok(Self { child, group })
+    }
+
+    #[cfg(windows)]
+    fn exited(&mut self) -> io::Result<bool> {
+        self.child.try_wait().map(|status| status.is_some())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn exited(&mut self) -> io::Result<bool> {
+        linux_group::exited(self.child.id())
+    }
+
+    fn terminate(&mut self) -> io::Result<ExitStatus> {
+        #[cfg(windows)]
+        drop(self.job.take());
+        #[cfg(target_os = "linux")]
+        if let Some(group) = self.group.take() {
+            linux_group::kill(group);
+        }
+        self.child.wait()
+    }
+}
+
+impl Drop for DecoderProcess {
+    fn drop(&mut self) {
+        let _ = self.terminate();
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux_group {
+    use std::io;
+
+    const P_PID: i32 = 1;
+    const WNOHANG: i32 = 1;
+    const WEXITED: i32 = 4;
+    const WNOWAIT: i32 = 0x0100_0000;
+    const SIGKILL: i32 = 9;
+
+    #[repr(C, align(8))]
+    struct SigInfo {
+        signal: i32,
+        rest: [i32; 31],
+    }
+
+    unsafe extern "C" {
+        fn waitid(kind: i32, id: u32, info: *mut SigInfo, options: i32) -> i32;
+        fn killpg(group: i32, signal: i32) -> i32;
+    }
+
+    pub(super) fn exited(pid: u32) -> io::Result<bool> {
+        // Keep the leader's PID reserved until after signaling its process group.
+        let mut info = SigInfo {
+            signal: 0,
+            rest: [0; 31],
+        };
+        if unsafe { waitid(P_PID, pid, &mut info, WEXITED | WNOHANG | WNOWAIT) } == 0 {
+            return Ok(info.signal != 0);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::Interrupted {
+            Ok(false)
+        } else {
+            Err(error)
+        }
+    }
+
+    pub(super) fn kill(group: i32) {
+        unsafe { killpg(group, SIGKILL) };
+    }
+}
+
+#[cfg(windows)]
+mod windows_job {
+    use super::{Command, DecoderProcess, io};
+    use std::{
+        ffi::c_void,
+        os::windows::{
+            io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+            process::CommandExt,
+        },
+        ptr::null,
+    };
+
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const TH32CS_SNAPTHREAD: u32 = 0x0000_0004;
+    const THREAD_SUSPEND_RESUME: u32 = 0x0002;
+    const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x0800;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimits {
+        process_time: i64,
+        job_time: i64,
+        flags: u32,
+        min_working_set: usize,
+        max_working_set: usize,
+        active_processes: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimits {
+        basic: BasicLimits,
+        io_counters: [u64; 6],
+        process_memory: usize,
+        job_memory: usize,
+        peak_process_memory: usize,
+        peak_job_memory: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ThreadEntry {
+        size: u32,
+        usage: u32,
+        thread_id: u32,
+        process_id: u32,
+        base_priority: i32,
+        delta_priority: i32,
+        flags: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> RawHandle;
+        fn SetInformationJobObject(
+            job: RawHandle,
+            class: i32,
+            info: *const ExtendedLimits,
+            size: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> RawHandle;
+        fn Thread32First(snapshot: RawHandle, entry: *mut ThreadEntry) -> i32;
+        fn Thread32Next(snapshot: RawHandle, entry: *mut ThreadEntry) -> i32;
+        fn OpenThread(access: u32, inherit: i32, thread: u32) -> RawHandle;
+        fn GetProcessIdOfThread(thread: RawHandle) -> u32;
+        fn ResumeThread(thread: RawHandle) -> u32;
+    }
+
+    pub(super) fn spawn(command: &mut Command) -> io::Result<DecoderProcess> {
+        let job = owned(unsafe { CreateJobObjectW(null(), null()) })?;
+        let limits = ExtendedLimits {
+            basic: BasicLimits {
+                flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        if unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                &limits,
+                size_of::<ExtendedLimits>() as u32,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // Assign before the decoder can start a descendant that inherits stdout.
+        let mut child = command
+            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+            .spawn()?;
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
+            let error = io::Error::last_os_error();
+            if child.kill().is_ok() {
+                let _ = child.wait();
+            }
+            return Err(error);
+        }
+        let process = DecoderProcess {
+            child,
+            job: Some(job),
+        };
+        resume(process.child.id())?;
+        Ok(process)
+    }
+
+    fn owned(handle: RawHandle) -> io::Result<OwnedHandle> {
+        if handle.is_null() || handle == std::ptr::without_provenance_mut(usize::MAX) {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
+    fn resume(pid: u32) -> io::Result<()> {
+        // std::process retains the process handle and closes the initial thread handle.
+        let snapshot = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) })?;
+        let size = size_of::<ThreadEntry>() as u32;
+        let mut entry = ThreadEntry {
+            size,
+            ..Default::default()
+        };
+        let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) };
+        while found != 0 {
+            if entry.size >= 16 && entry.process_id == pid {
+                let thread = owned(unsafe {
+                    OpenThread(
+                        THREAD_QUERY_LIMITED_INFORMATION | THREAD_SUSPEND_RESUME,
+                        0,
+                        entry.thread_id,
+                    )
+                })?;
+                let thread = thread.as_raw_handle();
+                if unsafe { GetProcessIdOfThread(thread) } != pid {
+                    return Err(io::Error::other("decoder thread is unavailable"));
+                }
+                if unsafe { ResumeThread(thread) } == u32::MAX {
+                    return Err(io::Error::last_os_error());
+                }
+                return Ok(());
+            }
+            entry.size = size;
+            found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) };
+        }
+        Err(io::Error::last_os_error())
+    }
 }
 
 fn ppm(reader: &mut impl Read, accept: &mut impl FnMut(u64, &RgbaImage) -> Result) -> Result {
@@ -399,9 +662,8 @@ mod tests {
     fn cancellation_interrupts_a_silent_process_and_reaps_it() {
         #[cfg(windows)]
         let mut command = {
-            use std::os::windows::process::CommandExt;
             let mut cmd = Command::new("powershell.exe");
-            cmd.creation_flags(0x08000000).args([
+            cmd.args([
                 "-NonInteractive",
                 "-NoProfile",
                 "-Command",
@@ -416,7 +678,7 @@ mod tests {
             cmd
         };
         let p = Progress::default();
-        let child = command.stdout(Stdio::piped()).spawn().unwrap();
+        let process = DecoderProcess::spawn(command.stdout(Stdio::piped())).unwrap();
         let start = Instant::now();
         thread::scope(|scope| {
             scope.spawn(|| {
@@ -424,10 +686,157 @@ mod tests {
                 p.cancelled.store(true, Relaxed);
             });
             assert_eq!(
-                read_process(child, &p, &mut |_, _| panic!()),
+                read_process(process, &p, Duration::from_secs(60), &mut |_, _| panic!()),
                 Err("cancelled")
             );
         });
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn cancellation_ends_the_decoder_tree() {
+        check_decoder_tree(false, true, Duration::from_secs(30), Err("cancelled"));
+    }
+
+    #[test]
+    fn timeout_ends_the_decoder_tree() {
+        check_decoder_tree(false, false, Duration::from_secs(3), Err("decoder_error"));
+    }
+
+    #[test]
+    fn parent_exit_ends_the_decoder_tree_and_preserves_output() {
+        check_decoder_tree(true, false, Duration::from_secs(30), Ok(()));
+    }
+
+    #[test]
+    fn dropping_the_decoder_ends_its_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let mut process = spawn_decoder_tree(&pid_file, false);
+        let mut pipe = process.child.stdout.take().unwrap();
+        let frame = b"P6\n1 1\n255\nabc";
+        let mut output = [0; 14];
+        pipe.read_exact(&mut output).unwrap();
+        assert_eq!(&output, frame);
+        drop(process);
+        assert_descendant_terminated(&pid_file);
+        assert_eq!(pipe.read(&mut output).unwrap(), 0);
+    }
+
+    fn check_decoder_tree(exit: bool, cancel: bool, timeout: Duration, expected: Result) {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let progress = Progress::default();
+        let process = spawn_decoder_tree(&pid_file, exit);
+        let start = Instant::now();
+        let mut frames = 0;
+        let result = read_process(process, &progress, timeout, &mut |ms, image| {
+            assert_eq!(ms, 0);
+            assert_eq!(image.get_pixel(0, 0).0, [b'a', b'b', b'c', 255]);
+            frames += 1;
+            if cancel {
+                progress.cancelled.store(true, Relaxed);
+            }
+            Ok(())
+        });
+        assert_eq!(frames, 1);
+        assert_eq!(result, expected);
+        assert!(
+            start.elapsed() < Duration::from_secs(7),
+            "stdout stayed open"
+        );
+        assert_descendant_terminated(&pid_file);
+    }
+
+    fn spawn_decoder_tree(pid_file: &Path, exit: bool) -> DecoderProcess {
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = Command::new("powershell.exe");
+            command.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"
+                $ErrorActionPreference = 'Stop'
+                $info = New-Object System.Diagnostics.ProcessStartInfo
+                $info.FileName = "$PSHOME\powershell.exe"
+                $info.Arguments = '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 10"'
+                $info.UseShellExecute = $false
+                $child = [System.Diagnostics.Process]::Start($info)
+                [IO.File]::WriteAllText($env:GAZCHESS_TEST_PID, $child.Id.ToString())
+                $out = [Console]::OpenStandardOutput()
+                $bytes = [Text.Encoding]::ASCII.GetBytes("P6`n1 1`n255`nabc")
+                $out.Write($bytes, 0, $bytes.Length)
+                $out.Flush()
+                if ($env:GAZCHESS_TEST_EXIT -eq 'no') { $child.WaitForExit() }
+                "#,
+            ]);
+            command
+        };
+        #[cfg(target_os = "linux")]
+        let mut command = {
+            let mut command = Command::new("/bin/sh");
+            command.args([
+                "-c",
+                r#"
+                sleep 10 &
+                child=$!
+                printf '%s' "$child" > "$GAZCHESS_TEST_PID"
+                printf 'P6\n1 1\n255\nabc'
+                if [ "$GAZCHESS_TEST_EXIT" = no ]; then wait "$child"; fi
+                "#,
+            ]);
+            command
+        };
+        command
+            .env("GAZCHESS_TEST_PID", pid_file)
+            .env("GAZCHESS_TEST_EXIT", if exit { "yes" } else { "no" })
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        DecoderProcess::spawn(&mut command).unwrap()
+    }
+
+    fn assert_descendant_terminated(pid_file: &Path) {
+        let pid = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
+        let grace = Instant::now();
+        while descendant_is_alive(pid) {
+            assert!(
+                grace.elapsed() < Duration::from_secs(2),
+                "descendant survived"
+            );
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn descendant_is_alive(pid: u32) -> bool {
+        use std::{fs, io::ErrorKind};
+        match fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => !matches!(stat.rsplit_once(") ").unwrap().1.as_bytes()[0], b'Z' | b'X'),
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => panic!("cannot inspect descendant {pid}: {error}"),
+        }
+    }
+
+    #[cfg(windows)]
+    fn descendant_is_alive(pid: u32) -> bool {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> RawHandle;
+            fn WaitForSingleObject(handle: RawHandle, millis: u32) -> u32;
+        }
+        // SYNCHRONIZE lets the test check exit without asking for process control.
+        let handle = unsafe { OpenProcess(0x0010_0000, 0, pid) };
+        if handle.is_null() {
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(87));
+            return false;
+        }
+        let _owned = unsafe { OwnedHandle::from_raw_handle(handle) };
+        match unsafe { WaitForSingleObject(handle, 0) } {
+            0 => false,
+            258 => true,
+            value => panic!("cannot inspect descendant {pid}: {value}"),
+        }
     }
 }
