@@ -418,13 +418,16 @@ pub(crate) fn pump(main: &mut Workbench, w: &mut Window, cx: &mut Context<Workbe
     autosave(main, cx);
 }
 pub(crate) fn save_vision(doc: Document, w: &Window, cx: &mut App) {
+    save_document(doc, Source::Vision, w, cx)
+}
+pub(crate) fn save_document(doc: Document, source: Source, w: &Window, cx: &mut App) {
     launch(
         Intent::Store(Snapshot {
             id: None,
             doc,
             stamp: 0,
             revision: 0,
-            source: Source::Vision,
+            source,
             confirm: false,
             nodes: vec![],
             expected: String::new(),

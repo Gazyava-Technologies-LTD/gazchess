@@ -327,7 +327,7 @@ impl Session {
         }
     }
 
-    fn ready(&self, commands: &str, cancel: &dyn Fn() -> bool) -> Result<(), String> {
+    pub(crate) fn ready(&self, commands: &str, cancel: &dyn Fn() -> bool) -> Result<(), String> {
         self.command(&format!("{commands}isready"))?;
         let deadline = Instant::now() + HANDSHAKE;
         while self.read(deadline, cancel)?.1 != "readyok" {}

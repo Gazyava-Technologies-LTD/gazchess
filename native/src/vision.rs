@@ -457,7 +457,6 @@ pub fn lost(cx: &mut App, failed: bool, reason: &str) {
 
 pub fn reading(
     widget: &mut Workbench,
-    w: &mut Window,
     cx: &mut Context<Workbench>,
     region: Region,
     reading: Reading,
@@ -518,9 +517,9 @@ pub fn reading(
                 }
             }
         }
+        // A noisy frame can follow every loss. Keep review available without stealing focus.
         s.pin_draft(draft);
         widget.lost("vision.review".into());
-        settings::open_at(w, cx, "capture", widget.purpose(), false);
     } else {
         widget.reading = Some(reading);
         widget.flipped = flipped;
@@ -656,7 +655,7 @@ pub fn poll(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>)
     let Some(action) = action else {
         if let Some((region, next, elapsed)) = pending {
             widget.area = Some(region);
-            reading(widget, w, cx, region, next, elapsed);
+            reading(widget, cx, region, next, elapsed);
             cx.notify();
         }
         return;

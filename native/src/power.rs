@@ -242,12 +242,17 @@ fn known(folder: &Path, canonical: &Path, record: &ExternalEngine) -> bool {
 }
 
 fn write_trust(folder: &Path, canonical: &Path, hash: &str) -> std::io::Result<()> {
-    use std::io::Write;
     std::fs::create_dir_all(folder)?;
-    let mut file = tempfile::NamedTempFile::new_in(folder)?;
-    file.write_all(hash.as_bytes())?;
+    write_record(&trust_file(folder, canonical), hash.as_bytes())
+}
+
+fn write_record(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?;
+    file.write_all(bytes)?;
     file.as_file().sync_all()?;
-    file.persist(trust_file(folder, canonical))?;
+    file.persist(path)?;
     Ok(())
 }
 
@@ -273,6 +278,38 @@ fn canonical_engine(path: &Path) -> Result<PathBuf, String> {
 fn revoke(folder: &Path, canonical: &Path) -> Result<(), String> {
     // Keep an empty record to prevent fallback to any legacy hash for this path.
     write_trust(folder, canonical, "").map_err(|e| e.to_string())
+}
+
+fn saved_capabilities(trust: &Path, record: &ExternalEngine) -> Capabilities {
+    use std::io::Read;
+    const LIMIT: u64 = 1024 * 1024;
+    let path = legacy_file(trust, record).with_extension("json");
+    let mut bytes = Vec::new();
+    if crate::art::open_regular(&path)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .is_ok_and(|size| size as u64 <= LIMIT)
+    {
+        return serde_json::from_slice(&bytes).unwrap_or_default();
+    }
+    Capabilities::default()
+}
+
+fn gpu_backend(c: &Capabilities) -> Option<&str> {
+    c.option("Backend")?.default.as_deref().filter(|b| {
+        let name = b.to_ascii_lowercase();
+        [
+            "cuda",
+            "cudnn",
+            "opencl",
+            "onnx-dml",
+            "onnx-trt",
+            "onnx-cuda",
+            "vulkan",
+            "rocm",
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+    })
 }
 
 fn verify(
@@ -301,12 +338,24 @@ fn verify(
         return Ok(Approval {
             external: record.clone(),
             size,
-            capabilities: Capabilities::default(),
+            capabilities: saved_capabilities(trust, record),
             canonical,
         });
     }
     let path_str = canonical.to_str().ok_or("power.bad_path")?.to_owned();
     let capabilities = uci::probe_verified(&canonical, &sha256)?;
+    if gpu_backend(&capabilities).is_some() {
+        let cfg = Config {
+            path: Some(canonical.clone()),
+            expected_sha256: Some(sha256.clone()),
+            ..Default::default()
+        };
+        gazchess_engine::Player::start(&cfg, &|| false)?.best(
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            500,
+            &|| false,
+        )?;
+    }
     if digest(&canonical)?.0 != sha256 {
         return Err("power.untrusted".into());
     }
@@ -331,6 +380,12 @@ fn verify(
         sha256,
     };
     write_trust(trust, &canonical, &external.sha256).map_err(|e| e.to_string())?;
+    if let Ok(bytes) = serde_json::to_vec(&capabilities) {
+        let _ = write_record(
+            &legacy_file(trust, &external).with_extension("json"),
+            &bytes,
+        );
+    }
     Ok(Approval {
         external,
         size,
@@ -416,7 +471,9 @@ pub fn entries(cx: &App) -> Vec<Entry> {
             sha: Some(e.sha256.clone()),
             size: trusted.map_or(0, |a| a.size),
             ready: trusted.is_some() && !h.busy(&e.id),
-            hardware: "UCI".into(),
+            hardware: trusted
+                .and_then(|a| gpu_backend(&a.capabilities))
+                .map_or_else(|| "UCI".into(), |b| format!("GPU · {b}")),
             version: e.sha256.chars().take(12).collect(),
             weights: None,
         });
@@ -477,6 +534,12 @@ pub(crate) fn sync_window_engines<T: 'static>(engines: BTreeSet<String>, cx: &mu
         cx.global_mut::<Hub>().window_engines.insert(id, engines);
     }
 }
+pub fn candidate(cx: &App, task: Task, e: Entry) -> Plan {
+    let prefs = current(cx);
+    let choice = prefs.engines.choice(task);
+    let caps = hub(cx).caps.get(&e.id);
+    make_plan(choice, e, prefs.analysis_ms, &hub(cx).machine, caps)
+}
 
 pub fn in_use(id: &str, cx: &App) -> bool {
     let h = hub(cx);
@@ -486,6 +549,7 @@ pub fn in_use(id: &str, cx: &App) -> bool {
             .any(|&task| current(cx).engines.choice(task).engine == name)
             || h.series.as_ref().is_some_and(|s| s.contains(name))
             || h.window_engines.values().any(|ids| ids.contains(name))
+            || crate::arena::in_use(name, cx)
     };
     assigned(id)
         || components::catalog()
@@ -610,7 +674,22 @@ mod tests {
         std::fs::create_dir_all(&trust).unwrap();
         let canonical = canonical_engine(&p).unwrap();
         std::fs::write(legacy_file(&trust, &record), &record.sha256).unwrap();
-        assert_eq!(verify(&p, Some(&record), &trust).unwrap().external, record);
+        let caps = Capabilities {
+            options: vec![uci::UciOption {
+                name: "Backend".into(),
+                default: Some("onnx-dml".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        write_record(
+            &legacy_file(&trust, &record).with_extension("json"),
+            &serde_json::to_vec(&caps).unwrap(),
+        )
+        .unwrap();
+        let approved = verify(&p, Some(&record), &trust).unwrap();
+        assert_eq!(approved.external, record);
+        assert_eq!(gpu_backend(&approved.capabilities), Some("onnx-dml"));
         assert!(verify(&dir.path().join("other"), Some(&record), &trust).is_err());
         std::fs::write(&p, "modified").unwrap();
         assert!(verify(&p, Some(&record), &trust).is_err());

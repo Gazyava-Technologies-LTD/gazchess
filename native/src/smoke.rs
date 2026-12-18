@@ -379,6 +379,8 @@ async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Re
     control(cx, Control::Time(300));
     wait(main, cx, |v| v.theme.carbon && v.ms == 300).await?;
     action(main, cx, Command::Theme);
+    main.update(cx, |s, _, cx| s.finish_theme(Some("graphite".into()), cx))
+        .unwrap();
     action(main, cx, Command::Time(900));
     wait(trainer, cx, |v| {
         !v.theme.carbon && v.prefs.analysis_ms == 900
@@ -689,6 +691,8 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     menu_layers(main, cx).await?;
     action(main, cx, Command::Stop);
     action(main, cx, Command::Theme);
+    main.update(cx, |s, _, cx| s.finish_theme(Some("carbon".into()), cx))
+        .unwrap();
     action(main, cx, Command::Wide);
     action(trainer, cx, Command::Flip);
     cx.background_executor()
@@ -761,6 +765,29 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     cx.background_executor()
         .timer(Duration::from_millis(330))
         .await;
+    if cx.update(|cx| {
+        cx.windows()
+            .iter()
+            .any(|h| h.downcast::<settings::Settings>().is_some())
+    }) {
+        return Err("capture review opened Settings without a click".into());
+    }
+    main.update(cx, |v, w, cx| {
+        settings::open_at(w, cx, "capture", v.purpose(), false)
+    })
+    .map_err(|e| e.to_string())?;
+    for _ in 0..100 {
+        if cx.update(|cx| {
+            cx.windows()
+                .iter()
+                .any(|h| h.downcast::<settings::Settings>().is_some())
+        }) {
+            break;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
     cx.update(vision::accept);
     wait(main, cx, |v| {
         v.phase == Phase::Live && v.flipped && v.area == Some(region)

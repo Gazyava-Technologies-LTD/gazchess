@@ -636,6 +636,16 @@ impl Settings {
             .child(
                 row()
                     .flex_wrap()
+                    .child(
+                        choice("openings-download", false, cx, |_, _, cx| {
+                            crate::arena::download_openings(cx)
+                        })
+                        .child(tr("arena.download")),
+                    )
+                    .child(
+                        choice("arena-open", false, cx, |_, _, cx| crate::arena::open(cx))
+                            .child("Engine Arena"),
+                    )
                     .child(control("updates", "check", cx, |_, cx| {
                         power::enqueue(cx, Action::Check)
                     }))

@@ -3,6 +3,22 @@ use std::{fs, io::Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 const TEXT: &[u8] = b"hello";
+#[test]
+fn installed_gpu_performs_verified_search() {
+    let Some(file) = std::env::var_os("GAZCHESS_TEST_CUDNN") else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let pkg = package("lc0-cudnn").unwrap();
+    install(
+        root.path(),
+        pkg.id,
+        Source::Archive(Path::new(&file)),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+}
 const DIGEST: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
 // Most tests use inert bytes. The UCI integration test uses a program built
@@ -209,6 +225,30 @@ fn archive_whitelist_rejects_traversal_symlinks_and_extra_payloads() {
     assert!(!item.path.exists());
     assert!(file.is_file());
     assert_eq!(inventory(&root).unwrap().used, 0);
+}
+
+#[test]
+fn gpu_zip_extras_are_named_and_never_extracted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("engines");
+    let file = tmp.path().join("file.zip");
+    for (id, extra) in [
+        ("lc0-cuda12", "lc0-training-client.exe"),
+        ("lc0-dml", "install.cmd"),
+    ] {
+        let pkg = Package { id, ..sample() };
+        archive(&file, &[(pkg.entry, TEXT), ("other", TEXT)]);
+        assert_eq!(
+            attempt(&root, &pkg, &file, |_| panic!()).unwrap_err(),
+            Error::Archive
+        );
+        archive(&file, &[(pkg.entry, TEXT), (extra, TEXT)]);
+        attempt(&root, &pkg, &file, |path| {
+            assert!(!path.with_file_name(extra).exists());
+            Ok(())
+        })
+        .unwrap();
+    }
 }
 
 #[test]

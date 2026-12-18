@@ -181,11 +181,32 @@ fn probe(pkg: &Package, path: &Path, cancel: &AtomicBool) -> Result<(), Error> {
         .find(|f| f.name == pkg.entry)
         .ok_or(Error::Integrity)?;
     let cancelled = || cancel.load(Ordering::Acquire);
-    let result = gazchess_engine::probe_cancellable(path, Some(exe.sha256), &cancelled);
+    let result = if pkg.id.starts_with("lc0-") {
+        let config = gazchess_engine::Config {
+            path: Some(path.into()),
+            expected_sha256: Some(exe.sha256.into()),
+            weights: Some(path.with_file_name(pkg.weights.ok_or(Error::Integrity)?.name)),
+            ..Default::default()
+        };
+        gazchess_engine::Player::start(&config, &cancelled)
+            .and_then(|player| {
+                player.best(
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    500,
+                    &cancelled,
+                )
+            })
+            .map(|result| !result.best.is_empty())
+    } else {
+        gazchess_engine::probe_cancellable(path, Some(exe.sha256), &cancelled).map(|_| true)
+    };
     if cancelled() {
         return Err(Error::Cancelled);
     }
-    result.map(|_| ()).map_err(|_| Error::Probe)
+    match result {
+        Ok(true) => Ok(()),
+        _ => Err(Error::Probe),
+    }
 }
 
 fn stage(

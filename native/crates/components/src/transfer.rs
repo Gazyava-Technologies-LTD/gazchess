@@ -356,9 +356,19 @@ pub fn visit_release_tar<E: Copy>(
 }
 
 fn unzip(file: File, pkg: &Package, dest: &Path, worker: &mut Worker<'_>) -> Result<(), Error> {
-    let count = pkg.payload().count();
+    // Two pinned releases include an installer script or training client.
+    // Neither belongs to the engine payload. Never extract or execute them.
+    let extra = match pkg.id {
+        "lc0-cuda12" => Some("lc0-training-client.exe"),
+        "lc0-dml" => Some("install.cmd"),
+        _ => None,
+    };
+    let count = pkg.payload().count() + usize::from(extra.is_some());
     let mut zip = open_bounded_zip(file, count, 64 * 1024, true)?;
-    if zip.len() != count || zip.has_overlapping_files().map_err(|_| Error::Archive)? {
+    if zip.len() != count
+        || extra.is_some_and(|name| zip.by_name(name).is_err())
+        || zip.has_overlapping_files().map_err(|_| Error::Archive)?
+    {
         return Err(Error::Archive);
     }
     for spec in pkg.payload() {

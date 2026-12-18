@@ -9,6 +9,7 @@ enum Item {
     Engine(String),
     Profile,
     Add,
+    Arena,
     Benchmark,
     Compare,
     Settings,
@@ -21,6 +22,7 @@ fn items(entries: &[Entry]) -> Vec<Item> {
         .chain([
             Item::Profile,
             Item::Add,
+            Item::Arena,
             Item::Benchmark,
             Item::Compare,
             Item::Settings,
@@ -189,6 +191,7 @@ impl Workbench {
                 return;
             }
             Item::Add | Item::Settings => section = Some("engine"),
+            Item::Arena => crate::arena::open(cx),
             Item::Benchmark | Item::Compare => section = Some("benchmark"),
         }
         self.engine_menu = None;
@@ -342,6 +345,7 @@ impl Workbench {
                     format!("{} · {}", msg("profile"), msg(&profile))
                 }
                 Item::Add => msg("add").into(),
+                Item::Arena => "Engine Arena".into(),
                 Item::Benchmark => msg("benchmark").into(),
                 Item::Compare => msg("compare").into(),
                 Item::Settings => msg("settings").into(),
@@ -526,7 +530,10 @@ impl Workbench {
             }
         } else {
             result = result.child(heading(entry.name.clone(), t));
-            for (i, value) in [None, efficiency, hardware].into_iter().enumerate() {
+            let cfg = power::candidate(cx, self.purpose(), entry.clone());
+            let strength =
+                crate::arena::strength(&entry.id, &entry.version, cfg.threads, cfg.hash_mb, cx);
+            for (i, value) in [strength, efficiency, hardware].into_iter().enumerate() {
                 let nested = i != 0;
                 let group = metric(GROUPS[i], value, nested, t)
                     .when(pane == Pane::Groups(i), |r| r.bg(rgb(t.selected)));
@@ -683,7 +690,13 @@ mod tests {
         let mut menu = EngineMenu::new("16", &entries);
         menu.navigate(&entries, "end", false);
         assert_eq!(menu.item, Item::Settings);
-        for expected in [Item::Compare, Item::Benchmark, Item::Add, Item::Profile] {
+        for expected in [
+            Item::Compare,
+            Item::Benchmark,
+            Item::Arena,
+            Item::Add,
+            Item::Profile,
+        ] {
             menu.navigate(&entries, "tab", true);
             assert_eq!(menu.item, expected);
         }

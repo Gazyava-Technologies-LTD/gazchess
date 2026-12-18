@@ -48,6 +48,7 @@ pub(crate) fn load(root: &Path) -> Result<[Messages; LANGUAGES.len()], String> {
         "color/",
         "power/",
         "compare/",
+        "arena/",
         "sources/",
         "workbench/",
         "academy/",

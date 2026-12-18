@@ -21,6 +21,33 @@ use std::{
 use shakmaty::{CastlingMode, Chess, fen::Fen};
 use uci::Session;
 
+/// One verified child per seat, initialized outside the chess clock.
+pub struct Player(Session);
+impl Player {
+    pub fn start(config: &Config, cancel: &dyn Fn() -> bool) -> Result<Self, String> {
+        let session = Session::start(config, cancel)?;
+        session.new_game(cancel)?;
+        Ok(Self(session))
+    }
+    pub fn minibatch(&self, size: u32, cancel: &dyn Fn() -> bool) -> Result<(), String> {
+        if size == 0 {
+            return Ok(());
+        }
+        let (lo, hi) = self.0.caps.range("MinibatchSize").ok_or("MinibatchSize")?;
+        if !(lo..=hi).contains(&size) {
+            return Err("MinibatchSize".into());
+        }
+        self.0.ready(
+            &format!("setoption name MinibatchSize value {size}\n"),
+            cancel,
+        )
+    }
+    pub fn best(&self, fen: &str, ms: u32, cancel: &dyn Fn() -> bool) -> Result<Analysis, String> {
+        let pos = position(fen).ok_or("FEN")?;
+        self.0.search(1, &pos, ms, cancel, |_| {}).map(|p| p.0)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Line {
     pub number: u32,

@@ -4,6 +4,8 @@
 
 [Version 1.0.0](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/v1.0.0) is in `main`. See [GitHub Releases](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest) for the latest public Stable build. Milestone checks track development and [local verification](STABLE.md). Publication and public download checks run separately.
 
+Version 1.2 adds [Engine Arena](ENGINE-ARENA.md), Lc0 GPU installation, unlimited benchmark overlays and a title-bar theme picker.
+
 | Milestone | User-visible changes | Acceptance criteria |
 | --- | --- | --- |
 | [x] 0.2.1 · MVP | GPUI widget, Generate Session, manual board, FEN, training, Stockfish 19 and Vision | [Public Windows and Linux builds](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/tag/v0.2.1) |

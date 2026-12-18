@@ -15,7 +15,7 @@ Click the engine name in the status bar to open the menu upward. The list identi
 
 | Row | Value | Submenu |
 | --- | --- | --- |
-| Strength | Playing strength and rating source | None |
+| Strength | Local performance by configuration | [Engine Arena](ENGINE-ARENA.md) game results |
 | Efficiency | Performance on this machine | Efficiency, Speed |
 | Hardware | CPU or GPU in use | Memory, Latency, Depth, Size, Hardware |
 

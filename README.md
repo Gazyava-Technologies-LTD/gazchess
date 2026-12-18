@@ -12,8 +12,8 @@ Choose a package from the [latest stable release](https://github.com/Gazyava-Tec
 
 | Edition | Windows 11 x64 | Ubuntu 24.04 x86_64 |
 | --- | --- | --- |
-| Standard | Run the [MSI](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-standard-windows-x86_64.msi) and open GazChess from Start. | Download the [DEB](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-standard-linux-x86_64.deb), run `sudo apt install ./GazChess-v1.1.0-standard-linux-x86_64.deb` in your downloads folder and open GazChess from the applications menu. |
-| Portable | Extract the [ZIP](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-portable-windows-x86_64.zip) and run `GazChess\GazChess.exe`. | Extract the [tar.gz](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-portable-linux-x86_64.tar.gz) and run `./GazChess/gazchess`. |
+| Standard | Run the [MSI](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.2.0/GazChess-v1.2.0-standard-windows-x86_64.msi) and open GazChess from Start. | Download the [DEB](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.2.0/GazChess-v1.2.0-standard-linux-x86_64.deb), run `sudo apt install ./GazChess-v1.2.0-standard-linux-x86_64.deb` in your downloads folder and open GazChess from the applications menu. |
+| Portable | Extract the [ZIP](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.2.0/GazChess-v1.2.0-portable-windows-x86_64.zip) and run `GazChess\GazChess.exe`. | Extract the [tar.gz](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.2.0/GazChess-v1.2.0-portable-linux-x86_64.tar.gz) and run `./GazChess/gazchess`. |
 | Nightly | Extract the ZIP from a [prerelease](https://github.com/Gazyava-Technologies-LTD/gazchess/releases) when available. Run the EXE. | Extract the prerelease tar.gz and run the binary as above. |
 
 Check your download against `SHA256SUMS.txt` from the same release. Extract archives in full to a writable folder. Portable keeps settings and games in `data/` beside the executable, so copy the entire folder when moving it. Nightly shares the Standard profile.
@@ -60,6 +60,8 @@ Click the gear or press **Ctrl+,**. Use **Ctrl+F** to search in English or your 
 
 **General** offers automatic language selection, English, Russian, Ukrainian, Belarusian, Latvian and English (Femboy). The optional setup wizard covers language, theme, components, hardware and shortcuts. Reopen it here along with the tour, release notes, sound, notifications, Do Not Disturb and the [TOML editor](docs/SETTINGS.md). The Widget section includes tray behavior.
 
+Open the title-bar theme menu to preview any built-in, generated or imported theme with the pointer or arrow keys. Click or press Enter to keep it. Esc or a click outside cancels. An unlinked board keeps its own colors.
+
 **Appearance** offers nine themes. Edit a copy, choose an accent or load a background. In Pixel Sommelier, select a preview element, sample a color with the eyedropper and pin colors before generating another palette. Save the copy or cancel with Esc. Share the TOML file or drop it into Settings to import it.
 
 **Board** lets you unlink the board palette from the window and customize [pieces](docs/THEMES.md), arrows and animation. Right-click a square to highlight it or right-drag to draw an arrow. Shift, Ctrl and Alt change the color. Esc clears annotations.
@@ -80,9 +82,13 @@ Click the engine name in the status bar. Left opens details and Esc goes back. U
 
 Use **Components** to install a [compatible engine](native/crates/components/README.md) online or from a local file. Adding a custom UCI engine requires local approval for its path and SHA-256. Imported settings carry no execution permission. Removing the association keeps the original file.
 
-Choose engines and a common time budget per position to benchmark them. Widget analysis pauses during the test. Overlay up to three saved runs. Reports in `benchmarks/uci-*.json` include hardware details and executable paths. Check these before sharing.
+Choose engines and a common time budget per position to benchmark them. Widget analysis pauses during the test. Overlay any number of saved runs. Hover over the legend to highlight a line. Reports in `benchmarks/uci-*.json` include hardware details and executable paths. Check these before sharing.
+
+Choose **Engine Arena** in the engine menu to play [local tournaments](docs/ENGINE-ARENA.md). Strength comes from game results. Try Quick with four configurations for 12 games, or compare the CPU and GPU editions of Lc0 on the same openings.
 
 ## Capture and recordings
+
+If a reading needs review, the widget pauses analysis. Click **Check position** to inspect the draft. Losing the board or receiving an uncertain frame leaves Settings closed.
 
 Under **Settings → Screen capture**, choose a monitor, region or window. **G** uses that source. You can remember a region per display. Recheck it after changing resolution or scale. GazChess waits for a stable frame and checks the move by default. Choose per-move confirmation to verify every position.
 

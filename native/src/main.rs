@@ -3,6 +3,7 @@
 mod about;
 mod academy;
 mod alerts;
+mod arena;
 mod art;
 mod audio;
 mod board;
@@ -245,6 +246,7 @@ struct Workbench {
     engine_revision: u64,
     benchmarking: bool,
     engine_menu: Option<ui::EngineMenu>,
+    theme_menu: Option<ui::ThemeMenu>,
     analysis: Analysis,
     paused: bool,
     request: u64,
@@ -375,6 +377,7 @@ impl Workbench {
             engine_revision: power::hub(cx).revision,
             benchmarking: power::hub(cx).series.is_some(),
             engine_menu: None,
+            theme_menu: None,
             analysis: Default::default(),
             paused: false,
             request: 0,
@@ -698,6 +701,7 @@ impl Workbench {
             }
             library::pump(self, window, cx);
             power::poll(cx);
+            arena::poll(cx);
             study::poll(cx);
             vision_package::poll(cx);
             vision::poll(self, window, cx);
@@ -759,7 +763,7 @@ impl Workbench {
             match event {
                 Event::Position(area, reading, elapsed) => {
                     self.area = Some(area);
-                    vision::reading(self, window, cx, area, *reading, elapsed);
+                    vision::reading(self, cx, area, *reading, elapsed);
                 }
                 Event::Preview(monitor, pixels) => {
                     self.capture = None;
@@ -1085,14 +1089,7 @@ impl Workbench {
                 },
                 window,
             ),
-            Theme => preferences::edit(cx, |p| {
-                p.theme = if self.theme.carbon {
-                    "graphite"
-                } else {
-                    "carbon"
-                }
-                .into()
-            }),
+            Theme => self.toggle_themes(window, cx),
             Reset if self.academy.expanded() => {
                 if self.academy.mode == academy::Mode::Free {
                     self.game = self.game.at_ply(0).unwrap_or_default();
@@ -1140,7 +1137,7 @@ impl Workbench {
                 {
                     let mut reading = reading;
                     reading.flipped = !self.flipped;
-                    vision::reading(self, window, cx, area, reading, Duration::ZERO);
+                    vision::reading(self, cx, area, reading, Duration::ZERO);
                 } else {
                     self.flipped = !self.flipped;
                 }
@@ -1213,6 +1210,11 @@ impl Workbench {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.theme_menu.is_some() {
+            self.theme_key(&k.key, cx);
+            cx.stop_propagation();
+            return;
+        }
         let tab =
             k.key == "tab" && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform;
         if self.guard.is_some() && k.key != "tab" {
@@ -1363,9 +1365,15 @@ fn main() {
         Some("--measure-ui-quick") => Some(false),
         _ => None,
     };
-    let isolated = smoke || measure.is_some();
-    let Some(_instance) = platform::Instance::acquire() else {
-        return;
+    let arena_check = mode.as_deref() == Some("--smoke-arena");
+    let isolated = smoke || measure.is_some() || arena_check;
+    let _instance = if arena_check {
+        None
+    } else {
+        let Some(instance) = platform::Instance::acquire() else {
+            return;
+        };
+        Some(instance)
     };
     let store = if isolated {
         gazchess_settings::Store::isolated()
@@ -1379,6 +1387,7 @@ fn main() {
         study::install(cx);
         library::install(cx);
         alerts::install(cx);
+        arena::install(cx);
         audio::install(cx);
         tray::install(cx);
         updates::install(cx, isolated);
@@ -1412,7 +1421,9 @@ fn main() {
                 .detach();
                 cx.activate(true);
             });
-            if smoke {
+            if arena_check {
+                arena::smoke(main, cx).await;
+            } else if smoke {
                 smoke::run(main, start, cx).await;
             } else if let Some(full) = measure {
                 measure::run(main, start, full, cx).await;

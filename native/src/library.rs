@@ -1,5 +1,6 @@
 //! UI boundary for the single, ordered SQLite worker owned by the profile.
 mod bridge;
+pub(crate) use bridge::save_document;
 mod editor;
 mod list;
 pub(crate) mod smoke;

@@ -4,9 +4,11 @@ The application embeds its catalog and checksums in the [manifest](src/catalog.r
 
 | Engine and source | Verified build | Weights |
 | --- | --- | --- |
-| [Leela Chess Zero 0.32.1](https://github.com/LeelaChessZero/lc0/tree/v0.32.1) | [Windows x64, CPU OpenBLAS](https://github.com/LeelaChessZero/lc0/releases/tag/v0.32.1) | The installer places `791556.pb.gz` from the ZIP beside `lc0.exe`. |
+| [Leela Chess Zero 0.32.1](https://github.com/LeelaChessZero/lc0/tree/v0.32.1) | [Windows x64, CPU OpenBLAS or GPU cuDNN, CUDA 12 and DirectML](https://github.com/LeelaChessZero/lc0/releases/tag/v0.32.1) | The installer places `791556.pb.gz` from the ZIP beside `lc0.exe`. |
 | [Berserk 14](https://github.com/jhonnold/berserk/tree/14) | [Windows x64 with POPCNT](https://github.com/jhonnold/berserk/releases/tag/14) | [Embedded network](https://github.com/jhonnold/berserk/blob/14/src/makefile) `berserk-9b84c340af7e.nn` |
 | [Reckless 0.9.0](https://github.com/codedeliveryservice/Reckless/tree/v0.9.0) | [Generic Windows x64 and Linux x86_64](https://github.com/codedeliveryservice/Reckless/releases/tag/v0.9.0) | Embedded NNUE |
+
+[Engine Arena](../../../docs/ENGINE-ARENA.md) suggests a Windows GPU package and runs a test search before activation. A compatible adapter and driver are required. Linux uses an approved local binary.
 
 ## Installation
 
