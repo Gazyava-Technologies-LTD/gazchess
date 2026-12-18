@@ -1,85 +1,85 @@
-# GazChess на Rust и GPUI
+# GazChess with Rust and GPUI
 
-**Нативное приложение**　/　[Скачать](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest)　/　[Сборка](../../native/README.md)
+**Native app** / [Download](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest) / [Build](../../native/README.md)
 
-Цель первой нативной версии — сохранить главный сценарий GazChess. Пользователь открывает тренировочную доску в середине партии, нажимает **Generate Session** и видит ту же позицию в виджете. После следующего хода меняются очередь, стрелка и оценка. Интернет и ручной ввод FEN для этого не нужны.
+The first native version preserves the main GazChess workflow. Open a training board midgame, click **Generate Session** and see the same position in the widget. The next move updates the turn, arrow and score. This works offline without entering FEN.
 
-Проект на Rust находится в [native/](../../native/README.md). [Управление](../../README.md#управление) · [Результаты проверок](../../native/README.md#замеры-на-одном-пк).
+Find the Rust project in [native/](../../native/README.md). [Controls](../../README.md#controls) · [Test results](../../native/README.md#single-machine-measurements).
 
-## Интерфейс
+## Interface
 
-[Гайд по оформлению](style-guide.md) · [Палитра и размеры в JSON](tokens.json) · [Кнопки и состояния](controls.svg)
+[Style guide](style-guide.md) · [Palette and dimensions in JSON](tokens.json) · [Controls and states](controls.svg)
 
-Ориентир — витрина [GPUI](https://gpui.rs/) и приложенный пример с Zed и Delta. Вариант «Графит» использует синевато-серые панели, «Уголь» — почти чёрное рабочее поле. Тема сохраняется при запуске и остановке сессии.
+The [GPUI](https://gpui.rs/) showcase and the supplied Zed and Delta example inspired the design. Graphite uses blue-gray panels and Carbon has a near-black workspace. Starting and stopping sessions preserves the theme.
 
-![Широкий макет GazChess в двух темах. Слева ручной разбор, справа активная сессия.](interface.svg)
+![Wide GazChess in two themes with manual analysis on the left and a live session on the right.](interface.svg)
 
-Для основного виджета оставляем ширину 342 px. Подсказка и оценка стоят над доской. В компактном режиме остаются ход, прогноз, главное действие и статус захвата. Расширенный вариант с боковой панелью показан как дополнительная компоновка.
+Keep the main widget 342 px wide with suggestion and evaluation above the board. Compact retains move, forecast, primary action and capture status. The expanded sidebar version is an additional layout.
 
-![Полное окно и компактные варианты при ручном разборе и потере доски.](widget.svg)
+![Full and compact windows during manual analysis and board loss.](widget.svg)
 
-## Что перенесено
+## Migration scope
 
-Имена прежних файлов относятся к [исторической версии ae75608](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/ae7560829e7dff8d51fca90137a52c64b151121c).
+Legacy filenames refer to [revision ae75608](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/ae7560829e7dff8d51fca90137a52c64b151121c).
 
-| Подсистема и прежние файлы | Реализация на Rust | Как проверяем |
+| Subsystem and legacy files | Rust implementation | Verification |
 | --- | --- | --- |
-| Окна · `main.cjs`, `preload.cjs`, `index.html`, `ui.mjs`, `style.css` | `ui` на GPUI. Одно главное окно поверх остальных, перетаскивание, сворачивание, компактный режим и отдельное окно тренировки. | Второй запуск возвращает первое окно. Переключение размера сохраняет позицию и активную сессию. |
-| Доска и правила · `board.mjs`, `board.css`, `engine.cjs` | `game` хранит партию и историю. Проверить [shakmaty](https://docs.rs/shakmaty/latest/shakmaty/) на существующих FEN. Поддержать клик, перетаскивание, автоферзя при ручной игре, отмену, мат, пат и ничьи. | Ввод и копирование FEN сохраняют очередь, права и счётчики. Невозможная позиция отклоняется до запуска движка. |
-| Анализ · `engine.cjs` | `engine` управляет отдельным локальным процессом [Stockfish](https://github.com/official-stockfish/Stockfish) через UCI. Перенести разбор `info`, `bestmove`, мата и WDL. Сохранить интервалы 300, 900 и 2500 мс, Hash 64 МиБ. | Оценка и прогноз всегда за белых. На смене позиции отправить `stop`, дождаться старого `bestmove`, начать только самый свежий запрос. Устаревший ответ не меняет окно. |
-| Захват · `screen.mjs`, `pick.html`, `pick.js` | `capture` получает кадры через [Windows.Graphics.Capture](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture). Проверить [CreateForMonitor](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createformonitor) для монитора виджета. Переводить рамку из логических координат в пиксели кадра. | На 100, 125 и 150 % DPI проверить выбор в обе стороны, два монитора, отмену, смену разрешения и остановку. Виджет не должен находить собственную мини-доску. |
-| Распознавание · `detect.mjs`, `vision.mjs`, `recognition.mjs`, `inference.cjs`, `classifier.mjs` | `vision` ищет пересечения сетки, выбирает основную доску, выделяет 64 клетки и запускает ту же модель [Fenshot](https://github.com/scoriiu/fenshot) через [ort](https://docs.rs/ort/latest/ort/). Шаблоны тренажёра строить из тех же контуров, что видит игрок. | Сравнить прямоугольник, все 64 символа, ориентацию и уровень уверенности с эталоном. Проверить бледную тему, подсветку, занятую середину, две доски и пустой экран. |
-| Сессия · `session-position.mjs`, `session.mjs`, `tracking.mjs` | `session` проверяет расстановку, восстанавливает очередь и связывает стабильные кадры легальными ходами. Ручные поправки отделить от автоматических предположений. | Один или два полухода за кадр, откат на один, рокировка, взятие на проходе, превращение в любую допустимую фигуру, повторение позиции. Шум не меняет историю. |
-| Тренировка · `trainer.html`, `trainer.mjs` | `trainer` сохраняет игру белыми, чёрными и за двоих, простой ответ по материалу и перезапуск. Запланированный ответ отменяется при сбросе. | Можно подключить захват посреди тренировки. Для сквозного теста окна обмениваются позицией только через изображение доски. |
-| Поставка · `build.cjs`, `GazChess.cmd` | Отдельная переносимая папка с нативным приложением, Stockfish, нужными сетями, моделью, библиотеками и лицензиями. Сохранить AGPLv3 для GazChess. | Запуск на чистой Windows без Node.js, установленного Rust и сети. Проверить пути с пробелами и кириллицей, отсутствие фоновых процессов после выхода. |
+| Windows · `main.cjs`, `preload.cjs`, `index.html`, `ui.mjs`, `style.css` | GPUI `ui` with an always-on-top main window, dragging, minimization, Compact and separate training. | A second launch restores the first window. Resizing preserves position and session. |
+| Board and rules · `board.mjs`, `board.css`, `engine.cjs` | `game` holds game and history. Check [shakmaty](https://docs.rs/shakmaty/latest/shakmaty/) against existing FENs. Support click, drag, manual auto-queen, undo, mate, stalemate and draws. | FEN round-trips preserve turn, rights and counters. Reject impossible positions before engine launch. |
+| Analysis · `engine.cjs` | `engine` controls local [Stockfish](https://github.com/official-stockfish/Stockfish) over UCI. Parse `info`, `bestmove`, mate and WDL. Retain 300, 900 and 2500 ms budgets and 64 MiB Hash. | Score and forecast favor White for positive values. On position change send `stop`, await the old `bestmove` and start only the latest request. Ignore stale results. |
+| Capture · `screen.mjs`, `pick.html`, `pick.js` | `capture` uses [Windows.Graphics.Capture](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture). Check [CreateForMonitor](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createformonitor) on the widget display. Convert logical regions to frame pixels. | At 100%, 125% and 150% scaling test both selection directions, two displays, cancellation, resolution changes and stop. Exclude the widget's own board. |
+| Recognition · `detect.mjs`, `vision.mjs`, `recognition.mjs`, `inference.cjs`, `classifier.mjs` | `vision` finds grid intersections, selects the main board, extracts 64 squares and runs [Fenshot](https://github.com/scoriiu/fenshot) via [ort](https://docs.rs/ort/latest/ort/). Build trainer templates from displayed paths. | Compare bounds, 64 symbols, orientation and confidence to references. Test faint themes, highlights, occupied centers, two boards and blank screens. |
+| Session · `session-position.mjs`, `session.mjs`, `tracking.mjs` | `session` validates placement, infers turn and links stable frames through legal moves. Separate manual corrections from inference. | Test one or two plies per frame, single undo, castling, en passant, all promotions and repetition. Noise leaves history intact. |
+| Training · `trainer.html`, `trainer.mjs` | `trainer` retains White, Black and both-sides play, simple material-based responses and restart. Reset cancels pending replies. | Start capture midgame. In end-to-end testing, windows share position only via the board image. |
+| Distribution · `build.cjs`, `GazChess.cmd` | Portable folder with app, Stockfish, networks, model, libraries and licenses. Retain AGPLv3 for GazChess. | Launch on clean Windows offline without Node.js or Rust. Test spaces and Cyrillic in paths and check for leftover processes. |
 
-## Поток данных
+## Data flow
 
 ```text
-Монитор → стабильный кадр → сетка 8×8 → 64 фигуры
+                                       ↓
                                              ↓
-Ручной FEN / ход → проверка позиции → состояние партии → GPUI
+                                       ↓        ↑
                                              ↓           ↑
-                                    запрос UCI → Stockfish
+                                 UCI request → Stockfish
 ```
 
-- **Единое состояние.** GPUI отображает подтверждённую позицию. Захват, распознавание и чтение UCI идут вне потока интерфейса. Для каждой сессии создаётся новый канал кадров. Ответ движка привязан к номеру запроса. Сброс, ручная поправка и повторный поиск делают старые ответы недействительными.
-- **Видеопоток.** Запускать только по действию пользователя, без звука и записи на диск. На поиске нужен один полный кадр. Дальше обрабатывать область доски, оставлять в очереди только последний кадр и ждать два стабильных наблюдения. Ориентир текущей версии — 6 кадров/с, максимум 10. У неподвижной доски не повторять вывод модели.
-- **Остановка.** Закрыть источник кадров и отменить анализ старой сессии. Последняя подтверждённая позиция остаётся доступной для ручного разбора. Изменение разрешения или исчезновение монитора требует повторного выбора.
+- **Shared state.** GPUI displays the confirmed position. Capture, recognition and UCI reads run off the UI thread. Give each session a new frame channel and each engine request an ID. Reset, manual correction and retry invalidate older responses.
+- **Video stream.** Start on request without audio or disk recording. Search a full frame once, then process the board region. Queue only the latest frame and wait for two stable observations. Target 6 fps with a maximum of 10. Skip repeated inference on unchanged boards.
+- **Stop.** Close the source and cancel session analysis. Retain the last confirmed position for manual analysis. Reselect after resolution changes or display removal.
 
-### Совместимость с моделью
+### Model compatibility
 
-В бинарник встроена [модель](../../native/crates/vision/assets/chess-tiles-v2.onnx) из `@scoriiu/fenshot@0.1.6`. Скрипт сборки проверяет SHA-256 эталонного файла `883f6a8e639e6d6b6399b3fda0508ad772e3c6f9cefa2e678a13f27b9fa6248d`.
+The binary embeds the [model](../../native/crates/vision/assets/chess-tiles-v2.onnx) from `@scoriiu/fenshot@0.1.6`. The build script checks SHA-256 against `883f6a8e639e6d6b6399b3fda0508ad772e3c6f9cefa2e678a13f27b9fa6248d`.
 
-1. Преобразовать цвет кадра в яркость, билинейно привести доску к 256 × 256 и нормализовать значения в диапазон от 0 до 1. Проверить порядок красного и синего каналов.
-2. Собрать вход `tiles` типа `float32[64, 1024]` от a1 до h8. Выход `probs` интерпретировать в порядке `1KQRBNPkqrbnp`. Для партии перейти к порядку a8…h1 и учесть разворот доски.
-3. Для первого чтения принять минимум уверенности от 0,70 при наличии обоих королей. Для нестандартной темы проверить известную расстановку. При минимуме от 0,40 и среднем выше 0,90 сверить результат с повторным чтением слегка уменьшенной области. При расхождении предложить рамку.
-4. На следующих кадрах сохранять выбранную ориентацию. При сомнительном результате оставить последнюю подтверждённую позицию и скрыть подсказку до восстановления.
+1. Convert to luminance, resize bilinearly to 256 × 256 and normalize to 0–1. Verify red and blue channel order.
+2. Build `tiles` as `float32[64, 1024]` from a1 to h8. Interpret `probs` as `1KQRBNPkqrbnp`. Convert to a8…h1 for game state and account for rotation.
+3. Accept the first read with minimum confidence ≥ 0.70 and both kings present. Test custom themes against a known setup. With minimum ≥ 0.40 and mean > 0.90, compare a second read of a slightly smaller region. Offer manual selection on disagreement.
+4. Retain orientation across frames. On uncertainty, preserve the confirmed position and hide hints until recovery.
 
-### Что нельзя восстановить по одному кадру
+### Limits of a single frame
 
-Совпадающий FEN сохраняет права и счётчики. Для стандартного начала и первых двух полуходов восстановить ход партии из начальной позиции, если это возможно. При подключении позже определить очередь по шаху и подсветке последнего хода. Если признаков нет, явно предложить уточнить очередь, временно выбрать белых и свериться с первым легальным переходом. Ориентацию без пешек можно исправить вручную.
+A matching FEN preserves rights and counters. Reconstruct the initial position and first two plies from the standard start where possible. Later, infer turn from check and last-move highlights. Without clues, ask for clarification, tentatively select White and verify against the first legal transition. Allow manual orientation correction without pawns.
 
-Не выдавать права на рокировку только по домашним полям короля и ладьи. Учесть рокировку при наблюдаемом переходе. Взятие на проходе допускать при подтверждённом двойном ходе и легальном взятии. Неизвестную историю повторений нельзя достроить из расстановки.
+Home squares alone cannot establish castling rights. Account for observed castling. Allow en passant after a confirmed double push when capture is legal. Placement alone cannot reconstruct repetition history.
 
-## Порядок работ
+## Implementation sequence
 
-Все семь этапов реализованы в ветке. Проверены 22 теста Electron, 37 тестов Rust с дополнительными локальными данными и сценарий на рабочем столе. Открытые пункты ниже относятся к приёмке перед выпуском.
+All seven stages landed on the migration branch. Verification covered 22 Electron tests, 37 Rust tests with additional local data and a desktop scenario. Remaining checks concern release acceptance.
 
-- [x] **01 · Эталон.** Пройдены [22 теста](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/ae7560829e7dff8d51fca90137a52c64b151121c/test) и [сквозная проверка](https://github.com/Gazyava-Technologies-LTD/gazchess/blob/ae7560829e7dff8d51fca90137a52c64b151121c/test/smoke.cjs) Electron. В обеих версиях проверена позиция после `Bxc6` и `dxc6`. Замеры сделаны на новых процессах без очистки кэша ОС.
-- [x] **02 · Проверка платформы.** Собраны [GPUI](https://gpui.rs/docs/installation/) и `gpui_platform` на [MSVC с Windows SDK](https://gpui.rs/docs/platforms/windows/). Проверены окно, кадры WGC и локальный ONNX. Версии закреплены в [Cargo.lock](../../native/Cargo.lock).
-- [x] **03 · Правила и сессия.** [16 проверок](../../native/crates/game/src/tests.rs) покрывают FEN, историю, коррекцию очереди и легальные переходы без запуска окна и движка.
-- [x] **04 · Ручной разбор.** Реализованы ввод FEN, ход мышью, стрелка, оценка и прогноз. Проверена отмена запросов Stockfish при быстрой смене позиции.
-- [x] **05 · Generate Session.** Проверены поиск с экрана, ручная рамка, обе ориентации, пропущенный ход, потеря и восстановление, остановка и повторный поиск.
-- [x] **06 · Тренировка и оформление.** В отдельном окне доступны три режима игры. Проверены [обе темы](style-guide.md), компактная и широкая компоновки, ввод с клавиатуры и кириллица. Проверки дополнительных масштабов пока синтетические.
-- [x] **07 · Сборка и сравнение.** Пройдены форматирование, Clippy, тесты, сборка release и запуск копии в папке с кириллицей. Сборка включает лицензии и исходники Stockfish. [Сравнение с Electron](../../native/README.md#замеры-на-одном-пк).
+- [x] **01 · Baseline.** Passed [22 tests](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/ae7560829e7dff8d51fca90137a52c64b151121c/test) and the [Electron smoke test](https://github.com/Gazyava-Technologies-LTD/gazchess/blob/ae7560829e7dff8d51fca90137a52c64b151121c/test/smoke.cjs). Checked positions after `Bxc6` and `dxc6` in both versions. Measured fresh processes without clearing OS caches.
+- [x] **02 · Platform.** Built [GPUI](https://gpui.rs/docs/installation/) and `gpui_platform` with [MSVC and Windows SDK](https://gpui.rs/docs/platforms/windows/). Verified the window, WGC frames and local ONNX. Pinned versions in [Cargo.lock](../../native/Cargo.lock).
+- [x] **03 · Rules and session.** [16 tests](../../native/crates/game/src/tests.rs) cover FEN, history, turn correction and legal transitions without UI or engine.
+- [x] **04 · Manual analysis.** Implemented FEN input, mouse moves, arrows, scores and forecasts. Verified Stockfish cancellation during rapid changes.
+- [x] **05 · Generate Session.** Tested screen search, manual selection, both orientations, missed moves, loss and recovery, stop and retry.
+- [x] **06 · Training and styling.** Separate window with three play modes. Checked [both themes](style-guide.md), Compact and Wide, keyboard and Cyrillic. Additional scale tests were synthetic.
+- [x] **07 · Build and comparison.** Passed formatting, Clippy, tests, release build and launch from a Cyrillic path. Included licenses and Stockfish source. [Electron comparison](../../native/README.md#single-machine-measurements).
 
-## Проверка сессии
+## Session verification
 
-Пункты 1–3 воспроизводит [сквозная проверка](../../native/src/smoke.rs). Для проверки итогового FEN тест читает состояние виджета и сохраняет строку в журнале, оставляя системный буфер обмена без изменений. Дополнительные проверки включают чистую Windows, смену разрешения и два монитора с разным DPI.
+The [smoke test](../../native/src/smoke.rs) covers steps 1–3. It reads widget state and logs final FEN without touching the clipboard. Additional checks include clean Windows, resolution changes and two monitors with different DPI.
 
-1. В отдельном окне выбрать «За двоих» и сыграть `1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6`. Захват до этого момента выключен.
-2. Нажать **Generate Session**. Проверить белого слона на c6, чёрную пешку на d7 и очередь чёрных. После `4…dxc6` на c6 стоит чёрная пешка, ход белых. Поле расстановки FEN должно совпасть с `r1bqkbnr/1pp2ppp/p1p5/4p3/4P3/5N2/PPPP1PPP/RNBQK2R`.
-3. Закрыть часть доски, убедиться, что подсказка исчезла. Убрать препятствие, восстановить сессию, переключить компактный режим и остановить захват. Скопировать итоговый FEN.
-4. Сравнить результаты всех перенесённых тестов. Для таймера анализа сверять легальность хода, знак оценки и актуальность ответа. Точное совпадение глубины и лучшего хода на разных сборках движка не требуется.
-5. Перед публикацией проверить оба архива согласно [инструкции по выпуску](../releasing.md).
+1. In a separate window play both sides through `1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6`. Keep capture off.
+2. Click **Generate Session**. Check White's bishop on c6, Black's pawn on d7 and Black to move. After `4…dxc6`, Black's pawn occupies c6 and White moves next. Expect FEN placement `r1bqkbnr/1pp2ppp/p1p5/4p3/4P3/5N2/PPPP1PPP/RNBQK2R`.
+3. Obscure part of the board and check the hint disappears. Uncover it, recover the session, toggle Compact and stop capture. Copy final FEN.
+4. Compare migrated tests. For timed analysis check legality, evaluation sign and response freshness. Engine builds may differ in depth and best move.
+5. Check both archives against the [release instructions](../releasing.md) before publication.

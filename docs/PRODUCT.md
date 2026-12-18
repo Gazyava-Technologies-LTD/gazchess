@@ -1,63 +1,63 @@
-# GazChess · спецификация продукта
+# GazChess product specification
 
-Решения десяти раундов проектирования. Точка отсчёта — [v0.2.1](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/tag/v0.2.1). Дальнейшие возможности описаны как требования. Срок и проверку каждой группы определяет [дорожная карта](ROADMAP.md). Для старта разработки есть [задание Foundation](GOAL.md).
+These decisions cover ten design rounds starting from [v0.2.1](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/tag/v0.2.1). Later features are expressed as requirements. The [roadmap](ROADMAP.md) defines milestones and acceptance criteria. The [Foundation brief](GOAL.md) records the first implementation task.
 
-## Первый экран
+## First screen
 
-GazChess открывается как небольшой шахматный виджет для локального разбора и тренировок. Главная кнопка **Generate Session** сразу доступна в Widget. На чистой установке видны доска, подсказка, прогноз, время анализа и статус. Размер 342 × 668, Graphite, 0,9 с, окно справа поверх остальных. Положение и размер можно запоминать. Смена компоновки доступна всегда, свободное растягивание пользователь разрешает только в Appearance.
+GazChess opens as a small widget for local analysis and practice. **Generate Session** is immediately available. A fresh profile shows the board, suggested move, forecast, analysis time and status. Defaults are 342 × 668, Graphite, a 0.9-second search and a topmost window on the right. Users can remember position and size. Layout switching always works. Only Appearance unlocks free resizing.
 
-1. Пользователь открывает тренировочную доску или позицию для разбора. Нажатие **G** или **Generate Session** включает захват. Рамка и предпросмотр монитора могут запросить отдельный кадр по команде пользователя. После перезапуска захват выключен.
-2. Виджет показывает подтверждённую позицию, очередь хода, ход движка и оценку. При сомнении можно поправить позицию. Потеря доски останавливает анализ устаревшей позиции. Рамка и повторный поиск остаются доступны.
-3. Остановка сохраняет последнюю подтверждённую позицию для ручного разбора. Импорт FEN и встроенный тренажёр работают без сети. Справочник, библиотека и новые настройки открываются по запросу.
-4. Стандартная поставка содержит всё необходимое для этого пути. Загрузки, бенчмарки и знакомство с интерфейсом можно пропустить. Пользователю не нужен аккаунт GazChess.
+1. Open a training board or study position. Press **G** or **Generate Session** to start capture. The region picker and display preview can request one frame on demand. Restarting leaves capture off.
+2. Show the confirmed position, side to move, engine move and evaluation. Allow corrections. Stop stale analysis when the board disappears and keep the picker and retry controls available.
+3. On stop, retain the last confirmed position for manual analysis. FEN import and built-in training work offline. Help, Library and Settings open on demand.
+4. Standard includes everything needed for this workflow. Downloads, benchmarks and onboarding are optional. No GazChess account is required.
 
-Для анализа используем собственную доску или партии, где разрешена помощь движка. Программа не управляет браузером и не делает ходы на сайте. Презентационный режим приостанавливает анализ и сворачивает окна. Фоновая запись экрана, телеметрия и загрузка позиций на сервер в проект не входят.
+Use a practice board or games where engine assistance is permitted. GazChess never operates a browser or plays moves on a website. Presentation mode pauses analysis and minimizes windows. Background screen recording, telemetry and server uploads of positions are outside the product scope.
 
-## Карта решений
+## Design decisions
 
-| Раунд | Что согласовано | Где искать детали |
+| Round | Decision | Details |
 | --- | --- | --- |
-| 1. Настройки | Шестерёнка в заголовке, отдельное окно, поиск, TOML и автосохранение | [Settings](SETTINGS.md) |
-| 2. Движки | Профили по режимам, выбор из статусбара, каталог UCI, сравнение и Benchmark | [Engine Manager](ENGINE-MANAGER.md) |
-| 3. Оформление | Девять тем, генератор, Pixel Sommelier, импорт, предпросмотр, эффекты | [Themes](THEMES.md), [шесть локализаций](LOCALIZATION.md) |
-| 4. Доска | Фигуры, стрелки, анимации, рисование и звуки | [Доска и фигуры](DESIGN-SYSTEM.md#доска-и-фигуры), [звук](SETTINGS.md) |
-| 5. Распознавание | Источники, модуль Vision, калибровка, диагностика и Benchmark | [Vision](VISION.md) |
-| 6. Окно | Семь компоновок, конструктор, вкладки, график и палитра команд | [Дизайн-система](DESIGN-SYSTEM.md) |
-| 7. Система | Трей, два вида уведомлений, DND, сочетания клавиш, TOML-редактор, обновления | [Settings](SETTINGS.md), [поставка](DEVELOPMENT.md) |
-| 8. Тренировки | Восемь режимов, часы, Coach, задачи, дебюты, разбор и сохранение | [Тренировки](TRAINING.md), [библиотека](LIBRARY.md) |
-| 9. Бренд | Логотип, корона, About, приветствие, тур, история обновлений | Разделы ниже и [дизайн-система](DESIGN-SYSTEM.md) |
-| 10. Разработка | Rust + GPUI, независимые модули, тесты, выпуск, диагностика | [Архитектура](ARCHITECTURE.md), [разработка](DEVELOPMENT.md) |
+| 1. Settings | Title bar gear, separate window, search, TOML and autosave | [Settings](SETTINGS.md) |
+| 2. Engines | Task profiles, status bar selector, UCI catalog, comparison and benchmarks | [Engine Manager](ENGINE-MANAGER.md) |
+| 3. Appearance | Nine themes, generator, Pixel Sommelier, import, preview and effects | [Themes](THEMES.md), [six locales](LOCALIZATION.md) |
+| 4. Board | Pieces, arrows, animation, annotations and sounds | [Board and pieces](DESIGN-SYSTEM.md#board-and-pieces), [audio](SETTINGS.md) |
+| 5. Recognition | Sources, Vision, calibration, diagnostics and benchmarks | [Vision](VISION.md) |
+| 6. Window | Seven layouts, editor, tabs, chart and command palette | [Design system](DESIGN-SYSTEM.md) |
+| 7. Desktop | Tray, two notification routes, Do Not Disturb, shortcuts, TOML editor and updates | [Settings](SETTINGS.md), [distribution](DEVELOPMENT.md) |
+| 8. Training | Eight modes, clocks, coaching, puzzles, openings, review and saving | [Training](TRAINING.md), [Library](LIBRARY.md) |
+| 9. Brand | Wordmark, crown, About, welcome, tour and release history | Below and in the [design system](DESIGN-SYSTEM.md) |
+| 10. Development | Rust and GPUI, independent modules, tests, releases and diagnostics | [Architecture](ARCHITECTURE.md), [development](DEVELOPMENT.md) |
 
 ## About
 
-В шапке — оригинальная [пиксельная надпись](branding/logo.png), GazChess и версия. На тёмном фоне используем светлую версию с той же геометрией. Ниже — Rust и GPUI, канал, платформа и архитектура, активный движок, версия Vision или состояние установки, короткий хеш коммита и дата сборки. Значения берём из текущей сборки и фактического состояния компонентов.
+The header uses the original [pixel wordmark](branding/logo.png), GazChess name and version. On dark backgrounds use a light version with identical geometry. Show Rust and GPUI, channel, platform and architecture, active engine, Vision version or installation state, short commit hash and build date. Read these from the current build and installed components.
 
-Действия — открыть GitHub, журнал изменений, форму сообщения об ошибке, лицензии GazChess и зависимостей, список участников, проверить обновления и скопировать диагностику. Для отчёта доступен просмотр перед копированием. Не включать кадры, FEN, партии, личные пути, ключи и данные буфера обмена.
+Provide links to GitHub, the changelog, bug reports, GazChess and dependency licenses and contributors. Offer update checks and a preview before copying diagnostics. Exclude frames, FEN, games, private paths, keys and clipboard data.
 
-### Участники
+### Contributors
 
-- При открытии About сразу отрисовать локальную информацию. В фоне запросить [всех участников репозитория](https://docs.github.com/en/rest/repos/repos#list-repository-contributors) из публичного GitHub API. Запросить `/repos/Gazyava-Technologies-LTD/gazchess/contributors?anon=1&per_page=100` и следовать ссылке следующей страницы до конца. Не требовать GH CLI или токен от пользователя.
-- Показать прокручиваемый список в порядке GitHub. Для аккаунтов вывести логин и ссылку на профиль, для анонимных авторов — публичное имя или локализованную подпись без email. Не обрезать список после первой страницы. Список обновлять целиком после успешного ответа, не блокировать интерфейс, не зацикливать запросы.
-- Офлайн, тайм-аут, лимит запросов, ошибка любой страницы или пустой ответ дают простую строку **Contributors · Gazyava Technologies LTD**. Название компании сохраняется во всех локалях. При новом открытии можно повторить загрузку.
-- Затем идут © Gazyava Technologies LTD с годом сборки и AGPL-3.0-only. Во всех языках и состояниях подпись ниже занимает последнюю строку. Под ней нет кнопок или текста.
+Render local information immediately. Fetch [all contributors](https://docs.github.com/en/rest/repos/repos#list-repository-contributors) in the background through the public GitHub API. Start at `/repos/Gazyava-Technologies-LTD/gazchess/contributors?anon=1&per_page=100` and follow each next link to completion. Users need neither a token nor the GitHub CLI.
+
+Keep GitHub order in a scrolling list. Show account names and profile links. For anonymous authors, show a public name or localized fallback without email. Replace the list only after all pages succeed. Keep the UI responsive and prevent pagination loops.
+
+Offline operation, timeout, rate limits, any failed page or an empty result produce **Contributors · Gazyava Technologies LTD**. Keep the company name unchanged in every locale. Reopening About can retry the request.
+
+Follow the list with © Gazyava Technologies LTD, the build year and AGPL-3.0-only. The following signature is always last, with no controls beneath it.
 
 ```text
 gazyava forever.
 ```
 
-**Приёмка.** Проверить два полных ответа по 100 записей и последнюю страницу с одним участником, анонимного автора, отсутствие интернета, сбой второй страницы, закрытие окна во время запроса и повторное открытие. Подпись остаётся последней. Для тестов использовать локальные ответы без обращения к сети.
+Test with local responses for two pages of 100 and a final page of one, anonymous contributors, offline operation, second-page failure, closing during a request and reopening. Verify signature placement.
 
-## Знакомство с приложением
+## Onboarding
 
-- Welcome Screen появляется один раз. Порядок шагов — язык, оформление, компоненты, проверка оборудования, горячие клавиши. Каждый шаг и всю настройку можно пропустить. После пропуска сразу открыть Widget. Повторный запуск мастера доступен в настройках.
-- Необязательный тур показывает виджет, тренировочную доску, запуск Generate Session пользователем, выбор движка и оформление. Действия Skip и Replay Tutorial доступны во всех локалях.
-- Заставка с логотипом, шахматным градиентом и фактическим этапом загрузки уместна при первом запуске, обновлении или долгой инициализации. Не задерживать готовое окно ради анимации.
-- Встроенный Changelog группирует новинки, исправления и изменения по версиям, даёт ссылку на соответствующий релиз. Автопоказ What's New после обновления отключается.
-- Небольшие пасхалки — скрытая тема, команда палитры, анимация короны по повторным кликам в About, подписи English (Femboy) и шутка Pixel Sommelier. Уважать отключение анимации.
+- Show Welcome once. Offer language, appearance, components, hardware checks and shortcuts in order. Users can skip individual steps or go directly to Widget and reopen setup in Settings.
+- The optional tour covers Widget, the training board, manually starting Generate Session, engine selection and appearance. Localize Skip and Replay Tutorial.
+- During first launch, updates or slow initialization, a splash may show the logo, chess gradient and actual loading stage. Never delay a ready window to finish an animation.
+- Group features, fixes and changes by version in the changelog. Link to each release and allow users to disable automatic What’s New after updating.
+- Easter eggs include a hidden theme, a palette command, repeated crown taps in About, English (Femboy) labels and a Pixel Sommelier joke. Respect disabled animations.
 
-## Границы продукта
+## Product boundaries
 
-- Windows x64 и Linux x86_64. Сборок macOS нет. Для живого захвата на Linux сейчас нужен X11.
-- Каналы Stable и Nightly. На странице каждого выпуска первым идёт блок прямых загрузок Standard, Portable и Nightly, за ним Changelog. [Макет и поведение](RELEASE-DOWNLOADS.md).
-- Сохраняются пресеты компоновок и профили движков. Объединённые профили рабочих пространств исключены.
-- Звук в первой поставке минимальный. Основной интерфейс сохраняет плотность и характер существующей GPUI-версии.
+Windows x64 and Linux x86_64 are supported. Live Linux capture requires X11. There are no macOS builds. Stable and Nightly releases start with [direct downloads](RELEASE-DOWNLOADS.md) for Standard, Portable and Nightly, followed by the changelog. Layout presets and engine profiles remain independent. Combined workspace profiles are out of scope. Initial audio is minimal. Keep the compact character of the GPUI interface.

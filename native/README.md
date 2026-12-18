@@ -1,86 +1,88 @@
-# GazChess · Rust и GPUI
+# GazChess · Rust and GPUI
 
-Нативный виджет для Windows и Linux. GPUI 0.3 рисует окно, локальный Stockfish 19 ищет ходы, а Fenshot и шаблоны тренажёра читают доску. При запуске захват выключен. Правила игры, анализ и распознавание работают без сети.
+The Windows and Linux desktop widget uses GPUI 0.3 for rendering, Stockfish 19 for search, and Fenshot with local templates for recognition. Capture starts off. Chess rules, analysis and board recognition work offline.
 
-[Управление](../README.md#управление) · [Темы и размеры](../docs/rust-gpui/style-guide.md) · [GitHub Actions](../docs/releasing.md)
+[Controls](../README.md#controls) · [Themes and dimensions](../docs/rust-gpui/style-guide.md) · [GitHub Actions](../docs/releasing.md)
 
-## Сборка под Windows
+## Windows build
 
-Проверено с Rust 1.100.1 для `x86_64-pc-windows-msvc`, Visual Studio с инструментами C++ и Windows SDK. Первая сборка загружает зависимости Cargo, архив Stockfish и ONNX Runtime. Скрипты сверяют SHA-256 архивов и весов модели. Запускай команды из корня репозитория.
+Run the following commands from the repository root. The tested toolchain is Rust 1.100.1 for `x86_64-pc-windows-msvc`, Visual Studio with C++ tools and the Windows SDK. The first build fetches Cargo dependencies, Stockfish and ONNX Runtime. The scripts verify archive and model SHA-256 digests.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File native/build.ps1
 .\dist\GazChess-Rust\GazChess.exe
 ```
 
-[GazChess.cmd](../GazChess.cmd) собирает приложение при отсутствии файлов и открывает виджет. После изменений в коде закрой виджет и повтори команду сборки. Для отладки после подготовки зависимостей подходит `cargo run --locked --manifest-path native/Cargo.toml`.
+[GazChess.cmd](../GazChess.cmd) builds missing files and opens the widget. After editing code, close the widget and repeat the build. For debugging after provisioning, use `cargo run --locked --manifest-path native/Cargo.toml`.
 
-При переносе копируй всю папку `dist\GazChess-Rust`. Рядом с EXE нужны `onnxruntime.dll` и каталог `engine`. Модель и фигуры встроены в EXE. Подпапка `licenses` включает уведомления ONNX, Fenshot и перечень зависимостей Rust. Текст AGPLv3 находится в корне сборки. Исходники и лицензия конкретного Stockfish входят в `engine`. Для пакетов без файла лицензии в архиве Cargo использованы стандартные тексты лицензий. Для `seahash 4.1.0` указаны MIT и авторы из манифеста, отдельного уведомления об авторских правах в архиве нет.
+Copy the whole `dist\GazChess-Rust` folder. Keep `onnxruntime.dll` and `engine` beside the executable. The model and pieces are embedded. The `licenses` directory contains ONNX and Fenshot notices and a Rust dependency list. The bundle root contains AGPLv3. The matching Stockfish source and license are in `engine`. Where a Cargo archive omits license files, the build uses standard license text. The archive for `seahash 4.1.0` declares MIT without a separate copyright notice.
 
 ## Linux
 
-Используй Rust 1.100.1, Python 3.13 и PowerShell 7 (pwsh, для сбора уведомлений о лицензиях). Установи [системные пакеты GPUI для Linux](https://gpui.rs/docs/platforms/linux/). Список пакетов Ubuntu 24.04 приведён в [Desktop](../.github/workflows/desktop.yml).
+Use Rust 1.100.1, Python 3.13 and PowerShell 7 (`pwsh` collects license notices). Install the [GPUI dependencies](https://gpui.rs/docs/platforms/linux/). See [Desktop](../.github/workflows/desktop.yml) for the Ubuntu 24.04 packages.
 
 ```sh
 python3 native/provision-unix.py
 cargo build --locked --release --manifest-path native/Cargo.toml
 ```
 
-Для разработки доступен запуск через `cargo run --locked --manifest-path native/Cargo.toml` после подготовки зависимостей. Бинарник release рассчитан на запуск из готового пакета.
+After provisioning, use `cargo run --locked --manifest-path native/Cargo.toml` for development. Run the release binary from its packaged directory.
 
-## Упаковка для Windows и Linux
+## Packaging for Windows and Linux
 
-После сборки выполни команды из корня проекта. На Linux используй `python3`, если команда `python` недоступна.
+From the repository root after building, run these commands. On Linux substitute `python3` if needed.
 
 ```sh
 python -B native/release/editions.py --out artifacts
 python -B native/release/verify_editions.py artifacts
 ```
 
-Для Windows Standard при первом запуске упаковки загружается WiX 3.14.1 и сверяется SHA-256. В Linux для Standard нужны `dpkg-dev` и `dpkg-deb`. Вариант `--windows-dir ПУТЬ` выбирает другую подготовленную папку Windows. Проверка раскрывает оба пакета во временном каталоге, сравнивает их содержимое, проверяет каналы и расположение данных с помощью `--check-edition` и отдельного временного профиля. Затем `--check-runtime` распознаёт начальную позицию и запрашивает у Stockfish мат в один ход. Экран при этом не читается.
+Windows Standard downloads WiX 3.14.1 on first use and verifies its SHA-256. Select a different Windows build folder with `--windows-dir PATH`. Linux Standard needs `dpkg-dev` and `dpkg-deb`. Verification extracts both editions to temporary directories, compares payloads and runs `--check-edition` with an isolated profile to check the channel and data paths. Then `--check-runtime` recognizes the starting position and asks Stockfish to solve a mate in one without reading the display.
 
-Для [Nightly](../docs/releasing.md) до сборки установи `GAZCHESS_CHANNEL=Nightly` и укажи время в секундах Unix в `SOURCE_DATE_EPOCH`. Обе команды упаковки и проверки должны получить один и тот же `--nightly nightly-YYYYMMDD-xxxxxxxx` с датой UTC и восемью первыми символами SHA коммита. Старые `package.py` и `verify-package.py` оставлены для проверки одиночного архива.
+For [Nightly](../docs/releasing.md), set `GAZCHESS_CHANNEL=Nightly` and `SOURCE_DATE_EPOCH` in Unix seconds before building. Pass the same `--nightly nightly-YYYYMMDD-xxxxxxxx` to both packaging and verification, using the UTC date and first eight commit SHA characters. The older `package.py` and `verify-package.py` still support single-archive checks.
 
-## Где что лежит
+## Source map
 
-| Код | Назначение |
+| Code | Responsibility |
 | --- | --- |
-| [main.rs](src/main.rs), [ui.rs](src/ui.rs), [theme.rs](src/theme.rs) | Состояние двух окон, команды, режимы 342×668, 342×254, 520×506 и палитры из [tokens.json](../docs/rust-gpui/tokens.json). |
-| [board.rs](src/board.rs), [fen.rs](src/fen.rs) | Поле и стрелка с учётом масштаба, координаты, ввод полной позиции. |
-| [platform.rs](src/platform.rs), [unix_platform.rs](src/unix_platform.rs), [picker.rs](src/picker.rs) | Единственный экземпляр приложения, размещение, перевод координат рамки в пиксели монитора. |
-| [frames.rs](src/frames.rs), [unix_frames.rs](src/unix_frames.rs), [capture.rs](src/capture.rs) | Windows Graphics Capture с Direct3D 11 или X11. При поиске исключается сам виджет. Для подтверждения нужны два стабильных кадра. |
-| [game](crates/game/src/lib.rs) | Легальные ходы, история, результат, коррекция очереди, отслеживание одного или двух полуходов и локальный бот. |
-| [engine](crates/engine/README.md) | Отдельный процесс Stockfish, UCI, оценка и прогноз за белых. Смена позиции вытесняет старый запрос. |
-| [vision](crates/vision/README.md) | Пересечения сетки, локальные шаблоны, классификация 64 клеток через ONNX, подсветка и ориентация. |
+| [main.rs](src/main.rs), [ui.rs](src/ui.rs), [theme.rs](src/theme.rs) | Window state, commands, 342×668, 342×254 and 520×506 layouts and [palette tokens](../docs/rust-gpui/tokens.json). |
+| [board.rs](src/board.rs), [fen.rs](src/fen.rs) | Scaled board and arrow rendering, coordinates and full position input. |
+| [platform.rs](src/platform.rs), [unix_platform.rs](src/unix_platform.rs), [picker.rs](src/picker.rs) | Single-instance control, placement and conversion from selection coordinates to physical monitor pixels. |
+| [frames.rs](src/frames.rs), [unix_frames.rs](src/unix_frames.rs), [capture.rs](src/capture.rs) | Windows Graphics Capture with Direct3D 11 or X11. Search masks the widget. Confirmation requires two stable frames. |
+| [game](crates/game/src/lib.rs) | Legal moves, history, results, side-to-move correction, tracking one or two plies and the local bot. |
+| [engine](crates/engine/README.md) | Stockfish subprocess, UCI, evaluation and forecast from White’s perspective. A new position supersedes the last search. |
+| [vision](crates/vision/README.md) | Grid intersections, templates, ONNX classification of 64 squares, highlights and orientation. |
 
-## Проверки
+## Checks
 
 ```powershell
 cargo fmt --manifest-path native/Cargo.toml --all -- --check
 cargo clippy --locked --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --locked --manifest-path native/Cargo.toml --release --workspace -- --include-ignored --skip fenshot_corpus
-# Только для интерактивного сеанса Windows
+# Interactive Windows session only
 powershell -NoProfile -ExecutionPolicy Bypass -File native/smoke.ps1 -Runs 3
 ```
 
-После сборки тест движка использует настоящий Stockfish. В [vision](crates/vision/README.md) отдельно описана проверка шести внешних PNG. Они находятся в локальной `.smoke` и не входят в репозиторий. Синтетические проверки генерируют свои кадры из встроенных SVG.
+The engine test uses real Stockfish after provisioning. [Vision](crates/vision/README.md) describes the optional six external PNG files in the local `.smoke` folder. Synthetic tests render their own frames from embedded SVGs.
 
-Перед сквозной проверкой закрой виджет и оставь место для двух окон на основном экране. Скрипт запускает готовый EXE с `--smoke`. Приложение разыгрывает в тренажёре `1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6`. Виджет получает расстановку через пиксели экрана. Проверяются ход чёрных, ответ `4…dxc6`, новая стрелка, скрытие анализа при перекрытии, восстановление, компактная и широкая компоновки, тёмная тема с чёрными внизу, обратное выделение рамкой, запуск и отмена ответа бота. Тест вызывает команды приложения и обработчик рамки программно. Кадры и содержимое буфера обмена не записываются. Текстовый отчёт лежит в `.smoke\native-*\gazchess-smoke.log`.
+Close the widget and leave room for two windows on the primary display. The Windows script runs the built EXE with `--smoke`. The trainer plays `1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6`. The widget reconstructs the position from screen pixels. Checks cover Black to move, `4…dxc6`, the new arrow, suppression and recovery after occlusion, Compact and Wide, dark mode with Black at the bottom, reverse region selection, and starting and cancelling a bot reply. The test invokes commands and the region handler programmatically. It saves neither frames nor clipboard contents. Find the log at `.smoke\native-*\gazchess-smoke.log`.
 
-## Замеры на одном ПК
+## Single-machine measurements
 
-Windows 11 x64, Ryzen 5 7500F, 32 ГБ, 1920×1080, анализ 900 мс. Медианы трёх новых процессов каждой версии без сброса кэша ОС. Для Electron взят [ae75608](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/ae7560829e7dff8d51fca90137a52c64b151121c).
+Windows 11 x64, Ryzen 5 7500F, 32 GB RAM, 1920×1080 display and a 900 ms search. Each figure is the median of three fresh processes without clearing the OS cache. The Electron baseline was [ae75608](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/ae7560829e7dff8d51fca90137a52c64b151121c).
 
-| Событие | Electron | Rust |
+| Event | Electron | Rust |
 | --- | ---: | ---: |
-| Старт до загрузки окна | 258 мс | 211 мс |
-| Старт до первой стрелки | 777 мс | 474 мс |
-| Старт до завершения анализа | 1654 мс | 1358 мс |
-| Generate Session до подтверждения позиции | 1201 мс | 415 мс |
-| Ход …dxc6 до обновлённой стрелки | 676 мс | 559 мс |
-| Private bytes / рабочий набор после анализа | 708 / 916 МиБ | 184 / 364 МиБ |
-| То же при захвате с тренажёром | 1003 / 1246 МиБ | 250 / 414 МиБ |
+| Startup to window ready | 258 ms | 211 ms |
+| Startup to first arrow | 777 ms | 474 ms |
+| Startup to completed analysis | 1654 ms | 1358 ms |
+| Generate Session to confirmed position | 1201 ms | 415 ms |
+| …dxc6 to updated arrow | 676 ms | 559 ms |
+| Private bytes / working set after analysis | 708 / 916 MiB | 184 / 364 MiB |
+| Same metrics while capturing the trainer | 1003 / 1246 MiB | 250 / 414 MiB |
 
-Это ориентиры для разработки. У Electron измерялся интервал от создания процесса до загрузки HTML и обновления DOM, у Rust от входа в main до создания окна и обновления состояния. Измерение памяти суммирует процессы приложения и движка, поэтому общие страницы могут учитываться несколько раз. Во время замеров Electron шла сборка Rust. При первом запуске из новой папки первая стрелка появилась через 2,06 с. В одном предварительном прогоне после появления стрелки тест не дождался завершения анализа за 8 с. В следующих восьми прогонах, включая две серии по три запуска, копию в отдельной папке и итоговую сборку, тайм-аут не повторился.
+Treat these as development baselines. Electron timing ran from process creation to HTML load and DOM updates. Rust timing ran from entry into main to window creation and state updates. Summing app and engine memory can count shared pages twice. A Rust build ran during the Electron measurements.
 
-Проверена отдельная копия папки с пробелами и кириллицей в пути и системным PATH без Rust и Node.js. Масштабы 125 и 150 % проверены на синтетических кадрах. Отдельно нужны испытания на чистой Windows, на двух физических мониторах с разным DPI и при смене разрешения. Внешняя тема доски или небольшое перекрытие могут мешать распознаванию. Сверяй фигуры и очередь по мини-доске.
+On first launch from a new directory, the first arrow appeared after 2.06 s. One preliminary run timed out waiting eight seconds for analysis after the arrow appeared. The next eight runs succeeded, including two sets of three launches, a separate copy and the final build.
+
+A copy ran from a path containing spaces and Cyrillic characters with Rust and Node.js absent from PATH. Synthetic frames covered 125% and 150% scaling. Clean Windows desktops, two physical monitors at different DPI values and live resolution changes need separate interactive checks. Verify pieces and the side to move on the mini-board when using custom themes or partially obscured boards.

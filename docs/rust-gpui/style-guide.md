@@ -1,86 +1,86 @@
-# GazChess · Гайд по оформлению
+# GazChess · Style guide
 
-[План переноса](README.md)　/　[Макеты виджета](widget.svg)　/　[Значения для реализации](tokens.json)
+[Migration plan](README.md) / [Widget mockups](widget.svg) / [Design tokens](tokens.json)
 
-**Статус · реализовано в [приложении GPUI](../../native/README.md).** На первом плане доска и ход. Тонкие линии отделяют инструменты, параметры анализа и строку состояния. Для каждого режима есть одно главное действие.
+**Implemented in the [GPUI app](../../native/README.md).** Emphasize the board and move. Thin rules separate tools, analysis settings and status. Each mode has one primary action.
 
-![Ручной разбор в теме «Графит» и сессия с экрана в теме «Уголь»](interface.svg)
+![Manual analysis in Graphite and screen capture in Carbon](interface.svg)
 
-## Характер интерфейса
+## Visual direction
 
-Два образца из предоставленного скриншота задают палитру. У витрины [gpui.rs](https://gpui.rs/) заимствуем композицию с соседними окнами и моноширинные подписи. Размеры и состояния ниже подобраны для GazChess.
+Two examples from the supplied screenshot inspired the palette. The adjacent windows and monospace captions follow the [gpui.rs](https://gpui.rs/) showcase. Dimensions and states are specific to GazChess.
 
-- **Графит** — компоновка в духе Zed. Рабочее поле синевато-серое, боковая панель на тон светлее, заголовок и нижняя строка ещё светлее. Подходит для основного вида.
-- **Уголь** — компоновка в духе Delta. Нейтральная тёмная основа, почти плоские панели и тёплая стрелка. Подходит для виджета рядом с тёмным приложением.
-- **Выбор темы независим от сессии.** На иллюстрации совмещены два примера. После запуска захвата сохраняются палитра, размеры и расположение окна. Меняются подписи, индикатор и доступные команды.
-- **Рамка презентации.** Сетка, штрихи по краям, три цветные точки в широком примере и нижняя плашка с эмблемой повторяют подачу референса. В рабочем окне Windows используем кнопки сворачивания, закрытия и смены размера, показанные в [узком макете](widget.svg). На игровом поле нет фоновой текстуры.
+- **Graphite** takes cues from Zed. A blue-gray workspace, slightly lighter sidebar and lighter title and status bars suit the primary view.
+- **Carbon** takes cues from Delta. A neutral dark base, flat panels and warm arrow suit a widget beside a dark app.
+- **Theme selection is independent of sessions.** The illustration combines two examples. Starting capture preserves palette, size and position. Labels, indicator and available commands change.
+- **Presentation frame.** Grid, edge marks, three colored dots in the wide example and the emblem strip echo the reference. On Windows use the minimize, close and size controls in the [narrow mockup](widget.svg). Keep the playing surface texture-free.
 
-## Палитра и действия
+## Palette and actions
 
-![Роли цветов в темах «Графит» и «Уголь». Показаны пять состояний кнопок запуска и остановки](controls.svg)
+![Graphite and Carbon color roles and five start and stop button states](controls.svg)
 
-В [tokens.json](tokens.json) цвета разделены по назначению. `themes.graphite` и `themes.carbon` отвечают за панели и доску. `common.action` задаёт семантику действий в обеих темах. Размеры приведены в логических пикселях.
+[tokens.json](tokens.json) groups colors by purpose. `themes.graphite` and `themes.carbon` define panels and board. `common.action` defines shared action colors. Sizes use logical pixels.
 
-| Компонент | Как оформить |
+| Component | Styling |
 | --- | --- |
-| Основное действие | Высота 32 px, радиус 3 px, обводка 1 px, слева 10 px до текста. Справа внутри кнопки клавиша 19 × 19 px с собственной тонкой границей. |
-| Запуск и повторный поиск | Холодная синяя подложка `#1E2838`, текст `#C7D5E9`. При наведении подсвечивается вся кнопка. |
-| Остановка | Тёплая подложка `#312324`, текст `#F0D3CD`. Кнопка доступна также при поиске и потере доски. |
-| Фокус и блокировка | Фокус обозначен внешней линией 2 px с зазором 2 px. Для недоступного действия убрать подсказку клавиши и отключить обработчик. |
-| Вторичные инструменты | Контурные пиктограммы 14–16 px с областью нажатия от 28 × 28 px. Прозрачный фон в покое. При наведении использовать `selected`. |
-| Вкладки и панели | Активная вкладка соединяется с рабочим полем. Сверху одна цветная линия 1 px. Для соседних панелей одна общая граница. Радиус доски 0, радиус окна 4 px. |
+| Primary action | Height 32 px, radius 3 px, border 1 px, left text inset 10 px. Place a thin-bordered 19 × 19 px keycap inside the right edge. |
+| Start and retry | Cool blue `#1E2838` background with `#C7D5E9` text. Highlight the whole button on hover. |
+| Stop | Warm `#312324` background with `#F0D3CD` text. Keep available during search and board loss. |
+| Focus and disabled | Use a 2 px outer focus line with a 2 px gap. Hide the shortcut and disable the handler for unavailable actions. |
+| Secondary tools | Outline icons 14–16 px with targets of at least 28 × 28 px. Transparent at rest, `selected` on hover. |
+| Tabs and panels | Join the active tab to the workspace with a 1 px colored top line. Adjacent panels share a border. Board radius 0, window radius 4 px. |
 
-Удерживать цвет в небольших элементах. У строки состояния всегда есть текст. Зелёная точка сопровождает активный захват, пустой контур — выключенный, янтарная точка — потерю позиции при продолжающемся захвате.
+Reserve color for small elements. Always include status text. Green indicates active capture, an empty outline means off and amber signals position loss during capture.
 
-## Размеры и ритм
+## Dimensions and spacing
 
-![Виджет 342 × 668 и компактные окна 342 × 254](widget.svg)
+![342 × 668 widget and 342 × 254 compact windows](widget.svg)
 
-| Вид | Размер | Приоритет содержимого |
+| View | Size | Content priorities |
 | --- | --- | --- |
-| Основной виджет | 342 × 668 | Заголовок 28, инструменты 30. Ход и оценка над доской, прогноз и параметры под ней. Внизу действия и строка состояния 24 px. |
-| Компактный | 342 × 254 | Сохранить очередь, ход, глубину, оценку, прогноз, управление захватом и статус. Скрыть доску и дополнительные настройки. |
-| Широкий эскиз | 520 × 506 | Поле слева 344, анализ справа 176. В общей высоте учтены 74 px витринной подписи с действием. Это дополнительный вариант для обсуждения. |
+| Main widget | 342 × 668 | Title 28, tools 30. Move and evaluation above the board, forecast and settings below. Actions and 24 px status bar at the bottom. |
+| Compact | 342 × 254 | Keep turn, move, depth, score, forecast, capture controls and status. Hide board and advanced settings. |
+| Wide concept | 520 × 506 | Board area 344 on the left, analysis 176 on the right. Height includes 74 px for showcase caption and action. Proposed alternative. |
 
-Шаги отступов — 4, 8, 12 и 16 px. У панели общая ось для подписей слева и одна для чисел справа. При недостатке высоты сначала уменьшить свободные отступы, затем доску с сохранением пропорций. Остановка и статус остаются видимыми.
+Use 4, 8, 12 and 16 px spacing. Align labels left and numbers right along shared axes. Reduce padding before shrinking the board proportionally. Keep stop and status visible.
 
-## Типографика
+## Typography
 
-- **Интерфейс.** Segoe UI 12–13 px, обычное начертание. Для заголовков панелей и кнопок использовать полужирное. Подпись основного действия 14 px.
-- **Шахматные данные.** Моноширинный шрифт для координат, ходов, FEN, времени и чисел. Предпочтителен Lilex при наличии, затем Cascadia Mono и Consolas. В SVG для воспроизводимости выбран Consolas. Предусмотреть кириллицу, знак минуса и стрелку.
-- **Иерархия.** Ход 28 px в виджете и 26 px в боковой панели. Оценка 18 px в виджете. Статус 11,5 px, координаты 10,5 px. Резервировать место под `e7 → e8=Q`, `−M12` и `100%`, чтобы обновления анализа не сдвигали соседние элементы.
+- **Interface.** Segoe UI 12–13 px regular. Semibold for panel headings and buttons. Primary action label 14 px.
+- **Chess data.** Use monospace for coordinates, moves, FEN, time and numbers. Prefer Lilex, then Cascadia Mono and Consolas. SVGs use Consolas for consistency. Support Cyrillic, minus and arrow glyphs.
+- **Hierarchy.** Move 28 px in the widget and 26 px in the sidebar. Widget evaluation 18 px, status 11.5 px, coordinates 10.5 px. Reserve space for `e7 → e8=Q`, `−M12` and `100%` to avoid layout shifts during analysis.
 
-## Доска
+## Board
 
-Сетка 312 × 312 px даёт 39 px на клетку. Координаты вынесены за фигуры слева и снизу. Для основных фигур использовать контуры GazChess из [исходной версии board.mjs](https://github.com/Gazyava-Technologies-LTD/gazchess/blob/4ee890a03051af6bed52f42f88bb85a75f42ada4/board.mjs). Общие векторные контуры нужны и тренажёру, и генератору его шаблонов распознавания.
+A 312 × 312 px grid gives 39 px squares. Place coordinates outside pieces on the left and bottom. Use GazChess paths from the [original board.mjs](https://github.com/Gazyava-Technologies-LTD/gazchess/blob/4ee890a03051af6bed52f42f88bb85a75f42ada4/board.mjs). Share vector paths between the trainer and its recognition template generator.
 
-| Сигнал | Отображение |
+| Signal | Display |
 | --- | --- |
-| Рекомендация | Стрелка с тёмным контуром и двумя подсвеченными клетками. В заголовке совпадающий ход. |
-| Выбор фигуры | Скрыть стрелку. Выделить выбранную клетку рамкой, доступные поля точкой, доступные взятия кольцом. |
-| Последний ход | Сдержанная подложка на двух клетках. Подсветка выбора и шаха имеет приоритет. |
-| Шах | Выделить поле короля и добавить текст «Шах» рядом с указанием очереди. |
-| Потеря позиции | Убрать ход, оценку, прогноз и стрелку. Показать «Не вижу доску», действие «Повторить поиск», рамку и «Стоп». |
+| Recommendation | Dark-outlined arrow and two highlighted squares. Match the move in the header. |
+| Piece selection | Hide arrow. Outline selection, dot legal destinations and ring captures. |
+| Last move | Subtle fill on two squares. Selection and check take priority. |
+| Check | Highlight the king's square and add “Check” beside the turn. |
+| Position lost | Clear move, score, forecast and arrow. Show “Board lost”, retry, region selection and stop. |
 
-При повороте доски преобразовать одновременно подписи, фигуры, стрелку и координаты указателя. При изменении DPI округлять общие границы клеток, чтобы между ними не появлялись прозрачные швы.
+Rotate labels, pieces, arrow and pointer coordinates together. Round shared edges at each DPI to prevent transparent seams.
 
-## Действия в GPUI
+## GPUI actions
 
-Для кнопки, клавиши и меню использовать одну команду. Связать команды с фокусом окна согласно [руководству GPUI по действиям](https://gpui.rs/docs/concepts/actions/). Разделить отрисовку панелей и состояние сессии по [модели представлений GPUI](https://gpui.rs/docs/concepts/views-elements/).
+Share one command across button, shortcut and menu. Bind commands to window focus following [GPUI actions](https://gpui.rs/docs/concepts/actions/). Separate panel rendering from session state using [GPUI views](https://gpui.rs/docs/concepts/views-elements/).
 
-| Контекст | Команда в макете | Результат |
+| Context | Mockup command | Result |
 | --- | --- | --- |
-| Ручной разбор | **Generate Session** · `G` | Начать поиск, показать возможность отмены. |
-| Поиск или активный захват | **Остановить** · `G` | Остановить захват, оставить подтверждённую позицию для разбора. |
-| Доска потеряна | **Повторить поиск** · `R` | Повторить поиск без сброса темы и размера окна. Остановка по `G` остаётся доступной. |
-| Выделение рамкой или FEN | `Esc` | Закрыть текущую операцию без применения изменений. |
+| Manual analysis | **Generate Session** · `G` | Start searching and offer cancellation. |
+| Searching or capturing | **Stop** · `G` | Stop capture and retain the confirmed position for analysis. |
+| Board lost | **Retry** · `R` | Search again while preserving theme and size. Keep `G` available to stop. |
+| Region selection or FEN | `Esc` | Cancel without applying changes. |
 
-Клавиши работают только в окне GazChess, когда фокус вне текстового поля. Автоповтор не переключает захват. В активной сессии повторный поиск доступен также по `R`. Для кнопок с пиктограммами предусмотрены подсказки и переход по `Tab`.
+Shortcuts require focus in GazChess outside text fields. Ignore key repeat for capture toggles. `R` also retries during active sessions. Give icon buttons tooltips and `Tab` navigation.
 
-## Визуальная приёмка
+## Visual acceptance
 
-- [ ] В обеих темах на 100, 125 и 150 % DPI нет двойных границ, швов доски и обрезанных надписей.
-- [ ] Подсказка, фигура и две координаты совпадают при обеих ориентациях. При смене режима палитра остаётся прежней.
-- [ ] При переключении с обычного хода на превращение, мат или ошибку колонки сохраняют ширину.
-- [ ] Видны различия между наведением, нажатием, фокусом и недоступным состоянием. С клавиатуры можно остановить захват без мыши.
-- [ ] В компактном режиме при потере позиции видны сообщение и доступные действия. Старый прогноз скрыт.
+- [ ] Check both themes at 100%, 125% and 150% scaling for double borders, seams and clipped text.
+- [ ] Match hint, piece and both coordinates in either orientation. Preserve palette across modes.
+- [ ] Keep column widths stable for regular moves, promotions, mate and errors.
+- [ ] Distinguish hover, pressed, focused and disabled states. Stop capture from the keyboard.
+- [ ] In Compact, show the board loss message and actions. Hide stale forecasts.

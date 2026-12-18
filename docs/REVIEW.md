@@ -1,63 +1,63 @@
-# Game Review · методика 1
+# Game Review · Method 1
 
-В [библиотеке](LIBRARY.md) выбери линию партии и нажми **Разобрать партию**. GazChess использует локальный движок из профиля разбора. Менять настройки профиля можно независимо от соперника и текущего анализа виджета. Глубина и время поиска влияют на результат, поэтому оценки разных движков или профилей могут расходиться.
+Select a line in the [Library](LIBRARY.md) and start **Game Review**. The local review engine has a separate profile from the training opponent and the widget. Search depth and time affect results, so scores from different engines or profiles can differ.
 
-В отчёте нажми число в столбце белых или чёрных, чтобы выбрать ходы одной категории. **Разбор ошибок** объединяет неточности, ошибки и зевки. Выбор хода открывает позицию перед ним. В панели видны сыгранный ход с продолжением движка, предложенный вариант и изменение оценки. После **Переиграть** исходная партия остаётся в библиотеке.
+Click a number in White’s or Black’s column to filter by category. Mistake review groups inaccuracies, mistakes and blunders. Selecting a move opens the position before it. The panel shows the played move with the engine’s continuation, the suggested variation and the change in evaluation. Replaying a position preserves the original game in the Library.
 
-## График в библиотеке и Studio
+## Library and Studio charts
 
-График показывает оценку за белых. Положительные значения находятся выше середины, отрицательные ниже. В центре шкалы видны небольшие изменения, а на краях большие оценки сближаются. Высота точки от нижней границы равна `0,5 + 0,5 × tanh(оценка в пешках / 4)`. Ромб у края обозначает мат. Треугольник внизу отмечает неточность, ошибку или зевок.
+The graph shows White’s evaluation. Positive values are above the midpoint. The scale expands small changes near equality and compresses large advantages at the edges. Normalized height from the bottom is `0.5 + 0.5 × tanh(score in pawns / 4)`. A diamond at the edge marks mate. A triangle at the bottom marks an inaccuracy, mistake or blunder.
 
-Щелчок по графику открывает позицию после соответствующего полухода. Нулевая точка ведёт к начальной позиции. Кнопки **+** и **−** меняют масштаб около выбранной позиции. **SVG** и **PNG** сохраняют всю выбранную линию, даже при увеличенном масштабе. Подписи по горизонтали считают полуходы от начала линии. Для экспорта укажи новое имя файла.
+Clicking the graph opens the position after the corresponding ply. Point zero is the starting position. **+** and **−** zoom around the selection. **SVG** and **PNG** export the full line regardless of zoom. Horizontal labels count plies from the start. Choose a new filename for export.
 
-## Что сравнивается
+## Comparing positions
 
-Для линии из `N` полуходов движок анализирует до `N + 1` позиций, включая начальную. Один запуск фиксирует профиль, лимит времени или глубины, Threads, Hash и MultiPV. GazChess сравнивает основную оценку перед ходом и основную оценку после него. Вторая учитывает лучший найденный ответ соперника. Одна и та же позиция служит концом одного сравнения и началом следующего. Конечную позицию после мата или ничьей определяют шахматные правила.
+A line of `N` plies requires up to `N + 1` positions, including the start. Each run fixes the profile, time or depth limit, Threads, Hash and MultiPV. GazChess compares the principal scores before and after the move. The latter accounts for the best reply found. Each end position starts the next comparison. Chess rules determine terminal mates and draws.
 
-Итог поиска принимается после `bestmove`. Если этот ход расходится с началом первой линии движка, её оценка для сравнения не подходит. GazChess проверяет легальность ходов в вариантах. График показывает оценку за белых. Для оценки хода нужно смотреть на позицию со стороны игрока, который его сделал.
+Accept a result only after `bestmove`. If this differs from the start of the first engine line, that score cannot be used. GazChess checks variation legality. The chart always uses White’s perspective. Move quality uses the perspective of the player who moved.
 
-## Шкала и потери
+## Scale and loss
 
-Пусть `c` — оценка позиции за белых в сотых долях пешки. Сначала переводим её в целое число от 0 до 10 000. Сто единиц соответствуют одному пункту шкалы.
+Let `c` be White’s evaluation in centipawns. Convert it to an integer from 0 to 10,000. Each 100 units equals one point.
 
 ```text
 D = round(5000 × |c| / (|c| + 300))
 W = 5000 + sign(c) × D
-V = W            для хода белых
-V = 10000 − W    для хода чёрных
-L = max(0, V до хода − V после хода)
+V = W            when White moves
+V = 10000 − W    when Black moves
+L = max(0, V before move − V after move)
 ```
 
-Округление до ближайшего целого, ровно половина округляется вверх. Коэффициент 300 задаёт чувствительность шкалы. В равной позиции оценка +3 пешки даёт 75 пунктов белым и 25 чёрным. На краях шкалы изменение на одну пешку влияет меньше. Шкала служит для сравнения качества решений. Вероятность победы и WDL в расчёте не используются.
+Round to the nearest integer, with ties rounded up. The coefficient 300 controls sensitivity. A score of +3 pawns gives White 75 points and Black 25. Near the extremes a one-pawn change has less impact. The scale compares decisions independently of win probability and WDL.
 
-- При мате в пользу белых `W = 10000`, при мате в пользу чёрных `W = 0`. Учитывается и уже поставленный мат. Сохранение мата за ту же сторону с другим числом ходов даёт нулевую потерю. На графике расстояние до мата сохраняется.
-- Подтверждённая ничья даёт `W = 5000`. Записанный в PGN результат сам по себе не определяет оценку позиции, например при сдаче.
-- При совпадении с первым выбором движка или единственном допустимом ходе потеря принимается равной нулю. Так уточнение оценки на следующем поиске не ухудшает категорию лучшего хода.
-- Обе оценки обязательны, в том числе для единственного хода. Если одной не хватает, ход остаётся без категории и не входит в среднее. Пропущенная оценка оставляет разрыв на графике.
+- White mating gives `W = 10000` and Black mating gives `W = 0`, including completed mates. Retaining mate for the same side at a different distance costs zero. The chart preserves mate distance.
+- A confirmed draw gives `W = 5000`. The PGN result alone cannot establish the position score, for example after resignation.
+- The engine’s first choice and a forced move have zero loss. A deeper search on the next position therefore cannot penalize the top move.
+- Both scores are required even for a forced move. A missing score leaves a chart gap and excludes the move from categories and averages.
 
-| Категория | Условие в пунктах, `L / 100` |
+| Category | Loss in points, `L / 100` |
 | --- | --- |
-| Best · лучший | Первый выбор движка или единственный допустимый ход |
-| Excellent · отличный | Другой ход, от 0 до 2 включительно |
-| Good · хороший | Свыше 2 до 5 включительно |
-| Inaccuracy · неточность | Свыше 5 до 10 включительно |
-| Mistake · ошибка | Свыше 10 до 20 включительно |
-| Blunder · зевок | Свыше 20 |
+| Best | First choice or only legal move |
+| Excellent | Any other move from 0 through 2 |
+| Good | Over 2 through 5 |
+| Inaccuracy | Over 5 through 10 |
+| Mistake | Over 10 through 20 |
+| Blunder | Over 20 |
 
-## Точность
+## Accuracy
 
-Точность одного хода в сотых долях процента равна `max(0, 10000 − 3 × L)`. Для каждой стороны складываем эти величины и делим на число оценённых ходов этой стороны. Округляем среднее до целого по тому же правилу, затем делим на 100 для отображения в процентах. При нуле оценённых ходов вместо процента показан прочерк с пояснением. Сумма шести категорий равна числу оценённых ходов.
+Move accuracy in hundredths of a percent is `max(0, 10000 − 3 × L)`. Average these integers separately for each side over its scored moves. Round the mean with the same rule and divide by 100 for display. If no moves qualify, show a dash with an explanation. The six category counts sum to the number of scored moves.
 
-Например, перед ходом чёрных движок показывает 0,00, а после их отклонения от основной линии показывает +3,00 за белых. Для чёрных оценка уменьшилась с 50 до 25 пунктов. Потеря 25 пунктов даёт зевок и точность хода 25%. Если второй оценённый ход чёрных лучший, средняя точность этих двух ходов равна 62,50%.
+Suppose Black deviates from the principal line and White’s evaluation changes from 0.00 to +3.00. Black drops from 50 to 25 points. This 25-point loss is a blunder with 25% accuracy. If Black’s other scored move is Best, the two-move average is 62.50%.
 
-## Продолжение разбора и задачи
+## Resuming reviews and creating puzzles
 
-При остановке сохраняются только завершённые позиции. Отчёт остаётся частичным, пока число записей меньше числа узлов выбранной линии. Прогресс считает позиции, а статистика учитывает ходы с известными оценками по обе стороны хода.
+Stopping preserves completed positions only. A report remains partial while it has fewer entries than line nodes. Progress counts positions. Statistics count moves scored at both ends.
 
-После открытия сохранённой партии **Продолжить разбор** начинает с первой незавершённой позиции. Для этого должны совпасть версия методики, исходный FEN, упорядоченные узлы, ходы UCI, движок, его версия, доступные контрольные суммы, профиль и лимиты. При изменении входных данных измерения начинаются заново. Готовый отчёт можно просмотреть без установленного движка. Данные отчёта не дают разрешения запускать программу.
+After reopening a game, resume at the first incomplete position. The method version, starting FEN, ordered nodes, UCI moves, engine and version, available checksums, profile and limits must match. Changed inputs start a new measurement. Viewing saved reports requires no installed engine and grants no permission to run one.
 
-В отчёте хранятся оценки, глубина, WDL при наличии и проверенные варианты MultiPV в UCI. Длина каждого варианта ограничена 32 полуходами и уменьшается для длинных линий с большим MultiPV, чтобы уложиться в лимит 32 МиБ. Для показа используются первые восемь полуходов в SAN. Категории, точность и локализованные пояснения строятся заново из сохранённых данных.
+Reports store scores, depth, available WDL and validated MultiPV lines in UCI. Each line is capped at 32 plies and may be shortened for long games with high MultiPV to stay within 32 MiB. Display the first eight plies in SAN. Recompute categories, accuracy and localized explanations from saved data.
 
-Кнопка **Сохранить задачу** доступна для ошибки с проверенной альтернативой. GazChess повторяет вариант из позиции до ошибки, сохраняет от одного до пяти полуходов с последним ходом решающего и связывает задачу с исходным узлом партии. Движок даёт один образец продолжения. Уникальность решения не гарантируется.
+**Save puzzle** requires a verified alternative to a mistake. GazChess replays it from the preceding position and saves one to five plies ending with the solver’s move. The puzzle links to the original game node. The engine provides one sample line without guaranteeing a unique solution.
 
-[Код расчёта](../native/src/review/score.rs) · [Проверка вариантов](../native/src/review/sample.rs) · [Тесты восстановления и разбора](../native/src/review/tests.rs)
+[Scoring](../native/src/review/score.rs) · [Line validation](../native/src/review/sample.rs) · [Review and recovery tests](../native/src/review/tests.rs)

@@ -1,37 +1,37 @@
-# Задание для Goal · GazChess v0.3.0 Foundation
+# Foundation assignment · GazChess v0.3.0
 
-Foundation выполнен. Здесь сохранена исходная формулировка первого этапа [полной дорожной карты](ROADMAP.md). Брендинг сохранён отдельным коммитом. Убедись, что текущая ветка содержит этот документ и [AGENTS.md](../AGENTS.md).
+Foundation is complete. This page preserves the original brief for the first stage of the [roadmap](ROADMAP.md). Branding was committed separately. Check that the branch includes this document and [AGENTS.md](../AGENTS.md).
 
-## Текст для запуска
+## Original request
 
-> Реализуй GazChess v0.3.0 Foundation по docs/GOAL.md и пунктам F1–F6 в docs/ROADMAP.md. Прочитай AGENTS.md и связанные спецификации. Работай от текущей версии ТЗ в отдельной ветке. Сохрани исходный сценарий MVP. Доведи каждый пункт до проверяемого результата, делай небольшие коммиты и обновляй чек-лист. В конце представь работающую сборку, результаты тестов, оставшиеся ограничения и состояние Git. Релиз и переход к следующему этапу согласуем отдельно.
+> Implement GazChess v0.3.0 Foundation following docs/GOAL.md and F1–F6 in docs/ROADMAP.md. Read AGENTS.md and the linked specifications. Work on a separate branch from the current specification. Preserve the MVP workflow. Make each result testable, commit small changes and maintain the checklist. Deliver a working build, test results, outstanding limitations and Git status. Agree on release and the next milestone separately.
 
-## Что должно получиться
+## Expected outcome
 
-На чистом компьютере пользователь открывает привычный GazChess. Рядом с переключателем темы есть шестерёнка. Клик по ней или `Ctrl+,` открывает настройки, не прерывая тренировку. Пользователь меняет язык, тему и время анализа. Изменения видны сразу и сохраняются после перезапуска. Внешнее редактирование TOML даёт такой же результат. Ошибка в файле не уничтожает настройки и текущую позицию.
+On a clean machine, GazChess opens as usual. The gear beside the theme switch and `Ctrl+,` both open Settings without interrupting training. Language, theme and search time changes apply immediately and survive restart. External TOML edits have the same effect. A malformed file leaves settings and the current position intact.
 
-## Порядок выполнения
+## Implementation order
 
-| Этап | Изменение | Минимальная демонстрация |
+| Stage | Change | Minimum demonstration |
 | --- | --- | --- |
-| F1 | [Конфигурация и пути](SETTINGS.md), модель и схема, миграция, экспорт, импорт и отслеживание внешней записи | Записать изменения и комментарий, открыть повторно, внести синтаксическую ошибку, исправить без перезапуска. Пользовательский файл не теряется |
-| F2 | [Локализация](LOCALIZATION.md) всего существующего интерфейса и новых элементов. Проверка каталогов в CI | Пройти все шесть языков в работающем окне, переключить активный тренажёр и проверить FEN. Намеренно испорченный тестовый каталог должен отклоняться |
-| F3 | [Окно Settings](DESIGN-SYSTEM.md), навигация, поиск, сброс и синхронизация настроек | Открыть повторно, проверить одно окно, изменить тему и время в обе стороны, закрыть Settings и продолжить сессию |
-| F4 | Команды, редактируемые сочетания, конфликты, сохранение положения | Переназначить команду, проверить FEN и поиск, отключить второй монитор, открыть программу снова. Переключение компоновок работает при фиксированном размере |
-| F5 | [Брендинг и About](PRODUCT.md#about), подключение реального списка участников | Проверить несколько страниц, офлайн, лимит запросов, закрытие окна во время загрузки. Убедиться, что подпись остаётся последней |
-| F6 | Регрессии, сборка, документация | Собрать приложение, проверить сценарии ниже, сопоставить результаты с чек-листом [Foundation](ROADMAP.md#foundation) |
+| F1 | [Configuration and paths](SETTINGS.md), model, schema, migration, import, export and file watching | Save edits and a comment. Reopen, introduce a syntax error and fix it without restarting or losing the file. |
+| F2 | [Localization](LOCALIZATION.md) for all existing and new UI and CI catalog checks | Cycle through six languages during training and verify FEN. Reject an intentionally broken fixture. |
+| F3 | [Settings window](DESIGN-SYSTEM.md), navigation, search, reset and synchronization | Reopening focuses a single window. Change theme and time from either window, close Settings and continue the session. |
+| F4 | Commands, editable shortcuts, conflicts and placement | Rebind a command, test FEN and search, disconnect the second display and relaunch. Check layout switching with resizing locked. |
+| F5 | [Branding and About](PRODUCT.md#about) with live contributors | Test multiple pages, offline mode, rate limits and closing while loading. Keep the signature last. |
+| F6 | Regression tests, build and documentation | Build the app, run the checks below and compare results with the [Foundation checklist](ROADMAP.md#foundation). |
 
-Выделяй модули по [архитектуре](ARCHITECTURE.md) по мере появления реальной ответственности. Сначала подключи работающие настройки. Разделы следующих версий описаны в спецификациях для совместимости. Не заполняй окно неактивными пунктами будущих функций.
+Follow the [architecture](ARCHITECTURE.md) as modules acquire distinct responsibilities. Wire up working settings first. Later specifications guide compatibility. Leave unavailable features out of the window.
 
-## Как убедиться, что MVP сохранился
+## MVP regression checks
 
-- Запуск без сети на чистом профиле открывает Widget. Захват выключен. Нажатие на шестерёнку не запускает чтение экрана.
-- Загрузить FEN, сделать и отменить ход. Открыть тренировку за двоих, разыграть позицию и запустить Generate Session. После смены языка и темы следующий ход корректно обновляет анализ.
-- Временно перекрыть доску и вернуть её. На перекрытой доске нет устаревшей подсказки. Остановить сессию, продолжить ручной разбор.
-- Закрыть приложение и открыть повторно. Настройки сохранились. Захват не возобновился автоматически. Ввод в текстовое поле не выполняет горячие клавиши виджета.
-- Проверить запуск в каталоге с пробелами и кириллицей. Проверить переносимый корень независимо от рабочего каталога. Не менять реальный профиль пользователя при автотестах.
-- Выполнить [сборку и проверки](DEVELOPMENT.md). Зафиксировать результаты по платформам и различить запуск без дисплея и интерактивный тест. Указать блокеры, если какая-либо проверка недоступна.
+- Launch offline with a fresh profile. Widget appears with capture off. Opening Settings must not read the screen.
+- Load FEN, play a move and undo it. Play both sides in training and start Generate Session. Change language and theme. Check analysis after the next move.
+- Cover the board, confirm the stale hint disappears, then uncover it. Stop capture and continue manual analysis.
+- Relaunch. Confirm settings persist and capture stays off. Typing in a text field must not trigger widget commands.
+- Use paths containing spaces and Cyrillic. Check Portable independently of the working directory. Isolate automated tests from real profiles.
+- Run the [build and checks](DEVELOPMENT.md). Report headless and interactive results separately per platform and explain any skipped tests.
 
-## Граница этапа
+## Scope
 
-Этот Goal завершается на Foundation. [Загрузки в начале выпуска](RELEASE-DOWNLOADS.md) — контракт для отдельного потока подготовки релизов. До новой публикации понадобятся формирование таблицы из реальных активов, подготовка изданий и проверка ссылок. Существующую стабильную версию сохраняем. После Foundation следующий продуктовый этап — [Aesthetics](THEMES.md).
+Foundation ends here. The [release download table](RELEASE-DOWNLOADS.md) belongs to the release process. Before publishing, package each edition, generate links from actual assets and verify them. Keep the existing Stable release. The next product milestone is [Aesthetics](THEMES.md).

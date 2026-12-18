@@ -1,30 +1,32 @@
-# Сборка и выпуск GazChess
+# Building and releasing GazChess
 
-[Desktop](../.github/workflows/desktop.yml) собирает нативные архивы на раннерах Windows и Linux. На pull request в `main`, при отправке изменений в `main` и при ручном запуске результат доступен во вкладке [Actions](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/workflows/desktop.yml). Срок хранения артефактов CI составляет 14 дней.
+[Desktop](../.github/workflows/desktop.yml) builds native packages on Windows and Linux runners. Pull requests to `main`, pushes to `main` and manual checks produce [Actions artifacts](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/workflows/desktop.yml) with 14-day retention.
 
-| Результат | Проверки |
+| Target | Packages and checks |
 | --- | --- |
-| Windows x86_64 | Standard MSI для текущего пользователя, Portable ZIP с пустой `data/`, тестовый Nightly ZIP. Проверка содержимого MSI через WiX без установки. |
-| Linux x86_64 | Standard DEB для Ubuntu 24.04, Portable tar.gz, тестовый Nightly tar.gz. Проверка содержимого DEB через dpkg-deb. |
+| Windows x86_64 | Per-user Standard MSI, Portable ZIP with empty `data/`, test Nightly ZIP. Inspect MSI contents with WiX without installation. |
+| Linux x86_64 | Standard DEB for Ubuntu 24.04, Portable tar.gz, test Nightly tar.gz. Inspect DEB with dpkg-deb. |
 
-Права в задачах сборки ограничены чтением содержимого. Каждая задача проверяет форматирование, Clippy, тесты, SHA-256 скачанных зависимостей и итогового архива. Проверка `--check-runtime` запускается без графического окна и доступа к экрану, загружает модель, распознаёт тестовую позицию и запрашивает мат в один ход у Stockfish. Локальный корпус внешних кадров исключён из CI. Для отдельной проверки захвата на Windows запусти [smoke.ps1](../native/smoke.ps1) в интерактивном сеансе.
+Build jobs have read-only repository access. Each runs formatting, Clippy, tests, SHA-256 verification of downloaded dependencies and package checks. Headless `--check-runtime` loads the model, recognizes a test position and asks Stockfish to solve mate in one without screen access. CI excludes the external frame corpus. Use [smoke.ps1](../native/smoke.ps1) in an interactive Windows session to test capture.
 
-## Каналы и издания
+## Channels and editions
 
-Обычная сборка создаёт два издания Stable на каждой платформе. [Скрипт упаковки](../native/release/editions.py) берёт только подготовленные файлы программы, движка, исходники Stockfish и лицензии. Standard хранит данные в профиле. У Portable та же программа и пустой каталог `data` рядом с ней. [Проверка](../native/release/verify_editions.py) сравнивает содержимое и запускает `--check-edition` в отдельном профиле, затем `--check-runtime`.
+Normal builds produce two Stable editions per platform. The [packager](../native/release/editions.py) selects prepared application files, engine, matching Stockfish sources and licenses. Standard uses the user profile. Portable adds an empty `data` folder beside the same executable. The [verifier](../native/release/verify_editions.py) compares contents and runs `--check-edition` with an isolated profile followed by `--check-runtime`.
 
-Ежедневно в 02:15 UTC workflow проверяет, появился ли в `main` новый коммит. При изменении собирает его отдельно с `GAZCHESS_CHANNEL=Nightly`, единым временем `SOURCE_DATE_EPOCH` и тегом `nightly-YYYYMMDD-<8 знаков SHA>`. Тестовые пакеты используют обычный профиль. Публикация возможна только после проверок обеих платформ. Nightly помечается как предварительная версия и оставляет Latest за стабильным выпуском.
+Every day at 02:15 UTC the workflow checks for a new commit on `main`. It builds new revisions with `GAZCHESS_CHANNEL=Nightly`, shared `SOURCE_DATE_EPOCH` and tag `nightly-YYYYMMDD-<8 SHA characters>`. Nightly uses the regular profile. Both platforms must pass before publication. Prerelease status keeps Stable as Latest.
 
-PR и обычный ручной запуск только проверяют сборки. Чтобы выпустить Nightly до очередного запуска по расписанию, выбери ветку `main` и включи **Publish a verified Nightly from main** либо выполни команду ниже. Публикация с другой ветки запрещена. Если для коммита уже опубликован Nightly, задача пропустит повторную сборку.
+PRs and ordinary manual runs only verify builds. To publish early, select `main` and enable **Publish a verified Nightly from main**, or run
 
 ```sh
 gh workflow run desktop.yml --ref main -f publish_nightly=true
 ```
 
-## Новый стабильный релиз
+Other branches cannot publish Nightly. A previously published Nightly for the same commit skips the build.
 
-1. Обнови `version` в [Cargo.toml](../native/Cargo.toml) и обнови lock-файл командой `cargo check --manifest-path native/Cargo.toml`. Подготовь [описание выпуска](release.md) и включи эти изменения в `main`.
-2. Проверь результаты Desktop на выбранном коммите. Создай аннотированный тег `vX.Y.Z`, совпадающий с версией пакета, и отправь только этот тег в origin.
+## New Stable release
+
+1. Update `version` in [Cargo.toml](../native/Cargo.toml), refresh the lockfile with `cargo check --manifest-path native/Cargo.toml`, prepare [release notes](release.md) and merge the changes into `main`.
+2. Verify Desktop on the selected commit. Create an annotated tag matching the package version and push only that tag.
 
 ```sh
 git switch main
@@ -33,23 +35,25 @@ git tag -a vX.Y.Z -m "GazChess vX.Y.Z"
 git push origin refs/tags/vX.Y.Z
 ```
 
-3. Пуш тега запускает сборки и [задачу публикации](../native/release/publish.sh). Она проверяет принадлежность коммита ветке `main`, сверяет имена и SHA-256 четырёх пакетов и прикрепляет к черновику пакеты и `SHA256SUMS.txt`. По ответу GitHub [генератор](../native/release/notes.py) проверяет размеры и хеши вложений и строит таблицу ссылок перед Changelog. Только задача публикации получает `contents: write` через встроенный `GITHUB_TOKEN`.
-4. Открой [релизы](https://github.com/Gazyava-Technologies-LTD/gazchess/releases) и проверь файлы. При временной ошибке выбери **Re-run failed jobs**. Повторный запуск может завершить черновик. Уже опубликованная версия не перезаписывается.
+3. The tag starts both builds and the [publisher](../native/release/publish.sh). It checks that the commit belongs to `main`, validates names and SHA-256 for four packages and attaches them and `SHA256SUMS.txt` to a draft. The [generator](../native/release/notes.py) checks sizes and hashes against GitHub and puts the download table before the changelog. Only publication receives `contents: write` through the built-in `GITHUB_TOKEN`.
+4. Inspect [Releases](https://github.com/Gazyava-Technologies-LTD/gazchess/releases). For transient failures use **Re-run failed jobs**. A retry can complete a draft. Published releases are read-only to the workflow.
 
-После публикации задача повторно получает метаданные, скачивает файлы по ссылкам из заметок и проверяет суммы. При сбое публичной проверки уже опубликованный релиз остаётся доступным. Повторный запуск проверяет исходную таблицу без замены её ссылок новыми версиями. Локальные команды приведены в [native/README.md](../native/README.md).
+After publication, the job fetches metadata again, downloads public files and checks digests. A failed public check leaves the release available. A retry verifies the original table without substituting newer versions. See [local commands](../native/README.md).
 
-## Если Desktop остановился до публикации
+## Troubleshooting Desktop
 
-Сначала проверь обе задачи в матрице Desktop. При ошибке удаления `stockfish.exe` после проверки архивов проверь, что `--check-runtime` дождался завершения потока движка. Если тест установки компонента возвращает `Busy` вместо `Integrity`, запусти тесты `gazchess-components` с обычным параллелизмом. Для проверки прав DEB тест упаковки использует `umask 077`.
+Check both matrix jobs. If cleanup cannot delete `stockfish.exe`, confirm that `--check-runtime` joined the engine worker. For `Busy` instead of `Integrity`, run `gazchess-components` tests with normal parallelism. DEB tests use `umask 077` to check permissions.
 
-После исправления в PR дождись успешной проверки на итоговом коммите в `main`. Повтор старого запуска использует исходный коммит тега. Слияние PR само по себе не публикует Stable. Для уже опубликованного выпуска подготовь новую версию и новый тег.
+After a fix, wait for the merged `main` commit to pass. Rerunning the old tag still uses its original commit. A merge alone never publishes Stable. For an already published version, prepare a new version and tag.
 
-## Установка из публичного выпуска
+GitHub may return temporary `untagged-…` links for draft assets. The v1.0.0 draft failed permanent URL validation despite successful uploads. Compare every asset’s name, size and digest with the build logs and manifest before resuming. Never ship temporary links. Verify the permanent URLs after publication.
 
-После успешной публикации Stable из тега автоматически запускается [проверка установщиков](../.github/workflows/check-installers.yml) на одноразовых машинах GitHub Actions. Повторить проверку текущего Latest можно вручную.
+## Installing a public release
+
+After successful Stable publication, [installer checks](../.github/workflows/check-installers.yml) run on disposable GitHub runners. To repeat them for Latest, run
 
 ```sh
 gh workflow run check-installers.yml --ref main
 ```
 
-Первая задача фиксирует общую версию и сверяет SHA-256 по GitHub API и файлу контрольных сумм. Две независимые задачи скачивают публичные MSI и DEB, проверяют хеши, устанавливают приложение, проверяют ярлык или запись меню, расположение профиля, Stockfish и Vision. После удаления программы контрольные суммы `settings.toml` и `keybinds.toml` должны сохраниться. Тест использует Windows Server 2025 и Ubuntu 24.04. Проверка графики на пользовательском рабочем столе описана в [руководстве по разработке](DEVELOPMENT.md).
+The first job pins both installers to the same release and checks the GitHub API and checksum manifest. Two independent jobs download the public MSI and DEB, verify hashes, install GazChess and check the shortcut or desktop entry, profile location, Stockfish and Vision. After uninstall, hashes of `settings.toml` and `keybinds.toml` must match. These jobs use Windows Server 2025 and Ubuntu 24.04. See the [developer guide](DEVELOPMENT.md) for graphical checks.

@@ -1,84 +1,81 @@
-# Проверка кандидата GazChess 1.0.0
+# GazChess 1.0.0 candidate qualification
 
-Ветка `codex/feature/stable`. Код сборки зафиксирован в `fe788574`. Локальные пакеты проверяются отдельно от [выпуска на GitHub](releasing.md). Проверка установщика путём распаковки показывает его содержимое и зависимости. Результаты для системного менеджера пакетов приведены отдельно.
+The candidate was built from `fe788574` on `codex/feature/stable`. Local package checks and [GitHub publication](releasing.md) are separate. Extracting a package checks its contents and dependencies. Later [public installer tests](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/runs/50236300211) installed and removed the actual published MSI and DEB on Windows Server 2025 and Ubuntu 24.04.
 
-## Матрица кандидата
+## Candidate matrix
 
-| Проверка | Результат |
+| Check | Result |
 | --- | --- |
-| Windows 11 Pro x64 | `cargo fmt --check`, строгий Clippy и 303 теста workspace в release, включая шесть локальных PNG и обновление через архивы |
-| Linux x86_64 | Для Linux прошёл строгий Clippy. В QEMU проверены 252 теста из модулей игры, PGN, библиотеки, настроек и приложения. В офлайне прошли Standard, Portable, запуск Stockfish и Vision, а также проверка профиля модели |
-| Языки | По 1161 ключу на каждом языке в 29 каталогах. Совпадают параметры. Переключение шести языков и изменение сочетаний клавиш проверены во время сессии |
-| Совместимость | Три локальных издания 0.3.0 прочитаны текущим модулем настроек. Сохранились клавиши, расположение окон, комментарии, дополнительные секции и файлы данных. Проверены перенос Portable и восстановление после повреждения TOML |
-| Упаковка Windows | MSI распакован через WiX. Standard и Portable содержат одинаковые 109 файлов, у Portable дополнительно есть пустая папка `data`. Включая Nightly, все три пакета прошли сверку SHA-256, распаковку и проверку издания и локальных компонентов |
-| Упаковка Linux | В DEB, Portable и Nightly проверено по 110 файлов приложения. Standard и Portable имеют одинаковое содержимое программы. Временная среда на базе пакетов Ubuntu 24.04 прошла установку через `dpkg`, запуск из `/usr/bin`, проверку рабочего стола и иконки, проверку компонентов и удаление с сохранением профиля |
-| Поставка | `actionlint`, проверка синтаксиса Bash, 13 тестов заметок к выпускам и 7 тестов упаковки на Linux. На Windows из последних семи выполняются шесть, тест dpkg пропускается |
+| Windows 11 Pro x64 | Formatting, strict Clippy and 303 release workspace tests, including six local PNGs and archive updates |
+| Linux x86_64 | Strict Clippy and 252 tests in QEMU across game, PGN, library, settings and application modules. Offline Standard, Portable, Stockfish, Vision and model profile checks passed |
+| Languages | 1,161 keys per locale across 29 catalogs with matching parameters. Switched six languages and shortcuts during a session |
+| Compatibility | Current settings read three local 0.3.0 editions. Bindings, placement, comments, extra sections and data files survived. Portable relocation and damaged TOML recovery passed |
+| Windows packaging | WiX extracted the MSI. Standard and Portable had 109 identical files plus an empty Portable `data/`. All three editions including Nightly passed digest, extraction, edition and runtime checks |
+| Linux packaging | DEB, Portable and Nightly had 110 application files each. Standard and Portable payloads matched. A temporary Ubuntu 24.04 environment passed dpkg installation, launch from `/usr/bin`, desktop entry, icon, component and uninstall checks with the profile intact |
+| Release tooling | actionlint, Bash syntax, 13 release-note tests and seven Linux packaging tests. Windows runs six packaging tests and skips dpkg |
 
-### Графические сценарии
+### Interactive scenarios
 
-В Windows два запуска `--smoke` сборки `c3c72577` заняли 31,01 и 30,24 с. Финальные прогоны из распакованных пакетов `fe788574` заняли 33,27 с для Portable и 32,81 с для Nightly. На чистых профилях выбраны соответствующие каналы Stable и Nightly с отключёнными автоматическими проверками и загрузками. Использована собственная тренировочная доска. Проверены ввод FEN, мат и отмена хода, распознавание позиции, потеря и восстановление доски, перекрытие, повторная ручная рамка, изменение ориентации, все семь компоновок, вкладки, проверка движка, MultiPV и прерывание теста. Проверены восемь тренировочных режимов, превращение в слабую фигуру, PGN, сохранение партии с вариантом и разбор из библиотеки.
+Two Windows `--smoke` runs of `c3c72577` took 31.01 and 30.24 s. Extracted `fe788574` packages took 33.27 s for Portable and 32.81 s for Nightly. Clean profiles selected Stable and Nightly respectively with automatic checks and downloads off. Tests used the built-in training board. Coverage included FEN, mate, undo, recognition, loss and recovery, occlusion, repeated manual selection, orientation, seven layouts, tabs, engine verification, MultiPV and benchmark cancellation. The suite also exercised eight training modes, underpromotion, PGN, saving a variation and Library review.
 
-На Linux графический сценарий с X11 в Xvfb (1920 × 1080) прошёл за 36,42 с. После выхода не осталось запущенных UCI-процессов. В тесте Vision на 45 искусственно созданных кадрах было 36 досок. Все 27 открытых позиций совпали полностью. Девять перекрытых досок зачтены как пропуски. На остальных девяти кадрах без доски ложных срабатываний не было.
+Linux X11 under Xvfb at 1920 × 1080 completed in 36.42 s without leftover UCI processes. Vision tested 45 synthetic frames including 36 boards. All 27 unobscured positions matched exactly. Nine covered boards counted as misses. The nine frames without boards produced zero false positives.
 
-Четыре запуска обычного Windows EXE с отдельным профилем прошли со штатным выходом. На чистом профиле открылись Widget и мастер. При повторном запуске остался только виджет. После подстановки предыдущей версии открылось дополнительное окно новинок, а с `whats_new = false` открылся только виджет. Маркер дошёл до 1.0.0 во всех четырёх случаях.
+Four regular Windows EXE runs with a separate profile exited cleanly. First launch showed Widget and setup, repeat launch only Widget. Simulating an earlier version opened What’s New unless `whats_new = false`. All four cases recorded version 1.0.0.
 
-## Воспроизводимые замеры интерфейса
+## Reproducible UI measurements
 
-Закройте другие экземпляры GazChess. Выполните команду из корня проекта в графическом сеансе с видимым окном. Вместо пути в примере укажите собранный EXE или исполняемый файл Linux.
+Close other instances and use a graphical session with the window visible. Run from the repository root, substituting the actual Windows or Linux executable.
 
 ```sh
 python -B native/measure-ui.py dist/GazChess-Rust/GazChess.exe --runs 3 --idle-runs 1 --out ui-run.json
 ```
 
-[Сценарий](../native/measure-ui.py) создаёт новый временный профиль для каждого запуска. Он не меняет партии и настройки пользователя, не включает захват и не обращается к каталогу обновлений. Выходной файл должен быть новым. При прямом запуске приложения флаг `--measure-ui` включает минуту покоя, `--measure-ui-quick` её пропускает. В таком режиме файл `gazchess-performance.json` появляется в рабочем каталоге, время старта известно только от входа в `main`.
+The [script](../native/measure-ui.py) creates a fresh temporary profile per launch. It leaves games and preferences untouched, keeps capture off and skips update discovery. Choose a new output file. Direct `--measure-ui` includes one idle minute. `--measure-ui-quick` skips it. Direct runs write `gazchess-performance.json` in the working directory and measure startup only from entry into `main`.
 
-[Измеритель](../native/src/measure.rs) фиксирует готовность на следующем кадре GPUI после отрисовки виджета, поля поиска с фокусом или доски с нужной темой. Интервал от запуска процесса начинается перед его созданием. Он включает загрузку исполняемого файла операционной системой. Время вызова `main` записывается отдельно. GPU и масштаб получены из окна GPUI. Расход памяти относится к рабочему набору процесса интерфейса. Загрузка CPU нормирована по числу доступных логических процессоров. Замер начинается после завершения анализа Stockfish, до открытия дополнительных окон.
+The [instrumentation](../native/src/measure.rs) records readiness on the next GPUI frame after rendering the widget, focused search field or correctly themed board. External timing starts before process creation and includes OS loading. Entry into `main` is measured separately. GPUI reports GPU and scale. Memory covers the UI working set. CPU is normalized by logical processor count. Idle measurement starts after Stockfish finishes and before other windows open.
 
-За запуск сценарий четыре раза открывает настройки, шесть раз меняет Graphite и Carbon и разыгрывает восемь полуходов с запросом кадров в течение двух секунд. Частота относится к отрисовке GPUI. Задержка физического монитора не измерялась. Для сравнения версий используйте один компьютер с одинаковыми драйверами и нагрузкой.
+Each run opens Settings four times, switches Graphite and Carbon six times and plays eight plies while requesting frames for two seconds. FPS measures GPUI rendering. Physical display latency was outside scope. Use the same computer, drivers and workload for comparisons.
 
 ### Windows 11 Pro x64
 
-Замеры `fe788574` выполнены на отдельном рабочем столе Windows. Во время части замеров на машине также шла сборка других пакетов. Оборудование — Ryzen 5 7500F, 12 логических процессоров, GeForce GTX 1660 SUPER, 96 DPI, масштаб приложения 100 %. Захват выключен. Для запуска использовалась отдельная оболочка с теми же флагами и отсчётом времени перед созданием процесса.
+Build `fe788574` ran on a separate desktop. Other packages were compiling during some measurements. Hardware was a Ryzen 5 7500F with 12 logical processors and a GeForce GTX 1660 SUPER at 96 DPI, 100% app scale and capture off. A separate wrapper used the same flags and timed from before process creation.
 
-| Метрика | Число проб | Медиана | Худший результат | Ориентир |
+| Metric | Samples | Median | Worst | Target |
 | --- | ---: | ---: | ---: | --- |
-| Первый запуск нового EXE | 1 | 1666 мс | 1666 мс | < 1000 мс |
-| Повторный запуск EXE | 3 | 311 мс | 312 мс | < 1000 мс |
-| Первое открытие настроек в процессе | 3 | 13,2 мс | 14,1 мс | < 150 мс |
-| Повторное открытие настроек | 9 | 12,3 мс | 13,7 мс | < 150 мс |
-| Смена темы | 18 | 10,7 мс | 14,0 мс | < 100 мс |
-| Анимация ходов | 3 | 143,95 FPS | 143,94 FPS | ≥ 60 FPS |
-| 95-й процентиль времени кадра | 3 | 7,20 мс | 7,25 мс | 16,67 мс для 60 FPS |
-| RAM через минуту покоя | 1 | 86,9 МиБ | 86,9 МиБ | < 100 МБ |
-| CPU за минуту покоя | 1 | 0,102 % | 0,102 % | < 1 % |
+| Fresh EXE startup | 1 | 1666 ms | 1666 ms | < 1000 ms |
+| Repeat startup | 3 | 311 ms | 312 ms | < 1000 ms |
+| First Settings open per process | 3 | 13.2 ms | 14.1 ms | < 150 ms |
+| Subsequent Settings open | 9 | 12.3 ms | 13.7 ms | < 150 ms |
+| Theme switch | 18 | 10.7 ms | 14.0 ms | < 100 ms |
+| Move animation | 3 | 143.95 FPS | 143.94 FPS | ≥ 60 FPS |
+| 95th percentile frame time | 3 | 7.20 ms | 7.25 ms | 16.67 ms at 60 FPS |
+| RAM after one idle minute | 1 | 86.9 MiB | 86.9 MiB | < 100 MB |
+| CPU over one idle minute | 1 | 0.102% | 0.102% | < 1% |
 
-Первый запуск нового файла вышел за ориентир. Из 1666 мс на участок после входа в `main` пришлось 299 мс. На предыдущей сборке `c3c72577` тот же первый запуск занимал 1626 мс, из них после входа в `main` прошло 278 мс. Причина задержки до `main` не установлена. Кэш ОС перед повторными запусками не сбрасывался. Самый длинный интервал между кадрами в трёх повторах — 7,81 мс. Для Linux и других GPU эти цифры не применяются.
+Fresh startup missed the target. Of 1,666 ms, 299 ms followed entry into `main`. Build `c3c72577` had taken 1,626 ms with 278 ms after entry. The earlier delay remains unexplained. The OS cache stayed warm for repeats. The longest interval between frames was 7.81 ms. These figures do not generalize to Linux or other GPUs. A separate quick `measure-ui.py` run from extracted Portable took 335 ms to reach the widget and is excluded above.
 
-Отдельный быстрый прогон скрипта `measure-ui.py` из распакованного Portable завершился без ошибок. Интервал от создания процесса до готовности виджета составил 335 мс. Он не включён в серию выше.
+## Portable update checks
 
-## Проверка обновления Portable
-
-Для прогона на настоящих пакетах подготовьте две доверенные локальные сборки Portable одной ОС с разными версиями. Для каждой рядом с архивом должен лежать исходный файл `.sha256`. Задайте абсолютные пути в переменных окружения `GAZCHESS_TEST_PORTABLE_OLD` и `GAZCHESS_TEST_PORTABLE_NEW`. Проверка запускает приложения из указанных архивов во временных каталогах.
+Use two trusted local Portable builds for the same OS with different versions. Keep each original `.sha256` file beside its archive. Set `GAZCHESS_TEST_PORTABLE_OLD` and `GAZCHESS_TEST_PORTABLE_NEW` to absolute archive paths. The test runs both applications in temporary directories.
 
 ```sh
 cargo test --locked --release --manifest-path native/Cargo.toml -p gazchess --bin gazchess -- portable_upgrade_and_downgrade_preserve_the_same_profile --nocapture
 ```
 
-Проверяются контрольные суммы, состав архива, пробный запуск издания, перенос файлов и работа локальных Stockfish и Vision после каждого шага. Сравниваются байты контрольных файлов настроек и библиотеки и хеш исполняемого файла при возврате к предыдущей версии. Если не задана ни одна переменная, тест использует малые синтетические файлы. Сценарий не вызывает установщик, не загружает релизы из сети и не подменяет файлы работающего приложения.
+Check digests, archive layout, edition startup, file replacement, Stockfish and Vision after each step. Compare settings and library fixtures byte for byte and verify the restored executable hash. With neither variable set the test uses small synthetic files. It never calls an installer, downloads releases or replaces the running application.
 
-На Windows на настоящих локальных ZIP прошла последовательность **0.3.0 → 1.0.0 → 0.3.0**. После каждой замены успешно выполнен `--check-runtime`. Отдельный тест прерывает замену при записи данных об обновлении и проверяет восстановление предыдущих файлов. Приложение 0.3.0 само не содержит нового клиента обновлений, в этом прогоне его файлы заменяет тест модуля 1.0.0.
+- Windows ZIP files passed **0.3.0 → 1.0.0 → 0.3.0**. Each replacement passed `--check-runtime`. A separate interrupted receipt write restored old files. The 1.0.0 test replaces 0.3.0 files because that release lacks the updater.
+- Linux tar.gz files under QEMU passed **0.10.0 → 1.0.0 → 0.10.0**. All three runtime checks passed. The `settings.toml` and `library.sqlite3` fixtures stayed identical and rollback restored the original binary hash.
 
-В Linux под QEMU на локальных архивах `tar.gz` прошла последовательность **0.10.0 → 1.0.0 → 0.10.0**. Все три запуска `--check-runtime` успешны. Контрольные файлы `settings.toml` и `library.sqlite3` сохранились без изменений. После отката хеш исполняемого файла совпал с исходным.
+## Distribution
 
-## Комплект поставки
+Stable and test Nightly used the same `fe788574` source and December 17, 2026 UTC commit timestamp. Linux binaries were cross-compiled, verified and packaged in QEMU. Standard stores data outside the installation. Portable includes empty `data/`. Nightly defaults to the regular profile.
 
-Сборки Stable и тестовый Nightly подготовлены из одного состояния исходников `fe788574` с отметкой времени коммита 17 декабря 2026 года по UTC. Для Linux использована кросс-компиляция с проверкой бинарников и формированием пакетов внутри QEMU. В профиле Standard данные находятся вне каталога программы. Portable содержит пустую `data/`. Nightly по умолчанию использует стандартный профиль.
+Local checks covered Windows MSI, Portable ZIP and Nightly ZIP and Linux DEB, Portable tar.gz and Nightly tar.gz. The [generator](../native/release/notes.py) verified individual SHA-256 values and generated two `SHA256SUMS.txt` files. Draft fixtures with real hashes produced six package links and two checksum links before the changelog. Missing partner channels are marked unavailable.
 
-Локально проверены MSI, ZIP Portable и ZIP Nightly для Windows, DEB, tar.gz Portable и tar.gz Nightly для Linux. [Генератор выпуска](../native/release/notes.py) проверил индивидуальные SHA-256 и собрал два файла `SHA256SUMS.txt`. С тестовыми данными о черновиках и реальными хешами таблица содержит шесть ссылок на пакеты и две на контрольные суммы перед Changelog. Первый выпуск каждого канала может не иметь опубликованной пары, тогда генератор показывает её отсутствие.
+## Limits
 
-## Границы проверки
-
-- Перед публичным выпуском проверьте установку и обновление MSI на чистой Windows и интеграцию DEB с полноценной графической средой Ubuntu. Linux-проверка в QEMU использовала временную систему в памяти с пакетами Ubuntu Noble и метаданными dpkg, без сети и рабочего стола пользователя. На двух физических мониторах с разным DPI требуется отдельная проверка перемещения.
-- Живой захват в Linux требует X11. Для ручного анализа под Wayland используется XWayland. Видеоввод через внешний FFmpeg, звучание уведомлений на реальном аудиоустройстве и все сторонние движки из каталога не прошли сквозную проверку на обеих системах.
-- В [проверках Vision](DEVELOPMENT.md#проверка-vision) перекрытия учитываются как пропуски. Приложение приостанавливает показ хода при потере позиции. Неопределённые очередь хода и права на рокировку требуют подтверждения пользователя.
-- GitHub Actions, метка Latest, ссылки на опубликованные файлы, сетевое обновление с реального канала и подпись издателя не подтверждаются локальным прогоном. Опубликованная версия определяется страницей [GitHub Releases](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest).
+- Check MSI upgrades on clean Windows, DEB integration with a full Ubuntu desktop and movement between physical monitors at different DPI values separately. The QEMU environment used Ubuntu Noble packages and dpkg metadata in memory without networking or a user desktop.
+- Live Linux capture needs X11. Wayland manual analysis uses XWayland. External FFmpeg, physical audio devices and every optional engine have yet to receive full end-to-end testing on both systems.
+- [Vision checks](DEVELOPMENT.md#vision-checks) count occlusions as misses. GazChess hides the move when tracking is lost. Confirm uncertain turns and castling rights manually.
+- Local tests alone cannot establish CI results, Latest status, public links, live channel updates or publisher signatures. Consult [GitHub Releases](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest) for the published version.

@@ -1,66 +1,68 @@
-# Движки и компоненты
+# Engines and components
 
-**В v0.2.1** [клиент UCI](../native/crates/engine/src/uci.rs) запускает локальный Stockfish из каталога `engine/`. Он запрашивает WDL (шансы победы, ничьей и поражения), задаёт Hash 64 МиБ и проверяет легальность лучшего хода. Время анализа выбирается из 0,3, 0,9 и 2,5 с. Другие движки, каталог компонентов и сравнение ещё не реализованы.
+In v0.2.1 the [UCI client](../native/crates/engine/src/uci.rs) ran local Stockfish from `engine/`, requested win/draw/loss probabilities (WDL), set Hash to 64 MiB and checked the best move for legality. Analysis times were 0.3, 0.9 and 2.5 seconds. The v0.5.0 goal added engine and profile selection per task, component installation and local comparisons. [Vision](VISION.md) completed installation support for recognition.
 
-**Цель v0.5.0** — выбирать движок и профиль по задаче, устанавливать компоненты и сравнивать результаты на своём компьютере. Подключение скачиваемого распознавания завершается в [Vision](VISION.md).
+## Powerhouse implementation
 
-## Реализация в ветке Powerhouse
+- The [controller](../native/src/power.rs) maintains four assignments. Manual analysis and live sessions update the active client. Opponent and review selections were stored for Academy and Studio. Powerhouse retained the original simple training bot.
+- The [menu](../native/src/ui/engine_menu.rs) stays inside the window and shows details on the left. Balanced keeps quick time selection. Custom opens Settings from the limit button. The selected engine supplies the UCI options table.
+- The [catalog](../native/crates/components/README.md) ships with GazChess. Update checks compare installed versions offline. Reassign every task before replacing an engine. Importing a path grants no permission. A previously approved executable must still match its path and checksum at launch.
+- The [benchmark](../native/crates/engine/src/benchmark.rs) runs three positions three times each after warm-up. Efficiency counts completed searches per CPU second when available. Across engine families, display raw NPS and depth without scoring them. The catalog contains no verified ratings or GPU benchmarks. Never infer these from speed.
 
-- В [контроллере приложения](../native/src/power.rs) задаются четыре независимых назначения. Смена ручного разбора и сессии обновляет активный клиент. Назначения соперника и разбора партии сохраняются для следующих этапов Academy и Studio. Текущий простой бот тренажёра остаётся прежним.
-- [Меню](../native/src/ui/engine_menu.rs) открывается внутри границ окна. Левая колонка показывает подробности выбранного пункта. В профиле Balanced сохраняется быстрый выбор времени, в Custom кнопка лимита ведёт в настройки. Таблица UCI строится по ответу выбранной программы.
-- [Каталог](../native/crates/components/README.md) поставляется с приложением. Проверка обновлений сравнивает установленную версию с этим каталогом офлайн. Для замены назначенного движка сначала выбери другой во всех использующих его задачах. Импорт пути не выдаёт разрешения. Подтверждённая привязка требует совпадения пути и контрольной суммы при следующем запуске.
-- [Тест](../native/crates/engine/src/benchmark.rs) измеряет три позиции по три раза после прогрева. Эффективность — число завершённых поисков за секунду процессорного времени, если измерение доступно. При сравнении разных семейств движков NPS и глубина показаны без сравнительного балла. В каталоге нет проверенных рейтингов или тестов GPU. Эти данные из скорости не выводятся.
+## Widget selector
 
-## Выбор в виджете
+Click the engine name in the status bar to open the menu upward. The list identifies the active engine and offers downloads for missing entries. Hover or focus to inspect a candidate. Only selecting it switches engines. Below the list are the profile, **Add engine**, **Benchmark**, **Compare engines** and engine settings.
 
-Нажатие на название движка в строке состояния открывает меню вверх. Сначала идут движки с отметкой активного и действием загрузки для отсутствующих. Наведение или фокус показывает характеристики кандидата. Смена происходит только после выбора. Ниже расположены профиль, **Add engine**, **Benchmark**, **Compare engines** и переход в настройки движков.
+| Row | Value | Submenu |
+| --- | --- | --- |
+| Strength | Playing strength and rating source | None |
+| Efficiency | Performance on this machine | Efficiency, Speed |
+| Hardware | CPU or GPU in use | Memory, Latency, Depth, Size, Hardware |
 
-| Строка верхнего уровня | Содержимое | Вложенное меню |
-|---|---|---|
-| Strength | Сила игры с указанием источника рейтинга | Нет |
-| Efficiency | Эффективность на этом компьютере | Efficiency, Speed |
-| Hardware | Используемый CPU или GPU | Memory, Latency, Depth, Size, Hardware |
+Hover, click or use the keyboard to open a submenu. Near a screen edge it expands toward available space. Compact lists scroll. Esc closes the nested panel first and then the main menu. Widget indicators use dots or bars with values and units. Settings offers an overlaid radar chart and a raw data table.
 
-У подменю три способа открытия — наведение, клик и клавиатура. У края монитора панель раскрывается в свободную сторону. В компактном режиме список прокручивается. Escape последовательно закрывает вложенную панель и меню. В виджете используются точки или полосы с числом и единицей измерения. В Settings доступна лепестковая диаграмма с наложением нескольких движков и таблица исходных значений.
+## Installation and updates
 
-## Установка и обновление
+Standard and Portable include Stockfish 19 and GazChess Vision for offline use. Component and application updates are independent. Nightly identifies a release channel.
 
-- **Standard и Portable** содержат Stockfish 19 и установленный GazChess Vision. На чистой машине обе функции работают без сети. Обновление компонентов отделено от обновления приложения. Nightly указывает канал выпуска.
-- **Settings → Components** показывает версию, совместимость с ОС и архитектурой, установленный размер, объём загрузки, свободное место и общий расход диска. Доступны проверка обновлений, очередь с прогрессом, отмена, повтор, обновление, удаление, открытие каталога и установка из локального архива.
-- Каталог предлагает дополнительные движки, включая Leela Chess Zero и Berserk, при наличии совместимых сборок. Показывать отдельно необходимые веса модели, вычислительную платформу и требования к устройству. Указывать происхождение, лицензию и соответствующие исходники, если они нужны для распространения.
-- Сверять версию и SHA-256 по манифесту поставщика приложения. Распаковывать в отдельную папку, отклонять выход за её пределы. До замены проверять запуск и совместимость. При ошибке, отмене или нехватке места сохранить прежнюю версию. Занятый компонент менять после остановки его задач.
-- **Add engine** принимает путь к локальному исполняемому файлу UCI. До первого запуска показать путь и запросить подтверждение. Проверить ответы на `uci` и `isready` с тайм-аутом. Привязка файла не даёт разрешения удалить оригинал. Удаление активного движка требует выбрать замену.
+**Settings → Components** shows version, OS and architecture compatibility, installed and download sizes, free space and total disk use. Check for updates, follow queue progress, cancel, retry, update, uninstall, open the directory or install from a local archive.
 
-## Профили и анализ
+Offer compatible builds such as Leela Chess Zero and Berserk. List required weights, compute backend and hardware separately. Include provenance, license and corresponding source where redistribution requires it.
 
-Для ручного разбора, сессии с тренировочной доской, соперника и разбора партии хранятся отдельные пары «движок + профиль». Вкладка хранит свой выбор. Не путать профиль движка с компоновкой окна.
+Check versions and SHA-256 against the app manifest. Extract into a separate directory and reject paths outside it. Test launch and compatibility before switching. Preserve the old version on error, cancellation or insufficient space. Stop active tasks first.
 
-| Профиль | Назначение |
-|---|---|
-| Eco | Сниженная нагрузка |
-| Balanced | Повседневный анализ, исходное время 0,9 с |
-| Performance | Минимальная задержка при большем бюджете ресурсов |
-| Deep | Длительный разбор отдельной позиции |
-| Custom | Ручные Threads, Hash, MultiPV, лимит глубины или времени |
+**Add engine** accepts a local UCI executable. Show the path and request permission before launch. Check `uci` and `isready` responses with timeouts. Removing a binding preserves the original file. Choose a replacement before removing an active engine.
 
-Предлагать профиль по доступным CPU, памяти, GPU и результатам теста. Ручной выбор имеет приоритет. Показывать только заявленные движком параметры и диапазоны. Обрабатывать ответы без WDL и без части полей статистики. При MultiPV сохранять номер варианта, последовательность ходов и оценку каждой линии. При смене вкладки, позиции или движка игнорировать устаревшие ответы. Фоновый анализ по умолчанию остановлен. Сбой движка оставляет позицию доступной для исправления, перезапуска или смены движка.
+## Profiles and analysis
+
+Manual analysis, training board sessions, opponents and game review each keep an independent engine/profile pair. Tabs retain their selections. Engine profiles are independent of window layouts.
+
+| Profile | Purpose |
+| --- | --- |
+| Eco | Reduce load |
+| Balanced | Everyday analysis, initially 0.9 s |
+| Performance | Reduce latency with more resources |
+| Deep | Extended analysis of one position |
+| Custom | Threads, Hash, MultiPV and time or depth limits |
+
+Use CPU, memory, GPU and benchmark data to suggest profiles. Manual choices take priority. Show only advertised options and ranges. Accept missing WDL or statistics. For MultiPV keep each line’s index, moves and score. Ignore stale results after tab, position or engine changes. Background analysis starts paused. After engine failure, preserve the board for correction, retry or engine switching.
 
 ## Engine Benchmark
 
-Пользователь выбирает установленные движки и запускает или отменяет локальный тест. После прогрева выполнить несколько повторов на одном версионированном наборе FEN с одинаковым лимитом времени. Сохранить дату, оборудование, версии движка и весов, профиль, опции, бюджет и результаты в `benchmarks/`. Отделить замеры от данных [Vision Benchmark](VISION.md).
+Choose installed engines and start or cancel the local benchmark. After warm-up repeat the same versioned FEN set with equal time limits. Store date, hardware, engine and weight versions, profile, options, budget and results in `benchmarks/`. Keep [Vision Benchmark](VISION.md) data separate.
 
-| Метрика | Как трактовать |
-|---|---|
-| Strength | Проверенный рейтинг с источником и условиями. Без данных — «нет рейтинга». Короткий тест скорости не определяет Elo. |
-| Speed и Latency | Скорость обработки и медианное время до первого легального варианта. Срок ответа отсчитывается от команды поиска. |
-| Efficiency | Показывать способ расчёта и расход ресурсов. Возможная мера для сопоставимых CPU-прогонов — число решённых эталонных позиций на секунду процессорного времени. |
-| Memory, Depth, Size, Hardware | Пиковая память процесса, достигнутая глубина, объём на диске с весами и фактическое устройство вычислений. |
+| Metric | Interpretation |
+| --- | --- |
+| Strength | Show verified ratings with source and conditions. Otherwise show unrated. A short speed test cannot determine Elo. |
+| Speed and Latency | Throughput and median time from the search command to the first legal line |
+| Efficiency | State resource use and calculation, such as completed reference positions per CPU second in comparable CPU runs |
+| Memory, Depth, Size, Hardware | Peak process memory, achieved depth, disk footprint including weights and actual compute device |
 
-Подписывать шкалы графика и способ нормализации. NPS и глубину сравнивать только внутри совместимых семейств. Категорию устройства показывать текстом. Пропущенные или несопоставимые измерения оставлять без балла.
+Label chart scales and normalization. Compare NPS and depth only within compatible families. Name the device category in text. Leave missing or incomparable scores blank.
 
-## Приёмка
+## Acceptance checks
 
-1. После установки без сети доступен штатный анализ. Смена профиля соперника не меняет анализ в другой вкладке.
-2. Тестовый UCI-движок без WDL выдаёт легальный ход. При тайм-ауте, аварии и запоздалом ответе пользователь видит корректное состояние текущей позиции.
-3. Повреждённый архив отклоняется до запуска. Отмена установки сохраняет рабочий компонент. Импортированный файл остаётся на месте после удаления привязки.
-4. Меню открывается у обоих краёв экрана. Повторный Benchmark сохраняет отдельный результат с параметрами. Отмена освобождает процессы.
+1. Analyze offline after setup. Changing the opponent profile must leave analysis in another tab unchanged.
+2. A test engine without WDL should return a legal move. Handle timeouts, crashes and late responses without misrepresenting the current position.
+3. Reject damaged archives before launch. Cancelling leaves the component functional. Unlinking preserves imported files.
+4. Open menus at both screen edges. Repeated benchmarks save separate results and parameters. Cancellation releases processes.

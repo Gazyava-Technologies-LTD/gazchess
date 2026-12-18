@@ -1,46 +1,46 @@
-# Настройки GazChess
+# GazChess settings
 
-Спецификация для [дорожной карты](ROADMAP.md). В v0.2.1 нет окна настроек и записи предпочтений на диск. [Workbench](../native/src/main.rs) хранит состояние в памяти. При запуске открывается Widget размером 342 × 668 с темой Graphite и временем анализа 0,9 с. Кнопка Generate Session запускает захват вручную. Этот путь остаётся основным.
+This specification follows the [roadmap](ROADMAP.md). In v0.2.1, [Workbench](../native/src/main.rs) keeps state in memory without a settings window or persistent preferences. Startup opens a 342 × 668 Graphite widget with 0.9 s analysis time. Generate Session starts capture manually. Keep this as the primary workflow.
 
 ## Foundation · v0.3.0
 
-Реализация в исходниках — [хранилище](../native/crates/settings/src/lib.rs) и [окно](../native/src/settings.rs). В первой схеме сохраняются язык, тема, время анализа, закрепление поверх окон, запоминание положения и сочетания клавиш. Положение и последняя рабочая конфигурация записываются отдельно в `window.toml` и `last-good.toml` в каталоге состояния. Для Windows и Portable это подкаталог `state`. Импорт принимает отдельный файл настроек, сочетаний или общий экспорт размером до 4 МиБ. Объединённый экспорт содержит параметры и клавиши без истории партий. Перед миграцией версии 0 или файла без версии создаётся резервная копия с суффиксом `.bak`.
+The implementation spans [storage](../native/crates/settings/src/lib.rs) and the [settings window](../native/src/settings.rs). The first schema persists language, theme, analysis time, always on top, position memory and shortcuts. The state directory contains `window.toml` for position and `last-good.toml` for the last working configuration. Windows and Portable use the `state` subdirectory. Import settings, keybindings or a combined export up to 4 MiB. Combined exports exclude game history. Create a `.bak` before migrating version 0 or unversioned files.
 
-- Шестерёнка в заголовке между названием режима и переключателем темы либо `Ctrl+,` открывает отдельное окно GPUI размером 720 × 520 логических пикселей. Повторное открытие переводит фокус в существующее окно. Виджет и текущая сессия продолжают работать.
-- Слева категории, справа параметры, сверху поиск. Поддержать управление с клавиатуры, возврат к стандартному значению отдельного поля и сброс раздела с подтверждением. Стиль и плотность задаёт [дизайн-система](DESIGN-SYSTEM.md).
-- Базовые параметры доступны сразу. Язык, тема Graphite или Carbon и время анализа 300, 900 либо 2500 мс синхронизируются между настройками и соответствующими кнопками виджета. Переключение темы и языка сохраняет партию и текущий выбор доски.
-- Изменения автоматически сохраняются в читаемый TOML. Можно открыть каталог, импортировать или экспортировать параметры и изменить файл внешним редактором. В настройках отображаются фактический путь и режим хранения.
-- В первой версии показывать работающие команды. Новые поля подключать вместе с функциями по мере выхода этапов. Размеры окна до реализации свободного растягивания остаются фиксированными.
+- Click the gear between mode and theme or press `Ctrl+,` to open a separate 720 × 520 logical pixel GPUI window. Repeat to focus it. The widget and session continue running.
+- Place categories on the left, options on the right and search above. Support keyboard navigation, individual defaults and confirmed section resets. Follow the [design system](DESIGN-SYSTEM.md) for styling and density.
+- Expose basic settings immediately. Synchronize language, Graphite or Carbon and analysis times of 300, 900 or 2500 ms with widget controls. Preserve game and board selection across theme and language changes.
+- Save automatically as readable TOML. Allow opening the directory, importing, exporting and external edits. Display the actual path and storage mode.
+- Show working commands in the first version. Add fields as features ship. Keep fixed window sizes until free resizing is implemented.
 
-## Карта разделов
+## Sections
 
-| Раздел | Содержание по мере реализации |
+| Section | Planned and available controls |
 | --- | --- |
-| General | [Язык](LOCALIZATION.md), запуск, обновления, данные, уведомления, приватность, доступ к TOML |
-| Appearance | [Темы и генератор](THEMES.md), стандартный режим и Pixel Sommelier, шрифты, эффекты, масштаб, Unlock Window Resizing |
-| Board | Клетки, фигуры, стрелки, координаты, подсветки и анимации |
-| Engine | [Движки](ENGINE-MANAGER.md), профили анализа, параметры UCI, сравнение и Benchmark |
-| Capture | [Источники и Vision](VISION.md), калибровка, диагностика, производительность |
-| Widget | Компоновки, конструктор, положение окна, привязка, трей |
-| Keybinds | Поиск по командам, запись сочетаний, конфликтующие назначения, сброс |
-| Training | [Соперник и тренировки](TRAINING.md), часы, подсказки, разбор |
-| About | Версия, авторы, лицензии, история версий, диагностика и [айдентика](PRODUCT.md) |
+| General | [Language](LOCALIZATION.md), startup, updates, data, notifications, privacy and TOML access |
+| Appearance | [Themes and generator](THEMES.md), Standard and Pixel Sommelier, fonts, effects, scale, Unlock Window Resizing |
+| Board | Squares, pieces, arrows, coordinates, highlights and animations |
+| Engine | [Engines](ENGINE-MANAGER.md), analysis profiles, UCI options, comparison and Benchmark |
+| Capture | [Sources and Vision](VISION.md), calibration, diagnostics and performance |
+| Widget | Layouts, builder, window position, snapping and tray |
+| Keybinds | Command search, shortcut recording, conflicts and reset |
+| Training | [Opponent and practice](TRAINING.md), clocks, hints and review |
+| About | Version, credits, licenses, changelog, diagnostics and [branding](PRODUCT.md) |
 
-Components — отдельная страница настроек загрузок, установки из архива, обновления и удаления компонентов. Audio — подраздел General. Developer доступен через отдельный скрытый вход. Пресеты компоновок и профили движков независимы. Общих профилей рабочего пространства нет.
+Components has a separate page for downloads, archive installation, updates and removal. Audio belongs to General. Developer has a hidden entry point. Layout presets and engine profiles are independent. There are no shared workspace profiles.
 
-## Хранение
+## Storage
 
-| Режим | Путь |
+| Mode | Path |
 | --- | --- |
 | Windows | `%LOCALAPPDATA%\GazChess\` |
-| Linux | Конфигурация в `$XDG_CONFIG_HOME/gazchess`, данные в `$XDG_DATA_HOME/gazchess`, кэш в `$XDG_CACHE_HOME/gazchess`, журналы в `$XDG_STATE_HOME/gazchess`. Базовые каталоги по умолчанию — `~/.config`, `~/.local/share`, `~/.cache`, `~/.local/state`. |
-| Portable | `data/` рядом с исполняемым файлом, независимо от текущего рабочего каталога |
+| Linux | Configuration in `$XDG_CONFIG_HOME/gazchess`, data in `$XDG_DATA_HOME/gazchess`, cache in `$XDG_CACHE_HOME/gazchess` and logs in `$XDG_STATE_HOME/gazchess`. Defaults are `~/.config`, `~/.local/share`, `~/.cache` and `~/.local/state` respectively. |
+| Portable | `data/` beside the executable regardless of working directory |
 
-Конфигурация включает `settings.toml`, `keybinds.toml` и пользовательские `themes/`. Данные включают `pieces/`, `sounds/`, `engines/`, `vision/`, `games/`, `benchmarks/`. В едином корне Windows и Portable кэш и журналы лежат в `cache/` и `logs/`. В Portable сохранять относительные пути к ресурсам внутри комплекта. При недоступной записи показать путь и предложить экспорт. Сброс настроек сохраняет партии, загруженные компоненты и авторские темы.
+Configuration includes `settings.toml`, `keybinds.toml` and custom `themes/`. Data includes `pieces/`, `sounds/`, `engines/`, `vision/`, `games/` and `benchmarks/`. Windows and Portable keep `cache/` and `logs/` under the same root. Use relative paths for bundled Portable assets. Show the path and offer export on write failure. Resetting preferences preserves games, downloaded components and custom themes.
 
-### Пример settings.toml
+### Sample settings.toml
 
-Пример задаёт начальные значения. Часть ключей начнёт действовать с соответствующего этапа. Единицы измерения отражены в именах полей. Код языка, идентификаторы тем и команд одинаковы во всех переводах. Секция `[engine]` задаёт значения по умолчанию. С v0.5.0 их можно переопределять отдельно для ручного анализа, сессии, соперника и разбора партии через [менеджер движков](ENGINE-MANAGER.md).
+These defaults include keys activated in later milestones. Field names encode units. Keep language codes, theme IDs and command IDs stable across locales. The `[engine]` section supplies defaults. From v0.5.0, use the [engine manager](ENGINE-MANAGER.md) to override manual analysis, session, opponent and game review settings separately.
 
 ```toml
 schema_version = 1
@@ -91,21 +91,21 @@ pack = "minimal"
 save_games = false
 ```
 
-### Чтение и запись
+### Reading and writing
 
-1. При первом запуске применить значения по умолчанию. При чтении частичного файла дополнить пропуски. Сравнить версию схемы перед изменением данных, сохранять резервную копию перед миграцией.
-2. Действия в интерфейсе, импорт и внешнее редактирование используют общую проверку типов, диапазонов и ссылок на ресурсы. Импорт сначала показывает изменения. Новая конфигурация применяется целиком после успешной проверки.
-3. Сохранять через временный файл в том же каталоге и атомарную замену. Сохранять комментарии и неизвестные ключи. Исключить повторную обработку собственной записи. При конфликте с внешней правкой предложить перечитать файл или экспортировать локальные изменения.
-4. При ошибке оставить последнюю рабочую конфигурацию, показать файл, строку и причину. Если это первый запуск, открыть виджет со стандартными значениями. Повреждённый файл и неизвестную более новую схему автоматически не перезаписывать.
-5. Встроенный редактор конфигурации получает подсветку TOML, дополнение ключей и значений, комментарии, диагностику и применение проверенных правок в реальном времени. Внешний редактор остаётся доступен.
+1. Apply defaults on first launch and fill missing fields in partial files. Check schema version before modifying data and back up before migration.
+2. Share type, range and resource validation across the UI, imports and external edits. Preview import changes first. Apply the full configuration only after successful validation.
+3. Write a temporary file in the same directory and replace atomically. Preserve comments and unknown keys. Ignore self-generated changes. On external conflicts offer reload or export of local edits.
+4. Retain the last working configuration on error. Show file, line and cause. Use defaults on first launch. Never automatically overwrite damaged files or unknown newer schemas.
+5. Provide TOML highlighting, key and value completion, comments, diagnostics and live application of validated edits in the built-in editor. Keep external editing available.
 
-## Клавиши
+## Keyboard shortcuts
 
-Сочетания действуют при фокусе GazChess. Редактор FEN, поле поиска и редактор TOML получают ввод первыми. `Tab` и `Shift+Tab` перемещают фокус, `Enter` и `Space` активируют выбранную кнопку. За пределами кнопок `Space` управляет анализом. Удержание клавиши не должно многократно переключать режим. `Esc` закрывает верхний активный элемент или отменяет текущий выбор.
+Shortcuts apply while GazChess has focus. FEN, search and TOML fields receive input first. `Tab` and `Shift+Tab` move focus. `Enter` and `Space` activate selected buttons. Outside buttons, `Space` controls analysis. Holding a key should toggle a mode only once. `Esc` closes the topmost active element or cancels selection.
 
-### Пример keybinds.toml
+### Sample keybinds.toml
 
-Один ключ соответствует одной команде. Это целевая карта, включая команды будущих этапов. Пропущенный ключ наследует стандартное назначение, пустая строка снимает его. В редакторе клавиш при конфликте в одном контексте показать обе команды и предложить замену либо отмену.
+Each key represents one command. This target map includes future commands. Missing keys inherit defaults and empty strings remove bindings. For conflicts within a context, show both commands and offer replacement or cancellation.
 
 ```toml
 schema_version = 1
@@ -133,43 +133,43 @@ last_move = "End"
 cancel = "Escape"
 ```
 
-Сохраняются текущие ограничения. Вставка FEN доступна в ручном режиме, `G` работает вне тренажёра, `R` повторяет поиск в активной или потерянной сессии. Палитра команд подставляет актуальные назначения.
+Existing restrictions apply. Paste FEN in manual mode, use `G` outside training and press `R` to retry an active or lost session. The command palette displays current bindings.
 
-## Поведение последующих версий
+## Behavior in later versions
 
-**Окно.** Изначально заблокировано ручное растягивание. Единственный переключатель находится в Appearance. Быстрое переключение компоновок сохраняется при блокировке. После разблокировки учитывать DPI, минимальные размеры и квадратную форму доски. Запоминать размер каждой компоновки и положение окна. При отключении монитора вернуть окно в видимую область.
+**Window.** Lock manual resizing initially. Keep the sole switch in Appearance. Allow quick layout changes while locked. When unlocked, respect DPI, minimum sizes and board proportions. Remember window position and size per layout. Recover windows after display removal.
 
-**Запуск и трей.** На первом старте предложить пропускаемые шаги языка, темы, компонентов, теста оборудования и клавиш. Позже тур можно повторить вручную. При закрытии в трей или сворачивании в трей показывать корону. ЛКМ открывает GazChess, ПКМ даёт доступ к окну, новому разбору, тренировке, открытию PGN, настройкам, проверке обновлений, About и полному выходу.
+**Startup and tray.** Offer skippable setup for language, theme, components, hardware tests and shortcuts. Allow replaying the tour. Show the crown on close or minimize to tray. Left-click opens GazChess. Right-click offers the window, new analysis, training, PGN opening, settings, update checks, About and full exit.
 
-**Обновления.** Каналы Stable и Nightly. Раздельные настройки проверки, скачивания и уведомлений. Показывать версию и изменения до установки, проверять целостность, запрашивать подтверждение установки, сохранять настройки и предусмотреть откат. Если сеть недоступна, установленное приложение запускается как обычно.
+**Updates.** Offer Stable and Nightly channels with separate checks, downloads and notifications. Show version and changes, verify integrity, confirm installation, preserve settings and support rollback. Start normally offline.
 
-**Уведомления.** Один режим показа на выбор. In-app выводит небольшие карточки внутри GazChess. Desktop использует собственное окно GPUI поверх остальных окон без перехвата фокуса. При полноэкранном приложении на целевом мониторе оставить сообщение только внутри GazChess. При неопределённом статусе полноэкранного режима также использовать In-app. Do Not Disturb подавляет оба вида всплывающих уведомлений и их звук. Ошибки остаются в соответствующей панели. События включают обновления, установку компонентов, завершение теста или анализа, сохранение партии, ошибки движка и распознавания.
+**Notifications.** Choose one mode. In-app shows small cards in GazChess. Desktop uses an always-on-top GPUI window without taking focus. Use In-app when the target monitor has a full-screen application or its status is unknown. Do Not Disturb suppresses both popup types and notification sounds. Keep errors in their panels. Events include updates, component installation, completed tests or analysis, saved games, engine errors and recognition failures.
 
-**Звук.** Для первой реализации достаточно выключателя, общей громкости от 0 до 1 и наборов Classic и Minimal. События доски включают ход, взятие, рокировку, шах, мат, начало и конец партии.
+**Audio.** Start with a switch, master volume from 0 to 1 and Classic and Minimal packs. Include move, capture, castling, check, mate, game start and game end.
 
-**Приватность.** Распознавание локальное. Захват требует действия пользователя после каждого запуска. Кадры не записываются автоматически и не отправляются в сеть. Телеметрия выключена. Сохранение партий включается отдельно. Очистка истории и кэша разделена. Режим презентации приостанавливает анализ, убирает окна и персональные данные, отключает уведомления. Интерфейс не обещает незаметность при записи. Экспорт диагностики запускает пользователь после просмотра содержимого.
+**Privacy.** Recognition runs locally. Require explicit capture after each launch. Never automatically record or upload frames. Disable telemetry. Enable game saving separately. Separate history and cache clearing. Presentation mode pauses analysis, hides windows and personal data and suppresses notifications. Avoid promising invisibility in recordings. Let users inspect diagnostics before exporting.
 
-**Developer.** Скрытые инструменты производительности и диагностики описаны в [Developer Mode](DEVELOPMENT.md#developer-mode).
+**Developer.** See [Developer Mode](DEVELOPMENT.md#developer-mode) for hidden performance and diagnostic tools.
 
-## Встроенный редактор конфигурации
+## Built-in configuration editor
 
-В разделе «Общие» под кнопками работы с файлами откройте «Редактор TOML». В отдельном окне доступны исходные `settings.toml` и `keybinds.toml`. Повторное открытие возвращает фокус в это окно. Переключение файлов — `Ctrl+Tab`, комментарий для текущей строки или выделения — `Ctrl+/`, отмена — `Ctrl+Z`, повтор — `Ctrl+Y` или `Ctrl+Shift+Z`. Сочетание `Ctrl+Space` показывает дополнения разделов, ключей и значений. Выберите вариант стрелками ↑ и ↓ и нажмите `Enter` или `Tab`. Клавиша `Esc` закрывает подсказку.
+Open **TOML Editor** below the file controls in General. The separate window exposes raw `settings.toml` and `keybinds.toml`. Reopen to focus it. Use `Ctrl+Tab` to switch files, `Ctrl+/` to comment a line or selection, `Ctrl+Z` to undo and `Ctrl+Y` or `Ctrl+Shift+Z` to redo. Press `Ctrl+Space` for section, key and value suggestions. Select with ↑ or ↓ and accept with `Enter` or `Tab`. Press `Esc` to dismiss.
 
-После паузы во вводе редактор проверяет TOML и значения полей. При ошибке показывает имя файла, строку и причину. Кнопка «К ошибке» переносит каретку на эту строку. Предпросмотр корректного черновика меняет оформление, доску, язык или сочетания клавиш в открытых окнах. Пути к файлам, параметры движков, захват и системные действия применяются после сохранения. Отключение предпросмотра, ошибка или отказ от черновика возвращают сохранённые значения.
+After a typing pause, the editor validates TOML and field values. Errors include filename, line and cause. Jump to the error to move the caret there. Valid drafts preview styling, board, language and shortcuts in open windows. File paths, engine settings, capture and system actions apply after saving. Disabling preview, encountering an error or discarding a draft restores saved values.
 
-`Ctrl+S` повторно проверяет и атомарно сохраняет текущий файл с комментариями и неизвестными полями. При закрытии, смене файла или перечитывании с несохранёнными изменениями редактор запрашивает подтверждение. Если другой редактор или элементы настроек изменили тот же файл, запись блокируется. Выгрузите черновик в новый TOML через `Ctrl+Shift+S`, затем перечитайте файл через `Ctrl+R`. Экспорт доступен даже при ошибке в черновике. Предельный размер файла — 4 МиБ.
+`Ctrl+S` revalidates and atomically saves the current file, retaining comments and unknown fields. Confirm unsaved changes before closing, switching files or reloading. Concurrent changes from another editor or settings controls block writes. Export the draft to a new TOML with `Ctrl+Shift+S`, then reload with `Ctrl+R`. Even invalid drafts can be exported. Maximum size is 4 MiB.
 
-## Первый запуск и уведомления
+## First launch and notifications
 
-В «Общие» можно заново открыть настройку, тур или журнал изменений. В мастере доступны стрелки влево и вправо, Enter и Esc. Переход на следующий шаг ничего не загружает. Включение захвата остаётся отдельным действием. Версия последнего просмотра хранится в `state/last-seen-version` переносимого профиля или в каталоге состояния стандартного профиля. Отключение показа новинок сохраняет доступ к журналу вручную.
+Reopen setup, the tour or changelog in General. Navigate setup with left and right arrows, Enter and Esc. Advancing never downloads anything. Start capture separately. Portable stores the last viewed version in `state/last-seen-version`. Standard uses its state directory. The changelog remains accessible when automatic highlights are disabled.
 
-В разделе Widget действия закрытия и сворачивания в трей включаются по отдельности. Оба изначально выключены. При недоступной панели окно остаётся доступным через обычное сворачивание. По щелчку правой кнопкой на короне появляется меню. Пункт выхода сохраняет защиту от потери изменений.
+Widget offers independent close-to-tray and minimize-to-tray options, both off by default. Normal minimization remains available if the tray is unavailable. Right-click the crown for the menu. Exit retains unsaved-change protection.
 
-Уведомления изначально появляются в виджете. Режим рабочего стола выбирается в «Общие». Для неизвестного состояния монитора и полноэкранного окна карточка остаётся внутри виджета. «Не беспокоить» подавляет карточки и звук уведомлений. Звуки доски включаются отдельно, доступны Classic и Minimal. Очистка истории отправляет записи в корзину после подтверждения. Сначала выключите автосохранение и закройте библиотеку. Очистка кэша не меняет партии.
+Notifications initially appear in the widget. Select desktop mode in General. Cards remain in the widget for unknown display state or full-screen windows. Do Not Disturb suppresses cards and notification sounds. Enable board sounds separately with Classic or Minimal. Clearing history moves entries to Trash after confirmation. Disable autosave and close the library first. Clearing cache preserves games.
 
-Раздел [Updates](UPDATES.md) объединяет каналы Stable и Nightly, запуск проверки, загрузку, установку и откат.
+[Updates](UPDATES.md) covers Stable and Nightly, checking, downloading, installation and rollback.
 
-## Проверки приёмки
+## Acceptance checks
 
-- **v0.3.0.** Проверить чистый запуск без сети, открытие шестерёнкой и клавишами, поиск, переключение языка и темы в запущенной сессии, изменение времени анализа, перезапуск, импорт, экспорт и сброс. Ввод в FEN сохраняет действующее поведение. Проверить пути с пробелами и кириллицей, внешний редактор, синтаксическую ошибку, недоступную запись и сохранение комментариев.
-- **При подключении функций.** Проверить перенос Portable, смену монитора, сохранение размеров, отсутствие двойных действий в редакторах, подавление уведомлений в полноэкранном приложении и режиме тишины, возврат из трея и полный выход. Откат обновления сохраняет рабочий конфиг и партии.
+- **v0.3.0.** Test clean offline launch, gear and keyboard opening, search, language and theme changes during sessions, analysis time, restart, import, export and reset. Preserve FEN input behavior. Check spaces and Cyrillic in paths, external edits, syntax errors, write failures and comment retention.
+- **As features ship.** Test moving Portable, switching displays, restoring sizes, avoiding duplicate editor actions, suppressing notifications during full-screen use and quiet mode, returning from tray and fully exiting. Rollback must preserve working configuration and games.

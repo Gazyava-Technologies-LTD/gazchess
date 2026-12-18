@@ -1,97 +1,97 @@
-# GazChess · Интерфейс и фирменный стиль
+# GazChess · Interface and brand
 
-[Продукт](PRODUCT.md) · [Настройки](SETTINGS.md) · [Темы](THEMES.md) · [Этапы](ROADMAP.md)
+[Product](PRODUCT.md) · [Settings](SETTINGS.md) · [Themes](THEMES.md) · [Roadmap](ROADMAP.md)
 
-## Исходное состояние
+## Starting point
 
-В [GPUI-приложении](../native/src/ui.rs) уже есть Widget, Compact, Wide, отдельный тренажёр и две темы. [Размеры окон](../native/src/main.rs) фиксированы. Значок в заголовке пока изображает коня. [Макеты и состояния](rust-gpui/style-guide.md) показывают исходное направление, [tokens.json](rust-gpui/tokens.json) содержит базовые значения. Ниже описано целевое поведение.
+The [GPUI app](../native/src/ui.rs) began with Widget, Compact, Wide, a separate trainer, two themes, fixed [window sizes](../native/src/main.rs) and a knight in the title bar. [Mockups and states](rust-gpui/style-guide.md) illustrate the original direction. [tokens.json](rust-gpui/tokens.json) defines baseline values. The following sections describe the target design.
 
-В исходниках Foundation корона уже заменяет значок коня в заголовках и настройках. В About используется белая версия оригинальной надписи с тем же альфа-каналом. Окно настроек и переключение темы проверены на Windows в разрешении 1920 × 1080.
+Foundation introduced the crown in title bars and settings. About uses a white version of the original wordmark with the same alpha channel. Settings and theme switching were tested on Windows at 1920 × 1080.
 
-## Где использовать бренд
+## Brand assets
 
-| Место | Ресурс и правила |
+| Location | Asset and usage |
 | --- | --- |
-| Первое изображение README | [Обложка](branding/cover.svg) с авторским логотипом и двумя снимками приложения. Сохранять пропорции, светлый фон и шахматные клетки. |
-| Welcome, About, установщик | [Оригинальная пиксельная надпись](branding/logo.png). На тёмном фоне нужна белая версия с тем же альфа-каналом. Видимые границы букв важнее полей прозрачного холста. |
-| EXE Windows, панель задач, трей, заголовок, Settings и установщик | [Корона](../native/assets/gazchess.ico). Форма, наклон, ромб, светлая клетчатая подложка и переход в белый сохраняются. Корпус `#191C20`, три наконечника и полоса `#F8997B`. Для экранного масштаба выбирать ближайший подходящий кадр ICO от 16 до 256 px. |
+| README opening image | [Cover](branding/cover.svg) with the original logo and two app screenshots. Preserve proportions, light background and checkerboard. |
+| Welcome, About, installer | [Original pixel wordmark](branding/logo.png). Use white with identical alpha on dark backgrounds. Align to visible letters, accounting for transparent margins. |
+| Windows executable, taskbar, tray, Settings and installer | [Crown](../native/assets/gazchess.ico). Preserve shape, tilt, diamond, light checks and fade to white. Use `#191C20` for the body and `#F8997B` for three tips and band. Select the nearest ICO frame from 16 to 256 px for the display scale. |
 
-Для Linux и элементов GPUI использовать производные ресурсы той же короны. В шахматных позициях оставить игровые фигуры. При смене темы или языка не перекрашивать значок. В интерфейсе, названиях файлов и доступных подписях писать GazChess.
+Use derivatives of the crown for Linux and GPUI. Keep chess pieces on the board. The app icon retains its colors across themes and languages. The `ui/themed-title` branch uses a 14 px monochrome crown in the current accent color for title bars. Use GazChess in the UI, filenames and accessible labels.
 
-**Splash Screen** показывает логотип, светлый шахматный градиент и текущий этап загрузки при первом запуске, обновлении или долгой инициализации. При обычном быстром запуске окно открывается сразу. Заставка исчезает по готовности виджета, без искусственной задержки. Правила Welcome, About и тура описаны в [PRODUCT.md](PRODUCT.md).
+The **Splash Screen** shows the logo, light checkerboard gradient and loading stage on first launch, updates or slow initialization. Open directly on fast starts. Dismiss as soon as the widget is ready. See [PRODUCT.md](PRODUCT.md) for Welcome, About and the tour.
 
-## Базовые правила GPUI
+## GPUI defaults
 
-Размеры даны в логических пикселях при масштабе интерфейса 100 %. Они служат исходными значениями до пользовательской настройки.
+Dimensions are logical pixels at 100% UI scale before customization.
 
-| Элемент | Размер и поведение |
+| Element | Size and behavior |
 | --- | --- |
-| Панели | Общая граница 1 px, отступы 4, 8, 12, 16 px. Радиус окна 4, кнопки 3, клавиши 2, доски 0. |
-| Заголовок | Высота 28. Слева корона и режим. Справа шестерёнка **перед** переключателем темы, затем компоновка и системные кнопки. Свободная часть служит для перемещения окна. |
-| Инструменты | Строка 30, контурные значки 14–16, область нажатия от 28 × 28. Подсказка включает действие и назначенную клавишу. |
-| Основное действие | Высота 32, клавиша 19 × 19 справа. Холодная подложка запуска и повторного поиска, тёплая у остановки. |
-| Статус | Высота 24. Текст и индикатор передают состояние захвата. Справа имя движка открывает [меню движков](ENGINE-MANAGER.md) вверх. Подменю раскрывается в сторону свободного места. |
-| Текст | Интерфейс 12–13, действие 14, ход 28 или 26 в боковой панели, оценка 18, статус 11,5, координаты 10,5. Моноширинные шрифты для ходов, FEN, времени и чисел. |
+| Panels | Shared 1 px border. Spacing of 4, 8, 12 and 16 px. Corner radii of 4 for windows, 3 for buttons, 2 for keycaps and 0 for boards. |
+| Title bar | Height 28. Crown and mode on the left. On the right, place settings **before** the theme switch, followed by layout and window controls. Drag empty space to move. |
+| Tools | Row height 30, outline icons 14–16, targets at least 28 × 28. Tooltips show action and shortcut. |
+| Primary action | Height 32 with a 19 × 19 keycap on the right. Cool fill for start and retry, warm for stop. |
+| Status | Height 24. Text and indicator show capture state. The engine name on the right opens the [engine menu](ENGINE-MANAGER.md) upward. Submenus expand toward available space. |
+| Text | UI 12–13, action 14, move 28 or 26 in sidebars, score 18, status 11.5, coordinates 10.5. Use monospace for moves, FEN, time and numbers. |
 
-Компоненты используют роли палитры из [THEMES.md](THEMES.md). У наведения, нажатия, клавиатурного фокуса и блокировки разные состояния. Фокус выделяется линией 2 px с зазором 2 px. Заблокированная команда не реагирует ни на кнопку, ни на клавишу. У активной вкладки цветная верхняя линия 1 px.
+Use [palette roles](THEMES.md). Distinguish hover, pressed, keyboard focus and disabled states. Draw a 2 px focus line with a 2 px gap. Disable both click and keyboard activation together. Mark active tabs with a colored 1 px top line.
 
-**Settings** открывается в отдельном окне через шестерёнку или `Ctrl+,`. Исходный размер 720 × 520. Категории слева, строки параметров справа, поиск и переход с клавиатуры. Повторный вызов поднимает уже открытое окно. Работа с настройками не сбрасывает позицию или сессию.
+Open **Settings** with the gear or `Ctrl+,` in a separate 720 × 520 window. Put categories on the left and options on the right. Support search and keyboard navigation. Raise the existing window on repeat. Preserve position and session.
 
-## Компоновки и окно
+## Layouts and window behavior
 
-После запуска по умолчанию виден **Widget** с действием **Generate Session**. Захват начинается вручную. Переключение компоновки сохраняет тему, позицию и состояние анализа.
+Start in **Widget** with **Generate Session**. Capture starts manually. Preserve theme, position and analysis when switching layouts.
 
-| Компоновка | Содержимое |
+| Layout | Contents |
 | --- | --- |
-| Widget · 342 × 668 | Сводка над доской 312 × 312, ниже прогноз, время анализа, действия и статус. |
-| Compact · 342 × 254 | Очередь хода, ход, глубина, оценка, прогноз, действия и статус. Повторное нажатие возвращает предыдущую компоновку. |
-| Wide · 520 × 506 | Доска слева в колонке 344, анализ справа в колонке 176, действия внизу. |
-| Board Only | Доска занимает рабочую область. При активном захвате остаются статус и остановка. |
-| Analysis | Развёрнутая оценка позиции и линии продолжения. |
-| Studio | Доска, история партии и интерактивный график оценки. |
-| Custom | Пользовательская расстановка и размеры блоков. |
+| Widget · 342 × 668 | Summary above a 312 × 312 board, then forecast, analysis time, actions and status. |
+| Compact · 342 × 254 | Side to move, move, depth, score, forecast, actions and status. Toggle again to restore the previous layout. |
+| Wide · 520 × 506 | Board in a 344-wide left column, analysis in a 176-wide right column, actions below. |
+| Board Only | Board fills the workspace. Keep status and stop visible during capture. |
+| Analysis | Detailed evaluation and continuations. |
+| Studio | Board, history and interactive evaluation chart. |
+| Custom | User-defined block positions and sizes. |
 
-Тренажёр открывается отдельно, исходное окно 580 × 660, доска 544 × 544.
+Training opens separately at 580 × 660 with a 544 × 544 board.
 
-- **Изменение размера заблокировано по умолчанию.** Единственный переключатель в интерфейсе находится в Appearance → Unlock Window Resizing, ключ `[appearance] allow_resize = false`. Палитра команд ведёт к настройке. Блокировка сохраняет возможность переключать компоновки.
-- После разблокировки можно тянуть края окна. Минимальный размер зависит от видимых блоков, шрифта и масштаба. При уменьшении сначала сокращать отступы, затем размер квадратной доски. Для длинных панелей использовать прокрутку. Состояние захвата и остановка остаются доступны.
-- По умолчанию включены закрепление поверх окон, запоминание положения, размеров каждой компоновки и привязка к краям с расстоянием 12 px. Автозапуск, старт свёрнутым, сворачивание и закрытие в трей выключены. При отключении монитора вернуть окно в видимую рабочую область.
-- На смене DPI пересчитать раскладку, растеризацию и области ввода. Границы соседних клеток округлять совместно. При потере доски скрыть устаревшие ход, стрелку, оценку и прогноз. Показать причину, повторный поиск, выбор области и остановку.
+- **Resizing is locked by default.** The only switch is Appearance → Unlock Window Resizing, backed by `[appearance] allow_resize = false`. The command palette links to it. Layout switching remains available.
+- Once unlocked, drag window edges. Derive minimum size from visible blocks, fonts and scale. Reduce padding first, then shrink the square board. Scroll long panels. Keep capture status and stop accessible.
+- Default to always on top, remembered position and per-layout sizes, and 12 px edge snapping. Disable autostart, minimized startup, minimize to tray and close to tray initially. Return windows to the visible area after monitor removal.
+- On DPI changes, recalculate layout, rasterization and hit areas. Round shared square edges together. On board loss, hide stale move, arrow, evaluation and forecast. Show the cause, retry, region selection and stop.
 
-### Layout Editor, вкладки и команды
+### Layout Editor, tabs and commands
 
-В редакторе можно перетаскивать блоки, менять их размеры, видимость и порядок с немедленным предпросмотром. Доступны инструменты, сводка, доска, шкала оценки, прогноз, история, график, статистика движка, время анализа и действия. Заголовок и строка состояния закреплены. Добавление блока, сброс и сохранение шаблона доступны из редактора. Шаблон хранит компоновку. Профилей рабочего пространства нет.
+Drag, resize, hide and reorder blocks with live preview. Available blocks include tools, summary, board, evaluation bar, forecast, history, chart, engine statistics, analysis time and actions. Pin title and status bars. Support adding blocks, resetting and saving layout templates. Templates store layout only. There are no workspace profiles.
 
-В **Wide** и **Studio** у каждой вкладки своя позиция, история и параметры анализа. При уходе с вкладки приостанавливать фоновый анализ по умолчанию. Ответы движка привязывать к вкладке и запросу. Возврат в узкий вид показывает активную позицию без потери остальных партий.
+In **Wide** and **Studio**, each tab owns its position, history and analysis options. Pause background analysis by default. Associate responses with tab and request. Narrow mode retains all games and displays the active position.
 
-**Command Palette** открывается по `Ctrl+Shift+P`. Нечёткий поиск на всех шести языках, история команд, подсказки текущих сочетаний клавиш. Пункт меню, кнопка и клавиша вызывают одну команду с едиными условиями доступности. В поле ввода сохраняются операции с текстом. `Esc` сначала закрывает верхний слой.
+Open **Command Palette** with `Ctrl+Shift+P`. Offer fuzzy search in six languages, command history and current shortcuts. Share command availability across menus, buttons and shortcuts. Preserve text editing in fields. `Esc` closes the top layer first.
 
-### Реализация в 0.7.0
+### Implementation in 0.7.0
 
-- [Содержимое компоновок](../native/src/ui/work_area.rs) рассчитывается по клиентской области. Доска сохраняет квадратную форму. В Custom можно скрыть действия, при захвате остановка всегда доступна. [Редактор](../native/src/layout_editor.rs) сохраняет активную схему и до 32 именованных шаблонов в `layouts/custom.toml`. Высоту можно менять кнопками или тянуть за число. Порядок доступен и без перетаскивания.
-- [Палитра](../native/src/palette.rs) ищет команды по шести языкам, показывает недоступность и хранит шесть последних вызовов в памяти окна. [Вкладки](../native/src/tabs.rs) разделяют историю, разметку, время, профили, положение доски и паузу. При переключении активируются настройки выбранной вкладки, запросы продолжают получать уникальные номера. Переключение вкладок при живом захвате заблокировано до остановки.
-- В Studio отображаются полученные оценки по полуходам. Отсутствие оценки оставляет пропуск. График показывает до 160 соседних позиций, доступ к остальным сохраняется через историю и клавиатуру. Ход после возврата меняет основную линию. Дерево вариантов и долговременное сохранение партий относятся к Studio 0.9.0.
-- [Размеры](../native/src/sizing.rs) и положение сохраняются отдельно от игровых данных. Настройки `remember_sizes`, `snap_edges` и `snap_distance` находятся в секции окна, `allow_resize` — в `[appearance]`.
+- [Layout contents](../native/src/ui/work_area.rs) fit the client area and preserve square boards. Custom can hide actions but always exposes stop during capture. The [editor](../native/src/layout_editor.rs) saves the active layout and up to 32 named templates in `layouts/custom.toml`. Change height with buttons or drag the number. Reorder without dragging if needed.
+- The [palette](../native/src/palette.rs) searches six languages, marks unavailable commands and remembers six recent calls per window. [Tabs](../native/src/tabs.rs) isolate history, annotations, time, profiles, board position and pause. Switching activates tab settings while request IDs stay unique. Stop live capture before switching.
+- Studio plots available evaluations by ply with gaps for missing scores. The chart spans up to 160 neighboring positions. Reach others through history or keyboard. Playing after stepping back changes the main line. Variation trees and persistent games belong to Studio 0.9.0.
+- Save [sizes](../native/src/sizing.rs) and position separately from game data. Store `remember_sizes`, `snap_edges` and `snap_distance` under window settings and `allow_resize` in `[appearance]`.
 
-## Доска и фигуры
+## Board and pieces
 
-| Область | Управление |
+| Area | Controls |
 | --- | --- |
-| Геометрия | Координаты внутри, снаружи или скрыты. Ориентация Auto, White, Black. Размер фигур 50–100 %, поля 0–24 px, радиус клетки 0–16 px. Граница вкл./выкл. Поверхность Solid, Wood или Custom. |
-| Сигналы | Отдельные настройки последнего хода, легальных полей и шаха. Выбор и шах важнее последнего хода. При выборе фигуры убрать стрелку движка, обозначить цель точкой, взятие кольцом. Шах дублировать текстом. |
-| Стрелки | Classic, Minimal, Rounded, Neon, Dashed, Highlight, Off. Цвет, толщина, прозрачность, размер наконечника и контур. Отдельный стиль для каждой из первых трёх линий MultiPV. |
-| Движение | Перемещение фигур, исчезновение при взятии, появление стрелки, подсветка шаха и поворот. Длительность 0–500 мс, исходно 120 мс. Глобальное отключение анимации важнее локальных значений. |
-| Рисование | ПКМ выделяет поле, перетаскивание ПКМ рисует стрелку. Доступны круг и квадрат. Shift, Ctrl и Alt меняют цвет. `Esc` в контексте доски очищает рисунки. Разметка отделена от подсказок движка. |
+| Geometry | Coordinates inside, outside or hidden. Auto, White or Black orientation. Piece size 50–100%, margins 0–24 px, square radius 0–16 px. Optional border. Solid, Wood or Custom surface. |
+| Signals | Configure last move, legal targets and check independently. Selection and check take priority over last move. Hide engine arrows on selection. Mark targets with dots, captures with rings and check with text as well. |
+| Arrows | Classic, Minimal, Rounded, Neon, Dashed, Highlight, Off. Color, width, opacity, head size and outline. Separate styles for the first three MultiPV lines. |
+| Motion | Piece movement, capture fade, arrow appearance, check and rotation. Duration 0–500 ms, default 120 ms. Global animation disable overrides local values. |
+| Drawing | Right-click to highlight, right-drag for arrows. Support circles and squares. Shift, Ctrl and Alt change colors. Board-level `Esc` clears drawings. Keep annotations separate from engine hints. |
 
-Наборы фигур — [GazChess Classic](../native/assets/pieces), Staunton, Minimal, Pixel, Outline, Mono и Custom. Для поставляемых ресурсов зафиксировать происхождение и лицензию. Импорт SVG, PNG или ZIP с `pieces.toml` и двенадцатью изображениями. Имена состоят из цвета `w` или `b` и фигуры `k`, `q`, `r`, `b`, `n`, `p`. Проверять комплект, форматы и размеры до установки, исключать выход из каталога, скрипты и внешние ссылки. Показывать предварительный просмотр. При ошибке сохранять рабочий набор.
+Piece sets include [GazChess Classic](../native/assets/pieces), Staunton, Minimal, Pixel, Outline, Mono and Custom. Record provenance and licenses for bundled assets. Import SVG, PNG or ZIP with `pieces.toml` and twelve images. Combine color `w` or `b` with piece `k`, `q`, `r`, `b`, `n` or `p`. Validate completeness, formats and sizes before installation. Reject path traversal, scripts and external references. Preview first and retain the working set on errors.
 
-Поворот доски синхронно меняет фигуры, подписи, разметку и координаты ввода. При изменении палитры и набора фигур обновлять кэш и проверять [распознавание](VISION.md) в тренажёре. Если новый набор не распознан, предложить калибровку.
+Rotate pieces, labels, markings and input coordinates together. Refresh caches on palette or piece changes and check [recognition](VISION.md) in training. Offer calibration for unrecognized sets.
 
-## Приёмка по мере реализации
+## Acceptance checklist
 
-- [ ] На Windows проверить корону от 16 до 256 px на светлом и тёмном фоне. На обеих платформах проверить контраст логотипа и отсутствие задержки при обычном старте.
-- [ ] До включения Unlock Window Resizing края не растягиваются. После включения проверить минимальный размер, восстановление размеров двух компоновок, перенос на монитор с другим DPI и отключение монитора.
-- [ ] Проверить 100, 125 и 150 % DPI, обе ориентации, все шесть языков. Нет швов, обрезанных команд и скачков колонок при `e7 → e8=Q`, `−M12`, `100%`.
-- [ ] Переключить раскладку и тему во время захвата, закрыть настройки, перекрыть доску и остановить захват с клавиатуры. Не остаётся устаревших подсказок.
-- [ ] Переставить блоки, сохранить и открыть шаблон. В двух вкладках с разными партиями проверить историю, паузу и отсутствие чужих оценок.
-- [ ] Проверить импорт полного и неполного набора, режим без анимации, выбор мышью после поворота, очистку разметки и три линии MultiPV.
+- [ ] Check the Windows crown at 16–256 px on light and dark backgrounds. Verify logo contrast and fast startup on both platforms.
+- [ ] Confirm locked edges until Unlock Window Resizing is enabled. Check minimum size, restoration across two layouts, different DPI and monitor removal.
+- [ ] Test 100%, 125% and 150% scaling, both orientations and six languages. Check seams, clipping and column shifts with `e7 → e8=Q`, `−M12` and `100%`.
+- [ ] Switch layout and theme during capture, close settings, cover the board and stop by keyboard. Check stale hints disappear.
+- [ ] Rearrange blocks and reopen a saved template. Verify isolated history, pause and scores in two game tabs.
+- [ ] Test complete and incomplete imports, disabled animation, selection after rotation, clearing annotations and three MultiPV lines.

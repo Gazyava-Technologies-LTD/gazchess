@@ -1,55 +1,55 @@
-# Локализация GazChess
+# GazChess localization
 
-В v0.2.1 подписи интерфейса и сообщения об ошибках заданы непосредственно в Rust. С **v0.3.0 Foundation** приложение и [настройки](SETTINGS.md) используют общую систему переводов. В кандидате 1.0.0 проверены 1161 ключ и их параметры для каждого из шести языков.
+Version 0.2.1 hard-coded UI and error strings in Rust. Since **0.3.0 Foundation**, the application and [Settings](SETTINGS.md) have shared a translation system. The 1.0.0 candidate checked 1,161 keys and their parameters per language.
 
-## Обязательные языки
+## Required languages
 
-В сборке Foundation ключи существующего интерфейса лежат в [основных каталогах](../native/locales), настройки — в [settings](../native/locales/settings), сведения о программе — в [about](../native/locales/about). У каждого каталога свой комплект из шести TOML. Сборка и тесты CI проверяют их вместе. Поле пути, исходную диагностику TOML и коды ОС выводим как технические данные после локализованного сообщения.
+Foundation places existing messages in the [root catalogs](../native/locales), preferences in [settings](../native/locales/settings) and application information in [about](../native/locales/about). Each directory has six UTF-8 TOML files checked together at build time and in CI. Display paths, original TOML diagnostics and OS codes as technical details after a localized message.
 
-| Код | Название в меню | Выбор при первом запуске |
+| Code | Menu label | Automatic selection |
 | --- | --- | --- |
-| `ru` | Русский | Для русского языка системы |
-| `en` | English | Для английского и остальных неподдерживаемых языков |
-| `uk` | Українська | Для украинского |
-| `lv` | Latviešu | Для латышского |
-| `be` | Беларуская | Для белорусского |
-| `en-femboy` | English (Femboy) | Только вручную |
+| `en` | English | English and unsupported system languages |
+| `ru` | Русский | Russian |
+| `uk` | Українська | Ukrainian |
+| `lv` | Latviešu | Latvian |
+| `be` | Беларуская | Belarusian |
+| `en-femboy` | English (Femboy) | Manual selection only |
 
-В [settings.toml](SETTINGS.md) поле `general.language` по умолчанию равно `"auto"`. Для автовыбора привести код языка к нижнему регистру и отбросить суффиксы региона и кодировки. Например, `uk-UA` выбирает `uk`, а `lv_LV.UTF-8` выбирает `lv`. При явном выборе сохранить код без подмены системным языком. В списке языков всегда показывать их собственные названия.
+[settings.toml](SETTINGS.md) defaults to `general.language = "auto"`. For automatic selection, lowercase the language code and strip region and encoding suffixes. For example, `uk-UA` selects `uk` and `lv_LV.UTF-8` selects `lv`. Preserve explicit choices across system language changes. Always show native language names.
 
-## Контракт строк
+## Message contract
 
-В `native/locales/` и каждом тематическом подкаталоге лежат шесть файлов UTF-8, по одному `<код>.toml` на язык. [Сборщик](../native/crates/i18n/build.rs) объединяет их в шесть встроенных каталогов, доступных без сети. Пробные переводы можно проверять в [Developer](DEVELOPMENT.md#developer-mode). Справочный каталог — `en.toml`. Структура ключей совпадает во всех файлах. Пример фрагмента `ru.toml` приведён ниже.
+Each directory under `native/locales/`, including the root, has one `<code>.toml` per language. The [build script](../native/crates/i18n/build.rs) combines these into six offline catalogs. Test draft translations in [Developer mode](DEVELOPMENT.md#developer-mode). Match the key structure of `en.toml` in every language.
 
 ```toml
 [settings]
-title = "Настройки"
-search = "Поиск настроек"
-language = "Язык"
+title = "Settings"
+search = "Search settings"
+language = "Language"
 
 [capture]
-start = "Начать сессию"
-stop = "Остановить"
-board_lost = "Доска не видна. Повторить поиск?"
+start = "Generate Session"
+stop = "Stop"
+board_lost = "Board lost. Search again?"
 
 [engine]
-depth = "Глубина {depth}"
-unavailable = "Не удалось запустить {engine}"
+depth = "Depth {depth}"
+unavailable = "Could not start {engine}"
 ```
 
-- Компоненты GPUI получают сообщения по смысловым ключам и передают именованные параметры. Для текста с изменяемым порядком слов переводится вся фраза. Число и единицы согласуются по правилам выбранного языка.
-- На границе модулей передавать код события и данные. Это касается и ошибок из движка, захвата, распознавания и файловых операций. Пользователь получает локализованное описание и способ исправления. Исходный текст технической ошибки доступен в подробностях.
-- Переводить меню, заголовки, подсказки, доступные названия элементов, уведомления, статусы, мастера, справку, названия команд и сообщения встроенного редактора. Палитра ищет по локальному и английскому названию команды, показывает назначенные клавиши.
-- Сохранять имена собственные, пути, пользовательский текст, идентификаторы настроек и команд. FEN, PGN, координаты, обозначения мата, вывод UCI и числовые значения исключены из стилистических замен. Интерфейс может показывать локальный десятичный разделитель. В TOML сохраняется точка.
-- При смене языка сразу обновлять все открытые окна, включая тренажёр и текущие статусы. Сохранять фокус, введённый текст, позицию и активное состояние. На узких панелях предусмотреть короткие подписи и полные подсказки.
+- GPUI components use semantic keys and named arguments. Translate entire phrases so languages can reorder words. Use local grammar for numbers and units.
+- Pass event codes and data between modules, including engine, capture, recognition and file errors. Explain the problem and remedy in the selected language. Preserve raw diagnostics in details.
+- Cover menus, titles, tooltips, accessible names, notifications, statuses, wizards, help, commands and editor messages. Palette search accepts localized and English names and shows bindings.
+- Preserve proper names, paths, user content and identifiers. Keep FEN, PGN, coordinates, mate notation, UCI output and values exact. The UI can localize decimal separators. TOML uses a period.
+- Refresh every open window and current status on language changes, including the trainer. Preserve focus, input, position and activity. Use short labels and full tooltips in narrow panels.
 
 ### English (Femboy)
 
-Поддерживать самостоятельный каталог с игривым английским текстом. Для обычных действий подходят `Settings :3`, `Let's play~` и `Brain go brrr…`. Для удаления данных, согласия на захват, результатов анализа и ошибок приоритет имеют точность и однозначность. Кнопки подтверждения прямо называют действие. Автоматическая замена букв во всём интерфейсе испортит нотацию и названия файлов.
+Maintain a separate playful English catalog. Everyday actions can use `Settings :3`, `Let's play~` and `Brain go brrr…`. Keep deletion, capture consent, analysis results and errors precise. Confirmation buttons must name the action. Global letter substitutions would corrupt notation and filenames.
 
-## Приёмка и CI
+## Acceptance and CI
 
-1. Разобрать все шесть TOML и сравнить с `en.toml` полный набор ключей, типы, непустые значения и имена плейсхолдеров. Отсутствие файла, ключа или параметра, ошибка TOML и лишний ключ останавливают проверку. Для разных грамматических форм проверять параметры каждой фразы.
-2. Проверить автоматический выбор, явное переключение на каждый язык, сохранение выбора после перезапуска, работу без сети и недоступность автоматического выбора `en-femboy`. Если во время работы ключ всё же отсутствует, показать английскую строку и записать имя ключа в диагностику.
-3. Пройти на всех языках Widget, Compact, Wide, редактор FEN и окно настроек. Убедиться, что подписи, числа и сочетания не перекрываются, а шрифты отображают `і`, `ї`, `є`, `ґ`, `ў`, `ā`, `ģ`, `ķ`, `ļ`, `ņ`, `š` и `ž`. Расширять проверку на новые экраны по [плану релизов](ROADMAP.md).
-4. Сравнить скопированную FEN и результат разбора одной позиции до и после смены языка. Проверить, что ввод в текстовых полях и комбинации клавиш работают с латиницей и кириллицей.
+1. Parse all six files and compare keys, types, nonempty values and named placeholders against English. Check every grammatical form. Missing files, missing or extra keys, missing arguments and TOML errors fail the check.
+2. Test automatic selection, explicit switches, persistence and offline use. Never select `en-femboy` automatically. If a runtime key is missing, display English and log the key.
+3. Check Widget, Compact, Wide, the FEN editor and Settings in every language. Labels, numbers and shortcuts must fit. Verify glyphs for `і ї є ґ ў ā ģ ķ ļ ņ š ž`. Expand coverage with the [roadmap](ROADMAP.md).
+4. Compare copied FEN and analysis of the same position before and after switching languages. Test Latin and Cyrillic text input and shortcuts.

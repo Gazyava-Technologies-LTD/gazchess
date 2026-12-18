@@ -1,67 +1,71 @@
 # Capture & Vision
 
-## Исходное поведение v0.2.1
+## Baseline in v0.2.1
 
-По умолчанию открывается виджет с **Generate Session**. До команды пользователя приложение не читает экран. Клавиша G или кнопка запускает и останавливает сессию. R повторяет поиск. Можно выделить рамкой только 64 поля без подписей. После остановки последняя подтверждённая позиция доступна для ручного разбора. Сохранить этот путь во всех версиях.
+The widget opens with **Generate Session**. Screen reading starts only on request. Press G or click the button to toggle a session, R to search again. You can draw a rectangle around just the 64 squares, excluding labels. After stopping, the last confirmed position remains available for manual analysis. Preserve this workflow across versions.
 
-[Захват](../native/src/capture.rs) выбирает монитор виджета. В Windows используется [Windows Graphics Capture](../native/src/frames.rs), в Linux — [X11](../native/src/unix_frames.rs). В Wayland захват отключён. Автопоиск исключает виджет из кадра и определяет область доски. Дальше распознавание обрабатывает эту область, ждёт два стабильных кадра и пропускает неизменившиеся позиции. Паузы между итерациями поиска и отслеживания составляют 60 и 130 мс соответственно.
+[Capture](../native/src/capture.rs) selects the widget's monitor and uses [Windows Graphics Capture](../native/src/frames.rs) or [X11](../native/src/unix_frames.rs). Capture is disabled on Wayland. Automatic detection masks the widget and locates the board. Recognition then processes that region, waits for two stable frames and skips unchanged positions. Search and tracking pause for 60 and 130 ms between iterations respectively.
 
-[Распознаватель](../native/crates/vision/src/lib.rs) сочетает шаблоны, калибровку и Fenshot. Сейчас [модель](../native/crates/vision/src/network.rs) встроена в программу, ONNX Runtime поставляется рядом с исполняемым файлом. [Синхронизация](../native/crates/game/src/session.rs) проверяет шахматные правила. По изображению нельзя гарантированно установить очередь хода, права на рокировку, взятие на проходе и счётчики.
+[Recognition](../native/crates/vision/src/lib.rs) combines templates, calibration and Fenshot. The [model](../native/crates/vision/src/network.rs) is embedded and ONNX Runtime ships alongside the executable. [Synchronization](../native/crates/game/src/session.rs) checks legal moves. Pixels alone cannot reliably establish the side to move, castling rights, en passant target or move counters.
 
-## Реализация в ветке v0.6.0
+## Implementation on the v0.6.0 branch
 
-- Выбор источника, повторное открытие рамки и проверка показаний находятся в [vision.rs](../native/src/vision.rs) и [панели захвата](../native/src/vision/panel.rs). До явной команды предпросмотра, разового чтения или сеанса пиксели не запрашиваются. В настройках сохраняются параметры, идентификатор дисплея и по согласию геометрия области. Идентификатор выбранного окна живёт до закрытия приложения. Индивидуальный захват окна требует поддержки WGC или XComposite. В Wayland остаются ручной режим и импорт файлов.
-- Во время подтверждения вместо подсказки отображается просьба сверить позицию. Подтверждение после разрыва начинает отдельный фрагмент, если нельзя доказать переход за один ход. Изображение само по себе не даёт точных прав на рокировку. Если распознаватель не смог прочитать фигуры на найденной доске, в разовом режиме явно помечается исходная позиция виджета для ручного исправления.
-- Профили хранятся в `vision-profiles` в папке данных. Имя можно вставить из буфера перед сохранением. Файл содержит маски фигур, основные цвета, название и параметры совместимости. При смене темы или фигур можно выбрать автоматический режим и заново провести контроль. Диагностика показывает уверенность по клеткам только для Fenshot. Результаты замеров лежат в `benchmarks/vision-*.json`.
-- [Видео](../native/src/recording.rs) обрабатывается локально с частотой до пяти кадров в секунду. Встроенный декодер читает MJPEG AVI с одним контейнером RIFF. Для других кодеков пользователь сам выбирает доверенный исполняемый файл FFmpeg. При нескольких досках можно выделить половину кадра. Подтверждённая линия экспортируется в PGN. Несохранённая запись не переносится между запусками.
-- Кнопка режима презентации приостанавливает анализ, останавливает сеанс и сворачивает окна. Показ уведомлений относится к этапу Experience.
+- [Vision](../native/src/vision.rs) and the [capture panel](../native/src/vision/panel.rs) handle source selection, region adjustment and verification. Only preview, a single read or a session requests pixels. Settings retain options, display ID and, with consent, region geometry. Window IDs expire on exit. Individual window capture requires WGC or XComposite. Wayland supports manual analysis and file import.
+- A verification prompt replaces hints during confirmation. After a gap, confirmation starts a separate fragment unless a single legal move explains the transition. Verify castling rights separately. If a single read detects a board but cannot identify its pieces, the widget explicitly labels its starting position for manual correction.
+- Profiles in `vision-profiles` under the data directory contain piece masks, key colors, names and compatibility settings. Paste a name before saving. After changing themes or pieces, select automatic mode and repeat verification. Only Fenshot provides per-square confidence. Measurements live in `benchmarks/vision-*.json`.
+- [Video](../native/src/recording.rs) runs locally at up to five frames per second. The built-in decoder reads single-RIFF MJPEG AVI. For other codecs, select a trusted FFmpeg executable. Select half the frame to isolate one of two boards. Export the confirmed line as PGN. Unsaved recordings expire on exit.
+- Presentation mode pauses analysis, stops the session and minimizes windows. Notification handling belongs to Experience.
 
-## Требования v0.6.0
+## v0.6.0 requirements
 
-**GazChess Vision** объединяет модель и совместимый ONNX Runtime в версионированный [компонент](ENGINE-MANAGER.md). В Standard и Portable он уже установлен. Если пользователь удалил компонент или файлы повреждены, до начала захвата предложить установку с размером загрузки, прогрессом, повтором, отменой и вариантом из локального архива. Ручной разбор FEN остаётся доступен. После исправления сбросить сохранённую ошибку, повторить самопроверку и явно сообщить, если требуется перезапуск.
+**GazChess Vision** bundles the model and compatible ONNX Runtime as a versioned [component](ENGINE-MANAGER.md), preinstalled in Standard and Portable. For missing or damaged files, offer installation before capture with download size, progress, retry, cancellation and a local archive option. Keep manual FEN analysis available. After repair, clear cached errors, rerun self-tests and indicate any required restart.
 
-### Источники
+### Sources
 
-| Источник | Поведение |
+| Source | Behavior |
 |---|---|
-| Монитор | Автовыбор по окну виджета либо явный номер дисплея. В выборе видны разрешение и предпросмотр по запросу. Можно разместить виджет на другом экране. |
-| Область | Выделить сетку вручную. По согласию сохранить координаты, монитор и масштаб. При изменении геометрии проверить рамку заново. |
-| Окно | Выбрать одно доступное окно. Если оно закрыто или источник недоступен, остановить чтение и предложить выбор. |
-| Изображение | Разовая загрузка файла или вставка из буфера с предпросмотром распознанной позиции. |
-| Запись партии | Локальный разбор видео с прогрессом, отменой, просмотром спорных переходов и экспортом подтверждённой линии в [PGN](LIBRARY.md). |
+| Monitor | Follow the widget or select a display by number. Show resolution and optional preview. Allow the widget on another screen. |
+| Region | Outline the grid manually. With consent, remember coordinates, monitor and scale. Recheck after geometry changes. |
+| Window | Select one available window. Stop and offer reselection if it closes or becomes unavailable. |
+| Image | Load a file or paste once and preview the recognized position. |
+| Recording | Process locally with progress, cancellation, disputed transition review and [PGN](LIBRARY.md) export of confirmed moves. |
 
-Не расширять источник до всего экрана без явного выбора. При отсутствии поддержки дать понятную причину и доступные альтернативы. Если видны несколько досок, предложить уточнить область. Все варианты работают для разбора и локальной тренировки. Приложение не посылает ходы в другие окна.
+Never expand to full-screen capture without explicit selection. Explain unsupported sources and alternatives. Ask for a narrower region when multiple boards appear. All sources support analysis and local practice. GazChess never sends moves to other windows.
 
-### Доверие к позиции
+### Position verification
 
-| Режим | Подтверждение |
+| Mode | Confirmation |
 |---|---|
-| Strict | Запрашивать решение пользователя по каждому спорному чтению. |
-| Balanced, по умолчанию | Повторно проверить сомнительные клетки и допустимость перехода. Если сомнение остаётся, показать его пользователю. |
-| Manual | Показывать предварительный результат и принимать его после явного подтверждения. |
+| Strict | Ask about every ambiguous read. |
+| Balanced (default) | Recheck uncertain squares and transition legality. Ask if uncertainty remains. |
+| Manual | Preview and accept only after explicit confirmation. |
 
-Подсветить спорные клетки, разрешить исправить фигуру, ориентацию и очередь хода. Предложить FEN для точного начального состояния. На переходах проверять всю доску. При пропуске ходов нельзя дописывать неподтверждённую историю. В видео помечать разрывы с привязкой ко времени и предлагать поправку либо новый фрагмент.
+Highlight uncertain squares. Allow corrections to pieces, orientation and side to move. Offer FEN for an exact start. Check the entire board on transitions. Never invent missing moves. Timestamp video gaps and offer correction or a new fragment.
 
-При потере, перекрытии или перемещении доски убрать устаревшие подсказки, приостановить анализ и показать причину. Доступны ожидание восстановления, R, новая рамка и остановка. После восстановления сверить позицию с последней подтверждённой. При ошибке источника предложить его повторный запуск. Остановка прерывает обработку и отбрасывает запоздалые результаты.
+If the board disappears, moves or becomes obscured, clear stale hints, pause analysis and explain why. Allow waiting, R, redrawing or stopping. Compare recovered positions with the last confirmed one. Offer to restart failed sources. Stop processing and discard late results on cancellation.
 
-### Калибровка и диагностика
+### Calibration and diagnostics
 
-1. Выбрать доску и указать известную позицию, например начальную или загруженную из FEN.
-2. Подтвердить ориентацию и сверить распознанные фигуры с разметкой.
-3. Проверить результат на контрольной позиции. Показать ошибки по полям, предложить исправление.
-4. Сохранить локальный профиль под именем. Разрешить переключение, повторную калибровку и удаление. Хранить только необходимые признаки доски и фигур. Изменение [темы или набора фигур](THEMES.md) требует перепроверки совместимости.
+1. Select the board and supply a known position, such as the initial setup or a FEN.
+2. Confirm orientation and compare detected pieces with the reference.
+3. Test another known position. Show errors by square and offer corrections.
+4. Save a named local profile. Allow switching, recalibration and deletion. Retain only necessary board and piece features. Recheck compatibility after changing [themes or pieces](THEMES.md).
 
-В Advanced доступны частота обработки, параметры распознавания и **Vision Diagnostics**. Показать источник, backend, размер области, границы, сетку, статус, время и уверенность по клеткам, если её сообщает модель. Информация о состоянии захвата и остановка доступны и без диагностики.
+Advanced exposes processing frequency, recognition options and **Vision Diagnostics**. Show source, backend, region size, boundaries, grid, status, timing and per-square confidence when available. Keep status and stop controls accessible outside diagnostics.
 
 ### Vision Benchmark
 
-Запускать отдельно от [теста движков](ENGINE-MANAGER.md) на локальном размеченном наборе разных тем, ориентаций, масштабов и перекрытий. Для воспроизводимости указывать версию набора, число примеров и режим. Показывать время поиска и чтения по отдельности, точность по клеткам и целым позициям, пропуски и ложные срабатывания на кадрах без доски, загрузку CPU и пиковую память. Число правильно прочитанных позиций делить на число всех кадров с доской, включая пропущенные. Уверенность модели сама по себе не измеряет точность.
+Run separately from the [engine benchmark](ENGINE-MANAGER.md) on a labeled local dataset covering themes, orientations, scales and occlusion. Record dataset version, sample count and mode. Report detection and reading time separately, square and whole-position accuracy, misses, false positives on board-free frames, CPU use and peak memory. Divide correct positions by all frames containing boards, including misses. Confidence alone cannot measure accuracy.
 
-Сохранять локально историю результатов и настройки, предлагать подходящую частоту обработки и профиль нагрузки. Ручной выбор имеет приоритет. Набор для CI должен работать на чистой машине без частных скриншотов из `.smoke/`.
+Save history and settings locally. Recommend frequency and workload profile while respecting manual overrides. CI must run on a clean machine without private screenshots from `.smoke/`.
 
-### Приватность и приёмка
+### Privacy and acceptance
 
-- Все вычисления локальные, без отправки и автоматической записи кадров. Сохранение партии отдельно от сохранения области. Оба действия требуют выбора пользователя. Диагностика не включает снимки в автоматические отчёты.
-- Режим презентации приостанавливает анализ и захват, убирает уведомления и сворачивает окна. Возобновление захвата только вручную. См. [настройки приватности](SETTINGS.md).
-- Проверить на Windows и Linux X11 старт без сети, автопоиск, рамку, смену монитора, ориентации, перекрытие, восстановление и остановку. Отдельно проверить отказ в доступе, закрытие окна, отсутствие компонента и запуск ручного разбора под Wayland.
-- Прогнать импорт картинки, запись с пропущенным ходом, ошибочный FEN и профиль нестандартной темы. Сравнить экспорт подтверждённых ходов с эталоном. После отмены теста или видео освобождаются файлы и рабочие потоки.
+- Process locally without uploading or automatically saving frames. Saving games and remembering regions require separate choices. Exclude screenshots from automatic diagnostics.
+- Presentation mode should pause analysis and capture, suppress notifications and minimize windows. Resume capture manually. See [privacy settings](SETTINGS.md).
+- On Windows and Linux X11, test offline startup, automatic detection, regions, display and orientation changes, occlusion, recovery and stopping. Check denied access, closed windows, missing components and manual analysis on Wayland.
+- Test image import, a recording with a missed move, invalid FEN and a custom theme profile. Compare exported confirmed moves with a reference. Release files and workers after canceling video or benchmarks.
+
+### Window exclusion after v1.0.0
+
+The `feature/capture-privacy` branch adds **Settings → Widget → Exclude GazChess from screen capture**. This option defaults to off. Windows can exclude GazChess windows from supported capture APIs. Check your recording preview before sharing. Other capture methods may still show the windows. X11 has no universal exclusion mechanism. Share just the intended window or use presentation mode. Masking the widget in GazChess's own board recognition is independent of third-party screen sharing.

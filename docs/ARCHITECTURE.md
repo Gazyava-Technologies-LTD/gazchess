@@ -1,85 +1,85 @@
-# Архитектура GazChess
+# GazChess architecture
 
-Текущее приложение — Cargo workspace на Rust 2024 и GPUI. [Манифест](../native/Cargo.toml) и [точка входа](../native/src/main.rs) определяют фактический состав. Этот документ задаёт направление развития и порядок выделения модулей.
+GazChess is a Rust 2024 Cargo workspace with GPUI. The [manifest](../native/Cargo.toml) and [entry point](../native/src/main.rs) define the current implementation. This document also describes how to separate modules as the application grows.
 
-## Рабочий путь v0.2.1
+## Core workflow · v0.2.1
 
 ```text
-Windows Graphics Capture / X11 → capture → vision → событие позиции
-Ручной ход, FEN или событие позиции → Workbench → game → проверенная позиция
-Проверенная позиция → engine ↔ Stockfish по UCI
-Актуальная оценка → Workbench → интерфейс GPUI
+Windows Graphics Capture / X11 → capture → vision → position event
+Manual move, FEN or position event → Workbench → game → validated position
+Validated position → engine ↔ Stockfish over UCI
+Current evaluation → Workbench → GPUI
 ```
 
-[Окно](../native/src/ui.rs) получает действия через `Command`. [Worker захвата](../native/src/capture.rs) читает кадр, находит область, пропускает неизменившиеся наблюдения и передаёт распознанную доску. [Правила сессии](../native/crates/game/src/session.rs) восстанавливают позицию. [Движок](../native/crates/engine/src/uci.rs) работает отдельным процессом. Отдельное окно тренажёра уже даёт сквозную проверку на реальном изображении.
+The [window](../native/src/ui.rs) receives actions through `Command`. The [capture worker](../native/src/capture.rs) reads frames, locates the board, skips unchanged observations and sends recognized positions. [Session rules](../native/crates/game/src/session.rs) reconstruct the position. The [engine](../native/crates/engine/src/uci.rs) runs in a separate process. The trainer window provides a real image for end-to-end testing.
 
 ## Foundation · 0.3.0
 
-[gazchess-settings](../native/crates/settings/src/lib.rs) читает профиль перед запуском GPUI. Дальше отдельный поток следит за файлами, проверяет импорт и записывает снимки настроек и геометрию. [Мост GPUI](../native/src/preferences.rs) обновляет общий снимок после валидации. Окно виджета и тренажёр подписаны на него. Они сохраняют собственную игру и состояние сессии. [Панель](../native/src/settings.rs) владеет поиском, записью клавиш и подтверждениями. При переходе из [About](../native/src/about.rs) освобождается подписка на результат загрузки участников.
+[gazchess-settings](../native/crates/settings/src/lib.rs) reads the profile before GPUI starts. A worker then watches files, validates imports and writes preference snapshots and geometry. The [GPUI bridge](../native/src/preferences.rs) publishes a validated snapshot to the widget and trainer. Each keeps its own game and session state. The [Settings panel](../native/src/settings.rs) owns search, shortcut recording and confirmations. Leaving [About](../native/src/about.rs) releases the contributor request subscription.
 
-[gazchess-i18n](../native/crates/i18n/build.rs) при сборке проверяет имена и подстановки сообщений в шести локалях, включая каталоги `settings` и `about`. Адаптер старых сообщений движка и захвата выбирает перевод при отрисовке. Числа и шахматная нотация хранятся независимо от перевода.
+[gazchess-i18n](../native/crates/i18n/build.rs) checks keys and placeholders in all six locales at build time, including `settings` and `about`. A compatibility adapter translates older engine and capture messages at render time. Numbers and chess notation remain independent of localization.
 
 ## Aesthetics · 0.4.0
 
-[Палитра](../native/crates/palette/src/lib.rs) исполняет чистые преобразования цвета, валидирует файлы и строит темы. [ThemeStore](../native/src/theme_store.rs) следит за каталогом тем. [Art](../native/src/art.rs) в фоне загружает изображения и пользовательские фигуры. Окончательный выбор хранится в профиле. Доска включает в ключ кэша палитру, стиль, фигуры, текстуру, разметку, ориентацию и размер в физических пикселях. Встроенные [контуры фигур](../native/assets/pieces/glyphs.rs) общие для отрисовки и шаблонов Vision.
+[Palette](../native/crates/palette/src/lib.rs) converts colors, validates files and builds themes. [ThemeStore](../native/src/theme_store.rs) watches the theme directory. [Art](../native/src/art.rs) loads images and custom pieces in the background. The profile stores the final selection. The board cache key includes palette, style, pieces, texture, annotations, orientation and physical pixel dimensions. Rendering and Vision share the [built-in piece outlines](../native/assets/pieces/glyphs.rs).
 
 ## Powerhouse · 0.5.0
 
-[gazchess-engine](../native/crates/engine/src/lib.rs) владеет процессами и разбирает протокол. [gazchess-components](../native/crates/components/src/lib.rs) проверяет манифест, контрольные суммы и установку с атомарным переключением версии. [Контроллер](../native/src/power.rs) связывает разрешения локального профиля с клиентом, очередью установки и [архивом замеров](../native/src/power/reports.rs). Ни один путь из истории замеров не используется для запуска. Конфигурация проверяется независимо от доверия к файлам.
+[gazchess-engine](../native/crates/engine/src/lib.rs) manages subprocesses and the protocol. [gazchess-components](../native/crates/components/src/lib.rs) checks manifests and digests, installs files and switches versions atomically. The [controller](../native/src/power.rs) connects local approval to the client, installation queue and [benchmark archive](../native/src/power/reports.rs). Historical paths never authorize execution. Validate configuration separately from file trust.
 
 ## Studio · 0.9.0
 
-[PGN](../native/crates/pgn/src/lib.rs) хранит дерево с упорядоченными детьми, а [Library](../native/crates/library/src/lib.rs) отвечает за SQLite, снимок импорта, проверку исходной версии документа при записи и привязку отчётов. Диск принадлежит одному фоновому потоку профиля. В [мосте GPUI](../native/src/library/bridge.rs) запросы связываются с вкладкой по её идентификатору и номеру правки. Сохранение старой ревизии обновляет идентификатор записи, но оставляет отметку о более свежей несохранённой правке. [Game Review](../native/src/review.rs) использует отдельный экземпляр движка и сохраняет исходные данные без переведённого текста. [Методика](REVIEW.md) версионируется отдельно.
+[PGN](../native/crates/pgn/src/lib.rs) stores a tree with ordered children. [Library](../native/crates/library/src/lib.rs) owns SQLite, import snapshots, document revision checks on save and report associations. One profile worker handles disk access. The [GPUI bridge](../native/src/library/bridge.rs) associates requests with a tab ID and edit number. Saving an older revision updates the record ID while preserving the newer unsaved edit marker. [Game Review](../native/src/review.rs) uses a separate engine and stores raw results independently of display language. The [method](REVIEW.md) has its own version.
 
 ## Experience · 0.10.0
 
-- `guide` хранит один экземпляр мастера, тура или истории версий. Маркер запуска отделён от переносимых предпочтений и состояния партии.
-- `config_editor` ведёт два исходных документа и применяет только проверенный предпросмотр. За запись и обнаружение конфликта на диске отвечает `gazchess-settings`.
-- `tray` связывает GPUI с системным значком Windows и диспетчером XEmbed. `alerts` выбирает единственный способ доставки и закрывает внешнее окно при переходе в полноэкранный режим. `audio` синтезирует короткие сигналы для WinMM и PulseAudio.
-- `updates` разделяет получение списка выпусков, загрузку, проверку и применение. Отложенный план вступает в силу после завершения приложения. [Модель доверия и ограничения](UPDATES.md).
-- `developer` собирает метрики только при открытой панели. Консоль строится из типизированных полей анализа. Предпросмотр перевода ограничивает словарь и проверяет параметры до применения.
+- `guide` maintains one instance of setup, tour or release history. Its startup marker is separate from portable preferences and game state.
+- `config_editor` manages two source documents and applies only validated previews. `gazchess-settings` writes to disk and detects conflicts.
+- `tray` connects GPUI to the Windows notification area and XEmbed. `alerts` chooses one delivery route and dismisses external popups when a foreground app enters fullscreen. `audio` synthesizes short WinMM and PulseAudio signals.
+- `updates` separates release discovery, download, verification and installation. Deferred changes take effect after exit. See [trust and limitations](UPDATES.md).
+- `developer` collects metrics only while open. Its console uses typed analysis fields. Translation previews constrain keys and validate parameters before use.
 
-## Направление зависимостей
+## Dependency direction
 
-| Граница | Обязанность | Когда выделять |
+| Boundary | Responsibility | Extraction point |
 | --- | --- | --- |
-| `native/src` | Запуск, GPUI-окна, диспетчер команд, координация сервисов и жизненного цикла | Уже существует |
-| `game` | Легальность, позиция, история ходов, FEN, восстановление сессии | Существует. Выделить бота и тренировки по мере роста |
-| `engine` | Процесс UCI, возможности конкретного движка, отмена и ответы | Существует. Каталог и замеры в Powerhouse |
-| `vision` | Кадр и шаблоны, модель, оценка уверенности и калибровка | Существует. Выделить загрузку ресурсов при переходе к Components |
-| `settings` | Пути, формат, миграции, валидация, снимок параметров, сохранение и наблюдение за файлами | Foundation |
-| `i18n` | Ресурсы шести языков, форматирование сообщений, выбор языка | Foundation |
-| `ui` и `theme` | Общие элементы GPUI, размеры и состояния, разрешённая палитра и предпросмотр | Первые переиспользуемые элементы Settings, затем Aesthetics |
-| `components` | Каталог, загрузка, проверка, установка, версия, удаление и откат | Powerhouse |
-| `capture` | Монитор, окно, область, файл или видео, потоки кадров, отмена | Vision. Сохранить изоляцию платформенных реализаций |
-| `analysis` | Оценки по полуходам, варианты, сравнение, график, отчёт, привязка к параметрам анализа | По мере появления PGN и графика |
-| `training` | Игроки, часы, задачи, Coach, соперники и сценарии тренировки | Academy |
-| `library` | Обмен PGN и SQLite, варианты, метаданные, коллекции и поиск | Начать с PGN до Studio |
-| `audio` и `updater` | Звуки событий и отдельный клиент обновлений приложения | Experience |
+| `native/src` | Startup, GPUI windows, commands, services and lifecycle | Existing application |
+| `game` | Legal moves, position, history, FEN and session recovery | Existing core. Separate bot and training as they grow |
+| `engine` | UCI process, capabilities, cancellation and replies | Existing core. Catalog and benchmarks in Powerhouse |
+| `vision` | Frames, templates, model, confidence and calibration | Existing core. Separate resource loading for Components |
+| `settings` | Paths, schema, migration, validation, snapshots, persistence and watching | Foundation |
+| `i18n` | Six catalogs, formatting and language selection | Foundation |
+| `ui`, `theme` | Shared components, sizes, states, resolved palette and previews | Reusable Settings controls, then Aesthetics |
+| `components` | Catalog, download, verification, installation, versions, removal and rollback | Powerhouse |
+| `capture` | Monitor, window, region, image or video, frame streams and cancellation | Vision, with platform isolation |
+| `analysis` | Per-ply evaluations, variations, comparisons, charts, reports and parameters | PGN and chart work |
+| `training` | Players, clocks, puzzles, coaching, opponents and training flows | Academy |
+| `library` | PGN and SQLite exchange, variations, metadata, collections and search | Start with PGN before Studio |
+| `audio`, `updater` | Event sounds and a separate application update client | Experience |
 
-Выделять крейт, когда есть реализованный контракт, потребитель и тесты. До этого допустим модуль. Правила игры, перевод, чтение настроек и анализ не зависят от GPUI. Сервисы передают данные, коды событий и ошибки, отображение остаётся на уровне приложения. Приложение связывает конкретные реализации без циклических зависимостей. Разделение на крейты не требует динамической загрузки кода.
+Extract a crate when it has a working contract, a caller and tests. Until then a module suffices. Chess rules, localization, settings parsing and analysis stay independent of GPUI. Services return data, events and errors. The application handles presentation and wires implementations without circular dependencies. Crates need no dynamic code loading.
 
-## Первый срез · Settings
+## First implementation · Settings
 
-1. При старте определить обычный или переносимый режим и выставить [корни хранения](SETTINGS.md#хранение). Прочитать и проверить TOML до создания окна. Если файл недоступен, показать рабочий виджет с безопасными значениями и локализованным объяснением.
-2. У приложения один источник действующих предпочтений. Виджет, тренажёр и окно Settings читают один снимок. Настройки открываются через команду и единственный живой дескриптор окна. Закрытие Settings освобождает его и не завершает виджет.
-3. Изменение из интерфейса и внешнее редактирование проходят одинаковую проверку. После принятия публикуется разница с предыдущим снимком. Писать файл только при изменениях из приложения. Избегать гонки, когда устаревшая запись затрёт правку внешнего редактора.
-4. Изменение языка обновляет подписи и статусы. Изменение темы инвалидирует изображения всех досок. Время анализа обновляет активный запрос, если он ещё актуален. Смена языка или цвета не перезапускает движок и не сбрасывает ход.
-5. Хранить отдельно предпочтения пользователя, геометрию окна и состояние текущей партии. Кадры, запущенный захват, процессы и открытые меню в `settings.toml` не попадают. Сборка без сети должна сохранять рабочий основной путь.
-6. Вынести общие идентификаторы действий из подписей. Кнопка, пункт меню, клавиша и будущая палитра команд используют одну проверку доступности. Поле редактирования имеет приоритет над игровыми командами.
+1. Resolve Standard or Portable [storage roots](SETTINGS.md#storage) at startup. Validate TOML before opening a window. On failure, keep the widget usable with safe defaults and a localized explanation.
+2. Share one active snapshot across Widget, trainer and Settings. A command opens one live Settings handle. Closing Settings releases that handle and leaves the widget running.
+3. Validate UI and external edits identically. Publish the difference from the previous snapshot. Write only app changes and guard against overwriting newer external edits.
+4. Language changes refresh labels and statuses. Theme changes invalidate every board image. Time changes update the current search if still relevant. Language and color changes preserve the engine and move.
+5. Keep preferences, geometry and game state separate. Exclude frames, active capture, processes and menus from `settings.toml`. Preserve the core workflow offline.
+6. Separate action IDs from labels. Buttons, menu items, shortcuts and palette commands share availability checks. Text input takes priority over game commands.
 
-## Асинхронность и данные
+## Asynchronous work and data
 
-- Файловые операции, запросы участников GitHub, бенчмарки и обработка кадров выполняются вне отрисовки. Закрытое окно не получает запоздалый результат. Не запускать повторные сетевые запросы из `render`.
-- Сопоставлять ответ с поколением запроса, позицией, движком и позднее вкладкой. При замене источника остановить старый поток. При потере позиции снять подсказку. Ограничить очередь кадров, чтобы пропускать устаревшие состояния.
-- Разделять длительный разбор партии и интерактивный запрос. Анализ неактивных вкладок по умолчанию ставится на паузу. При выходе завершать дочерние процессы и потоки.
-- Граница данных партии — позиция, легальные ходы и дерево вариантов. Оценки содержат идентификатор позиции, источник и параметры. После редактирования позиции недействительные оценки не показывать.
-- Доступ к сети нужен для выбранных сетевых функций. Открытие About может запрашивать публичный список участников. На сервер не отправляются кадры, ходы, результаты тестов оборудования или конфигурация.
+- Keep file operations, contributor requests, benchmarks and frame processing outside rendering. Discard results for closed windows. Never start repeated network requests in `render`.
+- Match replies to the request generation, position, engine and tab. Stop old streams on source changes. Clear hints on position loss. Bound the frame queue and discard stale frames.
+- Separate game review from interactive search. Pause inactive tabs by default. Stop worker threads and child processes on exit.
+- Game data consists of positions, legal moves and a variation tree. Associate scores with position ID, source and parameters. Hide invalidated evaluations after edits.
+- Only selected online features require a connection. About can request public contributors. Never upload frames, moves, benchmark results or configuration.
 
-## Платформы и поставка
+## Platforms and distribution
 
-Платформенные различия изолировать за общими операциями окна, путей и захвата. Доступность определять по возможностям системы. Если эффект недоступен, сохранить читаемый непрозрачный интерфейс. Не выдавать неподдерживаемый захват за работающий.
+Isolate OS differences behind common window, path and capture operations. Detect capabilities. Keep an opaque, readable fallback when effects are unavailable and report unsupported capture accurately.
 
-Пользовательские темы и звуки — данные. UCI-движки — отдельные исполняемые файлы с явно выбранным пользователем источником. Stockfish и Vision доступны сразу в стандартной комплектации. Для отдельной установки Vision учитывать время жизни ONNX Runtime. После неудачной загрузки библиотеки нужна возможность повторить инициализацию или понятный запрос перезапуска.
+Treat user themes and sounds as data. UCI engines are separate programs from explicitly selected sources. Standard includes Stockfish and Vision. Account for ONNX Runtime lifetime when installing Vision separately. A failed library load must allow another initialization attempt or explain why a restart is necessary.
 
-Контракты поставки, проверок и профилирования описаны в [DEVELOPMENT.md](DEVELOPMENT.md) и [RELEASE-DOWNLOADS.md](RELEASE-DOWNLOADS.md).
+See [development and profiling](DEVELOPMENT.md) and the [release contract](RELEASE-DOWNLOADS.md).
