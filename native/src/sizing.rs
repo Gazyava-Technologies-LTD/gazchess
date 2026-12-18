@@ -3,10 +3,24 @@
 use crate::{Layout, Workbench, platform, preferences, theme::scaled};
 use gazchess_settings::{Preferences, WindowLayout};
 use gpui::{prelude::*, *};
+#[cfg(unix)]
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
+
+pub(crate) fn display_work_area(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    #[cfg(unix)]
+    if let Some(work) = x11::xid(window).and_then(|id| x11::work_bounds(id, window.scale_factor()))
+    {
+        return Some(work);
+    }
+    window
+        .display(cx)
+        .or_else(|| cx.primary_display())
+        .map(|d| d.visible_bounds())
+}
 
 const LAYOUTS: [(Layout, WindowLayout); 7] = [
     (Layout::Widget, WindowLayout::Widget),
@@ -160,6 +174,24 @@ pub(crate) struct Frame {
     // outgoing layout's dimensions into the incoming layout during the switch.
     pending: Option<(Size<Pixels>, Instant)>,
     settle: Instant,
+    #[cfg(unix)]
+    geometry_generation: u64,
+    #[cfg(unix)]
+    query: Option<Receiver<Option<x11::Geometry>>>,
+}
+
+#[cfg(any(unix, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GeometryStamp<W> {
+    window: W,
+    generation: u64,
+}
+
+#[cfg(any(unix, test))]
+impl<W: PartialEq> GeometryStamp<W> {
+    fn is_current(&self, window: W, generation: u64) -> bool {
+        self.window == window && self.generation == generation
+    }
 }
 
 impl Frame {
@@ -183,6 +215,10 @@ impl Frame {
             work: window.display(cx).map(|d| d.visible_bounds().size),
             pending: None,
             settle: Instant::now(),
+            #[cfg(unix)]
+            geometry_generation: 0,
+            #[cfg(unix)]
+            query: None,
         };
         frame.apply(window, window.viewport_size());
         #[cfg(windows)]
@@ -205,6 +241,10 @@ impl Frame {
     }
 
     fn apply(&mut self, w: &mut Window, wanted: Size<Pixels>) {
+        #[cfg(unix)]
+        {
+            self.geometry_generation += 1;
+        }
         let min = self.policy.minimum(self.layout);
         let work = if self.layout == Layout::Trainer && !self.academy {
             None
@@ -244,6 +284,10 @@ impl Frame {
     }
 
     fn changed(&mut self, w: &Window, cx: &mut App) {
+        #[cfg(unix)]
+        {
+            self.geometry_generation += 1;
+        }
         if !preferences::installed(cx)
             || !w.visibility().is_visible()
             || w.is_maximized()
@@ -292,6 +336,10 @@ impl Frame {
             || w.is_fullscreen()
             || w.is_maximized()
         {
+            #[cfg(unix)]
+            {
+                self.geometry_generation += 1;
+            }
             return;
         }
         let next = Policy::new(preferences::current(cx));
@@ -321,17 +369,196 @@ impl Frame {
             }
             self.pending = None;
         }
-        if now < self.settle {
+        #[cfg(unix)]
+        let work = self.poll_geometry(w, cx, now);
+        #[cfg(windows)]
+        let work = {
+            if now < self.settle {
+                return;
+            }
+            self.settle = now + Duration::from_secs(2);
+            platform::settle(w, self.policy.snap)
+        };
+        if work.is_none() {
             return;
         }
-        self.settle = now + Duration::from_secs(2);
-        let work = platform::settle(w, self.policy.snap);
-        if work.is_some() && self.layout != Layout::Trainer && self.policy.remember_position {
+        if self.layout != Layout::Trainer && self.policy.remember_position {
             preferences::save_position(w, cx);
         }
-        if work.is_some() && self.work != work {
+        if self.work != work {
             self.work = work;
             self.apply(w, w.viewport_size());
+        }
+    }
+
+    #[cfg(unix)]
+    fn poll_geometry(&mut self, w: &Window, cx: &mut App, now: Instant) -> Option<Size<Pixels>> {
+        let window = w.window_handle().window_id();
+        if let Some(query) = &self.query {
+            let result = match query.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Disconnected) => None,
+                Err(TryRecvError::Empty) => return None,
+            };
+            self.query = None;
+            if let Some(result) = result
+                && result.stamp.is_current(window, self.geometry_generation)
+                && w.bounds() == self.bounds
+            {
+                return Some(result.apply());
+            }
+        }
+        if now >= self.settle {
+            self.settle = now + Duration::from_secs(2);
+            let id = x11::xid(w)?;
+            let scale = w.scale_factor();
+            let distance = self.policy.snap;
+            let stamp = GeometryStamp {
+                window,
+                generation: self.geometry_generation,
+            };
+            let (sender, receiver) = mpsc::channel();
+            self.query = Some(receiver);
+            cx.background_spawn(async move {
+                let _ = sender.send(x11::Geometry::query(stamp, id, scale, distance));
+            })
+            .detach();
+        }
+        None
+    }
+}
+
+#[cfg(unix)]
+mod x11 {
+    use super::*;
+    use crate::platform::{Monitor, Rect};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::{
+        connection::Connection,
+        protocol::xproto::{AtomEnum, ConfigureWindowAux, ConnectionExt as _},
+        rust_connection::RustConnection,
+    };
+
+    pub(super) fn xid(w: &Window) -> Option<u32> {
+        match HasWindowHandle::window_handle(w).ok()?.as_raw() {
+            RawWindowHandle::Xcb(h) => Some(h.window.get()),
+            RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
+            _ => None,
+        }
+    }
+
+    fn work_rect(conn: &RustConnection, monitor: Monitor) -> Option<Rect> {
+        let property = |name: &[u8], offset, len| {
+            let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+            let reply = conn
+                .get_property(false, monitor.root, atom, AtomEnum::CARDINAL, offset, len)
+                .ok()?
+                .reply()
+                .ok()?;
+            Some(reply.value32()?.collect::<Vec<_>>())
+        };
+        let desktop = property(b"_NET_CURRENT_DESKTOP", 0, 1)
+            .and_then(|v| v.first().copied())
+            .unwrap_or(0);
+        let values = property(b"_NET_WORKAREA", desktop.checked_mul(4)?, 4)?;
+        let [x, y, width, height] = *values.as_slice() else {
+            return None;
+        };
+        let screen = monitor.rect;
+        let left = screen.x.max(x as i32);
+        let top = screen.y.max(y as i32);
+        let right =
+            (screen.x + screen.width).min((x as i32).checked_add(i32::try_from(width).ok()?)?);
+        let bottom =
+            (screen.y + screen.height).min((y as i32).checked_add(i32::try_from(height).ok()?)?);
+        (left < right && top < bottom).then(|| Rect {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        })
+    }
+
+    fn logical(rect: Rect, scale: f32) -> Bounds<Pixels> {
+        let px = |n: i32| px(n as f32 / scale);
+        Bounds::new(
+            point(px(rect.x), px(rect.y)),
+            size(px(rect.width), px(rect.height)),
+        )
+    }
+
+    pub(super) fn work_bounds(id: u32, scale: f32) -> Option<Bounds<Pixels>> {
+        let conn = platform::connect().ok()?;
+        let monitor = platform::notification_monitor(&conn, id)?;
+        Some(logical(
+            work_rect(&conn, monitor).unwrap_or(monitor.rect),
+            scale,
+        ))
+    }
+
+    pub(super) struct Geometry {
+        pub(super) stamp: GeometryStamp<WindowId>,
+        conn: RustConnection,
+        id: u32,
+        work: Size<Pixels>,
+        move_to: Option<(i32, i32)>,
+    }
+
+    impl Geometry {
+        pub(super) fn query(
+            stamp: GeometryStamp<WindowId>,
+            id: u32,
+            scale: f32,
+            distance: u8,
+        ) -> Option<Self> {
+            let conn = platform::connect().ok()?;
+            let monitor = platform::notification_monitor(&conn, id)?;
+            let work = work_rect(&conn, monitor).unwrap_or(monitor.rect);
+            let window = conn.get_geometry(id).ok()?.reply().ok()?;
+            let origin = conn
+                .translate_coordinates(id, monitor.root, 0, 0)
+                .ok()?
+                .reply()
+                .ok()?;
+            if !origin.same_screen {
+                return None;
+            }
+            let (x, y) = (i32::from(origin.dst_x), i32::from(origin.dst_y));
+            let distance = (f32::from(distance) * scale).round() as i32;
+            let snapped_x = snap_axis(
+                x,
+                window.width.into(),
+                work.x,
+                work.x + work.width,
+                distance,
+                true,
+            );
+            let snapped_y = snap_axis(
+                y,
+                window.height.into(),
+                work.y,
+                work.y + work.height,
+                distance,
+                true,
+            );
+            let move_to = (x != snapped_x || y != snapped_y).then_some((snapped_x, snapped_y));
+            Some(Self {
+                stamp,
+                conn,
+                id,
+                work: logical(work, scale).size,
+                move_to,
+            })
+        }
+
+        pub(super) fn apply(self) -> Size<Pixels> {
+            if let Some((x, y)) = self.move_to {
+                let _ = self
+                    .conn
+                    .configure_window(self.id, &ConfigureWindowAux::new().x(x).y(y));
+                let _ = self.conn.flush();
+            }
+            self.work
         }
     }
 }
@@ -419,7 +646,18 @@ pub(crate) fn edges(layout: Layout, cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{LAYOUTS, Layout, Policy, Preferences, bounded, key, snap_axis};
+    use super::{GeometryStamp, LAYOUTS, Layout, Policy, Preferences, bounded, key, snap_axis};
+
+    #[test]
+    fn geometry_reply_is_discarded_after_a_move_resize_or_window_change() {
+        let reply = GeometryStamp {
+            window: 10,
+            generation: 7,
+        };
+        assert!(reply.is_current(10, 7));
+        assert!(!reply.is_current(10, 8));
+        assert!(!reply.is_current(11, 7));
+    }
     use gpui::{px, size};
 
     #[test]

@@ -2,8 +2,8 @@ use crate::theme::{self, Theme, scaled as px};
 use gazchess_game::Game;
 use gazchess_i18n::{tr, tr_format};
 use gpui::{
-    AnyElement, App, ClipboardItem, Font, HighlightStyle, KeyDownEvent, Pixels, StyledText,
-    TextRun, Window, WindowTextSystem, div, font, prelude::*, rgb,
+    AnyElement, App, ClipboardItem, FocusHandle, Font, HighlightStyle, KeyDownEvent, Pixels,
+    StyledText, TextRun, Window, WindowTextSystem, div, font, prelude::*, rgb,
 };
 use std::ops::Range;
 
@@ -19,6 +19,29 @@ pub struct FenEditor {
     cursor: usize,
     anchor: usize,
     error: Option<&'static str>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Submission {
+    Unchanged,
+    Replace,
+    Confirm,
+}
+
+impl Submission {
+    pub(crate) fn for_game(current: &Game, submitted: &Game, dirty: bool) -> Self {
+        if current.fen() == submitted.fen() {
+            Self::Unchanged
+        } else if dirty {
+            Self::Confirm
+        } else {
+            Self::Replace
+        }
+    }
+
+    pub(crate) fn resolve(pending: &mut Option<Game>, discard: bool) -> Option<Game> {
+        pending.take().filter(|_| discard)
+    }
 }
 
 /// Byte offsets are also character indices because the editor accepts ASCII only.
@@ -146,14 +169,12 @@ impl FenEditor {
         }
     }
 
-    pub fn key(&mut self, e: &KeyDownEvent, cx: &mut App) -> Option<Result<Game, ()>> {
+    pub fn key(&mut self, e: &KeyDownEvent, cx: &mut App) {
         let stroke = &e.keystroke;
         let key = stroke.key.as_str();
         let mods = stroke.modifiers;
         let range = self.selection();
         match key {
-            "escape" => return Some(Err(())),
-            "enter" => return self.submit().map(Ok),
             "a" | "ф" if mods.control => {
                 self.anchor = 0;
                 self.cursor = self.text.len();
@@ -201,7 +222,6 @@ impl FenEditor {
             }
             _ => {}
         }
-        None
     }
 
     fn lines(&self, theme: Theme, rows: &Rows, count: usize) -> Vec<StyledText> {
@@ -227,10 +247,11 @@ impl FenEditor {
             .collect()
     }
 
-    pub fn view(&self, theme: Theme) -> AnyElement {
+    pub fn view(&self, theme: Theme, focus: Option<FocusHandle>) -> AnyElement {
         Panel {
             editor: self.clone(),
             theme,
+            focus,
         }
         .into_any_element()
     }
@@ -240,11 +261,16 @@ impl FenEditor {
 struct Panel {
     editor: FenEditor,
     theme: Theme,
+    focus: Option<FocusHandle>,
 }
 
 impl RenderOnce for Panel {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let Self { editor, theme } = self;
+        let Self {
+            editor,
+            theme,
+            focus,
+        } = self;
         let system = window.text_system();
         let (ui, size, weight) = theme::font(0, 12.);
         let (mono, notation, nw) = theme::font(1, 12.5);
@@ -337,6 +363,7 @@ impl RenderOnce for Panel {
                     }))
                     .rounded(px(2.))
                     .bg(rgb(theme.editor))
+                    .when_some(focus, |d, focus| d.track_focus(&focus))
                     .font_family(mono)
                     .font_weight(nw)
                     .text_size(notation)
@@ -358,6 +385,37 @@ impl RenderOnce for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_fen_and_cancelled_replacement_preserve_the_dirty_variations() {
+        let mut game = Game::default();
+        let mut timeline = crate::tabs::Timeline::default();
+        for san in ["e4", "e5"] {
+            game.record_notation(san).unwrap();
+            timeline.track(&game);
+        }
+        game.undo();
+        timeline.track(&game);
+        assert!(timeline.dirty);
+        let original = timeline.tree.fingerprint();
+        let unchanged = FenEditor::new(game.fen()).submit().unwrap();
+        assert_eq!(
+            Submission::for_game(&game, &unchanged, timeline.dirty),
+            Submission::Unchanged
+        );
+
+        let different = FenEditor::new(Game::default().fen()).submit().unwrap();
+        assert_eq!(
+            Submission::for_game(&game, &different, timeline.dirty),
+            Submission::Confirm
+        );
+        let mut pending = Some(different);
+        assert!(Submission::resolve(&mut pending, false).is_none());
+        assert!(pending.is_none());
+        assert_eq!(game.uci_line(), ["e2e4"]);
+        assert_eq!(timeline.tree.fingerprint(), original);
+        assert!(timeline.dirty);
+    }
 
     #[test]
     fn proportional_columns_follow_glyph_positions_and_wrap_boundaries() {
@@ -409,7 +467,7 @@ mod tests {
         editor.cursor = 8;
         for code in LANGUAGES {
             set_language(code);
-            let _view = editor.view(Theme::new(false));
+            let _view = editor.view(Theme::new(false), None);
             assert_eq!(editor.text, fen);
             assert_eq!(editor.selection(), 2..8);
             assert_eq!(editor.submit().unwrap().fen(), fen);

@@ -424,10 +424,19 @@ pub fn entries(cx: &App) -> Vec<Entry> {
 }
 pub fn plan(cx: &App, task: Task) -> Plan {
     let prefs = current(cx);
-    let choice = prefs.engines.choice(task);
-    let e = entries(cx)
-        .into_iter()
+    plan_for(
+        hub(cx),
+        &entries(cx),
+        prefs.engines.choice(task),
+        prefs.analysis_ms,
+    )
+}
+
+fn plan_for(hub: &Hub, entries: &[Entry], choice: &EngineChoice, time: u32) -> Plan {
+    let e = entries
+        .iter()
         .find(|e| e.id == choice.engine)
+        .cloned()
         .unwrap_or_else(|| Entry {
             id: choice.engine.clone(),
             name: choice.engine.clone(),
@@ -439,13 +448,18 @@ pub fn plan(cx: &App, task: Task) -> Plan {
             version: String::new(),
             weights: None,
         });
-    make_plan(
-        choice,
-        e,
-        prefs.analysis_ms,
-        &hub(cx).machine,
-        hub(cx).caps.get(&choice.engine),
-    )
+    make_plan(choice, e, time, &hub.machine, hub.caps.get(&choice.engine))
+}
+
+pub(crate) fn tab_plans(cx: &App, analysis: &crate::tabs::TabAnalysis) -> [Plan; 2] {
+    analysis_plans(hub(cx), &entries(cx), analysis)
+}
+
+fn analysis_plans(hub: &Hub, entries: &[Entry], analysis: &crate::tabs::TabAnalysis) -> [Plan; 2] {
+    [
+        plan_for(hub, entries, &analysis.manual, analysis.time),
+        plan_for(hub, entries, &analysis.session, analysis.time),
+    ]
 }
 
 pub fn in_use(id: &str, cx: &App) -> bool {
@@ -454,6 +468,14 @@ pub fn in_use(id: &str, cx: &App) -> bool {
             .iter()
             .any(|&task| current(cx).engines.choice(task).engine == name)
             || hub(cx).series.as_ref().is_some_and(|s| s.contains(name))
+            || cx
+                .windows()
+                .iter()
+                .filter_map(|h| h.downcast::<crate::Workbench>())
+                .any(|h| {
+                    h.read_with(cx, |v, cx| v.uses_analysis_engine(name, cx))
+                        .unwrap_or(false)
+                })
     };
     assigned(id)
         || components::catalog()
@@ -519,6 +541,46 @@ pub fn poll(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_tabs_build_distinct_manual_and_session_plans_without_changing_defaults() {
+        let prefs = gazchess_settings::Preferences::default();
+        let original = prefs.clone();
+        let defaults = crate::tabs::TabAnalysis::from(&prefs);
+        let overrides = [
+            crate::AnalysisOverrides {
+                time: Some(300),
+                manual: Some(EngineChoice {
+                    engine: "engine-a".into(),
+                    ..defaults.manual.clone()
+                }),
+                ..Default::default()
+            },
+            crate::AnalysisOverrides {
+                time: Some(2500),
+                session: Some(EngineChoice {
+                    engine: "engine-b".into(),
+                    ..defaults.session.clone()
+                }),
+                ..Default::default()
+            },
+        ];
+        let hub = Hub::default();
+        for index in [0, 1, 0] {
+            let analysis = overrides[index].apply(defaults.clone());
+            let [manual, session] = analysis_plans(&hub, &[], &analysis);
+            assert_eq!(
+                manual.id,
+                ["engine-a", defaults.manual.engine.as_str()][index]
+            );
+            assert_eq!(
+                session.id,
+                [defaults.session.engine.as_str(), "engine-b"][index]
+            );
+            assert_eq!((manual.ms, session.ms), [(300, 300), (2500, 2500)][index]);
+            assert_eq!(prefs, original);
+        }
+    }
     #[test]
     fn approval_depends_on_actual_bytes_and_location() {
         let dir = tempfile::tempdir().unwrap();

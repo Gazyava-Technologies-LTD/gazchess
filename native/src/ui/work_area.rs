@@ -409,7 +409,7 @@ impl Workbench {
                 },
                 cx,
             ))
-            .child(self.tool(Cmd::Analyze, RESET, tr("engine.retry"), cx));
+            .child(self.analyze_tool(AnalyzePlacement::Details, tr("engine.retry"), cx));
         content = content.child(header);
         let mut list = col()
             .gap(px(4.))

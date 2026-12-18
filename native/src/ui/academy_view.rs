@@ -1,6 +1,31 @@
 use super::*;
 use crate::{academy::Mode, study::Kind};
 
+#[derive(Default)]
+pub(crate) struct BranchNotation(Vec<(Game, SharedString)>);
+
+impl BranchNotation {
+    pub(super) fn update(&mut self, lines: &[Game]) {
+        self.0.truncate(lines.len());
+        for (index, game) in lines.iter().enumerate() {
+            if let Some((cached, _)) = self.0.get(index)
+                && cached.plies() == game.plies()
+                && cached.same_line_through(game, game.plies())
+            {
+                continue;
+            }
+            let notation = game.notation();
+            let start = notation.len().saturating_sub(7);
+            let entry = (game.clone(), notation[start..].join(" ").into());
+            if index == self.0.len() {
+                self.0.push(entry);
+            } else {
+                self.0[index] = entry;
+            }
+        }
+    }
+}
+
 fn title(mode: Mode) -> &'static str {
     tr(match mode {
         Mode::Quick => "academy.quick",
@@ -87,16 +112,21 @@ impl Workbench {
             .border_1()
             .border_color(rgb(t.rule))
             .child(mono(tr("academy.promotion"), 12.).text_color(rgb(t.subtle)));
-        for (role, key) in [
+        let stops = self.promotion_focus.as_ref().map(|cycle| &cycle.stops);
+        for (index, (role, key)) in [
             ('q', "academy.queen"),
             ('r', "academy.rook"),
             ('b', "academy.bishop"),
             ('n', "academy.knight"),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             choices = choices.child(
-                self.academy_control(key, role == 'q', cx, move |s, _, cx| {
-                    s.choose_promotion(role, cx)
+                self.academy_control(key, role == 'q', cx, move |s, w, cx| {
+                    s.finish_promotion(Some(role), w, cx)
                 })
+                .when_some(stops, |b, stops| b.track_focus(&stops[index]))
                 .justify_between()
                 .gap(px(10.))
                 .child(tr(key))
@@ -104,9 +134,10 @@ impl Workbench {
             );
         }
         choices = choices.child(
-            self.academy_control("cancel-promotion", false, cx, |s, _, _| {
-                s.academy.promotion = None
+            self.academy_control("cancel-promotion", false, cx, |s, w, cx| {
+                s.finish_promotion(None, w, cx);
             })
+            .when_some(stops, |b, stops| b.track_focus(&stops[4]))
             .child(tr("fen.cancel")),
         );
         col()
@@ -278,11 +309,9 @@ impl Workbench {
                 .child(space())
                 .child(self.tool(Cmd::Reset, RESET, tr("widget.reset"), cx)),
         );
-        for (idx, game) in self.academy.lines.iter().enumerate() {
+        for (idx, (game, notation)) in self.branch_notation.0.iter().enumerate() {
             let active = self.game.plies() == game.plies()
                 && game.same_line_through(&self.game, game.plies());
-            let notation = game.notation();
-            let start = notation.len().saturating_sub(7);
             panel = panel.child(
                 self.academy_control(format!("line-{idx}"), active, cx, move |s, _, cx| {
                     if let Some(game) = s.academy.lines.get(idx) {
@@ -291,7 +320,7 @@ impl Workbench {
                     }
                 })
                 .justify_start()
-                .child(mono(notation[start..].join(" "), 12.).truncate()),
+                .child(mono(notation.clone(), 12.).truncate()),
             );
         }
         panel.child(self.mode_link(Mode::Replay, cx))
@@ -508,5 +537,30 @@ impl Workbench {
                 )
             });
         row(height).child(left).child(sidebar)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BranchNotation, Game};
+
+    #[test]
+    fn repeated_branch_renders_reuse_the_last_seven_san_moves() {
+        let mut game = Game::default();
+        for san in ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O"] {
+            game.record_notation(san).unwrap();
+        }
+        let mut cache = BranchNotation::default();
+        cache.update(std::slice::from_ref(&game));
+        let first = cache.0[0].1.clone();
+        assert_eq!(first.as_ref(), "2.Nf3 Nc6 3.Bb5 a6 4.Ba4 Nf6 5.O-O");
+        cache.update(std::slice::from_ref(&game));
+        assert_eq!(first.as_ptr(), cache.0[0].1.as_ptr());
+
+        game.undo();
+        game.record_notation("d3").unwrap();
+        cache.update(&[game]);
+        assert!(cache.0[0].1.ends_with("5.d3"));
+        assert_ne!(first.as_ptr(), cache.0[0].1.as_ptr());
     }
 }
