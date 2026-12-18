@@ -134,7 +134,7 @@ class Asset:
     digest: str
 
 
-def uploaded(item, base, tag, name):
+def uploaded(item, base, tag, name, *, draft=False):
     """Authorize only the exact, permanent GitHub binary URL for this release."""
     if not item or item.get("state") != "uploaded":
         return None
@@ -143,9 +143,15 @@ def uploaded(item, base, tag, name):
     if not (type(size) is int and size > 0 and re.fullmatch(r"sha256:[a-f0-9]{64}", digest)):
         return None
     url = item.get("browser_download_url")
-    if url != f"{base}/download/{tag}/{name}":
+    permanent = f"{base}/download/{tag}/{name}"
+    # GitHub assigns a temporary tag to draft assets. Only emit the public URL.
+    if url != permanent and not (
+        draft and isinstance(url, str) and re.fullmatch(
+            rf"{re.escape(base)}/download/untagged-[0-9a-f]+/{re.escape(name)}", url
+        )
+    ):
         return None
-    return Asset(name, url, size, digest.removeprefix("sha256:"))
+    return Asset(name, permanent, size, digest.removeprefix("sha256:"))
 
 
 def pending(release, base, tag, local):
@@ -156,7 +162,7 @@ def pending(release, base, tag, local):
     assets = index_assets(release)
     result = []
     for name, expected in local.items():
-        remote = uploaded(assets.get(name), base, tag, name)
+        remote = uploaded(assets.get(name), base, tag, name, draft=True)
         if not remote or (remote.size, remote.digest) != expected:
             result.append(name)
     return result
@@ -243,7 +249,8 @@ def channel(release, base, *, current=False, local=None, verify=False):
         version, = versions
 
     names = filenames(tag, version)
-    remote = {name: uploaded(assets.get(name), base, tag, name)
+    draft = current and local is not None and release["draft"] is True
+    remote = {name: uploaded(assets.get(name), base, tag, name, draft=draft)
               for name in [*names.values(), SUMS]}
     if current:
         missing = [name for name, asset in remote.items() if not asset]

@@ -257,6 +257,20 @@ class ReleaseTests(unittest.TestCase):
         (self.root / first["name"]).write_bytes(b"tampered")
         self.cli("prepare", STABLE, error="Wrong SHA-256")
 
+    def test_temporary_draft_urls_are_never_published_or_accepted_as_public(self):
+        assets = self.release(NIGHTLY, draft=True)["assets"]
+        for item in assets:
+            item["browser_download_url"] = (
+                f"{BASE}/download/untagged-5ddb6a8ee913df9c0cbf/{item['name']}"
+            )
+        self.assertEqual(self.cli("prepare", NIGHTLY), [])
+        body = self.render(NIGHTLY)
+        self.assertNotIn("untagged-", body)
+        for item in assets:
+            self.assertIn(f"{BASE}/download/{NIGHTLY}/{item['name']}", body)
+        self.publish_fixture(NIGHTLY, body)
+        self.cli("verify", NIGHTLY, latest="", error="invalid attachment")
+
     def test_public_download_retry_and_checksum_failure(self):
         release = self.release(NIGHTLY, draft=True)
         body = self.render(NIGHTLY)
