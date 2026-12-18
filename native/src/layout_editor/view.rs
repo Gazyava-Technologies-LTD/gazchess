@@ -230,9 +230,11 @@ fn board(side: f32, t: Theme) -> Div {
     }))
 }
 
-fn preview(layout: &Layout, t: Theme) -> Div {
+fn preview(layout: &Layout, t: Theme, room: Pixels) -> Div {
     let total = layout.visible().map(|(_, h)| h).sum::<u32>() + 52;
-    let scale = (398. / total as f32).min(222. / 424.);
+    let available = (room - px(44. + 36.)).max(px(1.));
+    let height = (available / px(1.)).min(398.);
+    let scale = (height / total as f32).min(222. / 424.);
     let height = |n: u32| px(n as f32 * scale);
     let fixed = |key: &str, h: u32| {
         row()
@@ -359,14 +361,21 @@ impl Editor {
             .child(div().flex_1().truncate().child(label("blocks")))
             .child(div().w(px(118.)).text_center().child(label("height")))
             .child(div().w(px(84.)));
-        column().child(bar).child(head).child(
-            column().gap(px(3.)).children(
-                self.draft
-                    .0
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &r)| block_row(i, r, &self.draft, cx)),
-            ),
+        column().flex_1().min_h_0().child(bar).child(head).child(
+            column()
+                .id("layout-edit-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    column().flex_shrink_0().gap(px(3.)).children(
+                        self.draft
+                            .0
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &r)| block_row(i, r, &self.draft, cx)),
+                    ),
+                ),
         )
     }
 
@@ -482,7 +491,7 @@ impl Editor {
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let a = current(cx).appearance.clone();
         let state = cx.global::<State>();
@@ -579,9 +588,22 @@ impl Render for Editor {
                 row()
                     .flex_1()
                     .min_h_0()
+                    .overflow_hidden()
                     .gap_0()
-                    .child(column().flex_1().h_full().min_w_0().px(px(12.)).child(page))
-                    .child(preview(&self.draft, t)),
+                    .child(
+                        column()
+                            .flex_1()
+                            .h_full()
+                            .min_h_0()
+                            .min_w_0()
+                            .px(px(12.))
+                            .child(page),
+                    )
+                    .child(preview(
+                        &self.draft,
+                        t,
+                        w.viewport_size().height - px(28. + 50.),
+                    )),
             )
             .child(footer)
     }

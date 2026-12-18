@@ -45,7 +45,7 @@ use fen::FenEditor;
 use frames::Region;
 use gazchess_engine::{Analysis, Engine};
 use gazchess_game::Game;
-use gazchess_settings::Task as EngineTask;
+use gazchess_settings::{EngineChoice, Task as EngineTask};
 use gazchess_vision::Reading;
 use gpui::{prelude::*, *};
 use platform::Monitor;
@@ -143,6 +143,74 @@ enum Command {
     StartBot,
 }
 
+struct FocusCycle<const N: usize> {
+    opener: Option<FocusHandle>,
+    stops: [FocusHandle; N],
+}
+
+fn focus_step(current: Option<usize>, count: usize, backwards: bool) -> usize {
+    match (current, backwards) {
+        (Some(i), true) => (i + count - 1) % count,
+        (Some(i), false) => (i + 1) % count,
+        (None, true) => count - 1,
+        (None, false) => 0,
+    }
+}
+
+impl<const N: usize> FocusCycle<N> {
+    fn open(window: &mut Window, cx: &mut App) -> Self {
+        let cycle = Self {
+            opener: window.focused(cx),
+            stops: std::array::from_fn(|_| cx.focus_handle()),
+        };
+        cycle.stops[0].focus(window, cx);
+        cycle
+    }
+
+    fn advance(&self, backwards: bool, window: &mut Window, cx: &mut App) {
+        let current = self.stops.iter().position(|stop| stop.is_focused(window));
+        self.stops[focus_step(current, N, backwards)].focus(window, cx);
+    }
+
+    fn restore(self, fallback: &FocusHandle, window: &mut Window, cx: &mut App) {
+        self.opener.as_ref().unwrap_or(fallback).focus(window, cx);
+    }
+}
+
+#[derive(Default)]
+struct AnalysisOverrides {
+    time: Option<u32>,
+    manual: Option<EngineChoice>,
+    session: Option<EngineChoice>,
+}
+
+impl AnalysisOverrides {
+    fn apply(&self, mut analysis: tabs::TabAnalysis) -> tabs::TabAnalysis {
+        if let Some(time) = self.time {
+            analysis.time = time;
+        }
+        if let Some(choice) = &self.manual {
+            analysis.manual.clone_from(choice);
+        }
+        if let Some(choice) = &self.session {
+            analysis.session.clone_from(choice);
+        }
+        analysis
+    }
+
+    fn settings_changed(&mut self, before: &tabs::TabAnalysis, after: &tabs::TabAnalysis) {
+        if before.time != after.time {
+            self.time = Some(after.time);
+        }
+        if before.manual != after.manual {
+            self.manual = Some(after.manual.clone());
+        }
+        if before.session != after.session {
+            self.session = Some(after.session.clone());
+        }
+    }
+}
+
 struct Workbench {
     prefs: gazchess_settings::Preferences,
     focus: FocusHandle,
@@ -174,14 +242,23 @@ struct Workbench {
     tentative: bool,
     message: String,
     editor: Option<FenEditor>,
+    fen_opener: FocusHandle,
+    fen_focus: Option<FocusCycle<4>>,
+    pending_fen: Option<Game>,
     academy: academy::Training,
+    promotion_focus: Option<FocusCycle<5>>,
+    branch_notation: ui::BranchNotation,
     trainer: Option<WindowHandle<Workbench>>,
+    trainer_opening: bool,
     side: Option<bool>,
     bot_at: Option<Instant>,
     waiting_for_start: bool,
     frame: sizing::Frame,
     palette: palette::Palette,
     tabs: tabs::Tabs,
+    analysis_defaults: tabs::TabAnalysis,
+    analysis_overrides: Vec<AnalysisOverrides>,
+    plan_tab: Option<usize>,
     timeline: tabs::Timeline,
     guard: Option<Command>,
     exit_from_tray: bool,
@@ -280,6 +357,7 @@ impl Workbench {
             paused: false,
             request: 0,
             ms: prefs.analysis_ms,
+            analysis_defaults: tabs::TabAnalysis::from(&prefs),
             prefs,
             phase: Phase::Manual,
             capture: None,
@@ -289,14 +367,22 @@ impl Workbench {
             tentative: false,
             message: String::new(),
             editor: None,
+            fen_opener: cx.focus_handle(),
+            fen_focus: None,
+            pending_fen: None,
             academy: Default::default(),
+            promotion_focus: None,
+            branch_notation: Default::default(),
             trainer: None,
+            trainer_opening: false,
             side: Some(true),
             bot_at: None,
             waiting_for_start: false,
             frame: sizing::Frame::new(layout, window, cx),
             palette: Default::default(),
             tabs: Default::default(),
+            analysis_overrides: Vec::new(),
+            plan_tab: Some(0),
             timeline: Default::default(),
             guard: None,
             exit_from_tray: false,
@@ -339,6 +425,13 @@ impl Workbench {
                 platform::pin(w, next.always_on_top);
             }
         }
+        let defaults = tabs::TabAnalysis::from(&next);
+        if self.analysis_defaults != defaults {
+            let before = self.analysis_defaults.clone();
+            self.analysis_overrides()
+                .settings_changed(&before, &defaults);
+        }
+        self.analysis_defaults = defaults;
         self.prefs = next;
         self.sync_engine(cx);
         cx.notify();
@@ -352,6 +445,69 @@ impl Workbench {
         }
     }
 
+    fn active_analysis(&self, cx: &App) -> tabs::TabAnalysis {
+        let analysis = self.tabs.active_analysis(preferences::current(cx));
+        match self.analysis_overrides.get(self.tabs.active) {
+            Some(overrides) => overrides.apply(analysis),
+            None => analysis,
+        }
+    }
+
+    fn analysis_overrides(&mut self) -> &mut AnalysisOverrides {
+        self.analysis_overrides
+            .resize_with(self.tab_count(), AnalysisOverrides::default);
+        &mut self.analysis_overrides[self.tabs.active]
+    }
+
+    fn engine_choice(&self, cx: &App) -> EngineChoice {
+        let analysis = self.active_analysis(cx);
+        if self.purpose() == EngineTask::Manual {
+            analysis.manual
+        } else {
+            analysis.session
+        }
+    }
+
+    fn set_engine_choice(&mut self, choice: EngineChoice, cx: &mut Context<Self>) {
+        let manual = self.purpose() == EngineTask::Manual;
+        let overrides = self.analysis_overrides();
+        if manual {
+            overrides.manual = Some(choice);
+        } else {
+            overrides.session = Some(choice);
+        }
+        self.sync_engine(cx);
+    }
+
+    fn uses_analysis_engine(&self, id: &str, cx: &App) -> bool {
+        let active = self.active_analysis(cx);
+        active.manual.engine == id
+            || active.session.engine == id
+            || self.analysis_overrides.iter().any(|overrides| {
+                [&overrides.manual, &overrides.session]
+                    .into_iter()
+                    .flatten()
+                    .any(|choice| choice.engine == id)
+            })
+    }
+
+    fn switch_tab(&mut self, cmd: Command, cx: &mut Context<Self>) {
+        let old_index = self.tabs.active;
+        let old_count = self.tab_count();
+        let old_plan = self.plan_tab.take();
+        self.change_tab(cmd, cx);
+        if cmd == Command::CloseTab
+            && self.tab_count() < old_count
+            && old_index < self.analysis_overrides.len()
+        {
+            self.analysis_overrides.remove(old_index);
+        }
+        if old_index == self.tabs.active && old_count == self.tab_count() {
+            self.plan_tab = old_plan;
+        }
+        self.sync_engine(cx);
+    }
+
     fn sync_engine(&mut self, cx: &mut Context<Self>) {
         let h = power::hub(cx);
         self.engine_revision = h.revision;
@@ -359,12 +515,17 @@ impl Workbench {
             return;
         }
         let suspended = h.series.is_some();
-        let plans = [
-            power::plan(cx, EngineTask::Manual),
-            power::plan(cx, EngineTask::Session),
-        ];
+        let analysis = self.active_analysis(cx);
+        let plans = power::tab_plans(cx, &analysis);
+        // The widget's cached preferences feed command availability as well as rendering.
+        self.prefs.analysis_ms = analysis.time;
+        self.prefs.engines.manual = analysis.manual;
+        self.prefs.engines.session = analysis.session;
         let i = usize::from(self.phase != Phase::Manual);
-        let change = self.plans[i] != plans[i] || self.benchmarking != suspended;
+        let change = self.plan_tab != Some(self.tabs.active)
+            || self.plans[i] != plans[i]
+            || self.benchmarking != suspended;
+        self.plan_tab = Some(self.tabs.active);
         self.plans = plans;
         self.benchmarking = suspended;
         if change {
@@ -386,6 +547,12 @@ impl Workbench {
                 self.timeline.source = gazchess_library::Source::Vision;
                 self.timeline.verified = false;
             }
+        }
+        if self.plan_tab != Some(self.tabs.active) {
+            if let Some(engine) = &self.engine {
+                engine.stop();
+            }
+            return;
         }
         if self.layout != Layout::Trainer || self.academy.mode == academy::Mode::Free {
             let target = &self.plans[usize::from(self.phase != Phase::Manual)];
@@ -546,7 +713,9 @@ impl Workbench {
         } else {
             self.academy_tick(cx);
         }
-        if self.engine_revision != power::hub(cx).revision {
+        if self.engine_revision != power::hub(cx).revision
+            || self.plan_tab != Some(self.tabs.active)
+        {
             self.sync_engine(cx);
         }
         self.frame.poll(self.layout, window, cx);
@@ -618,7 +787,7 @@ impl Workbench {
                     cx.notify();
                 }
                 Err(TryRecvError::Disconnected) => {
-                    self.stop();
+                    self.stop_capture(cx);
                     vision::reset(cx);
                     window.activate_window();
                     cx.notify();
@@ -634,11 +803,11 @@ impl Workbench {
             Show => w.activate_window(),
             New => {
                 if self.phase != Phase::Manual {
-                    self.stop();
+                    self.stop_capture(cx);
                     vision::reset(cx);
                 }
                 self.resize(Layout::Studio, w);
-                self.change_tab(Command::NewTab, cx);
+                self.switch_tab(Command::NewTab, cx);
             }
             Train => self.open_trainer(w, cx),
             OpenPgn => library::open(self, Command::OpenPgn, w, cx),
@@ -662,6 +831,9 @@ impl Workbench {
         {
             return;
         }
+        if !begin_trainer_open(&mut self.trainer_opening) {
+            return;
+        }
         let theme = self.theme;
         let opts = options(Layout::Trainer, window.display(cx), cx);
         let open = crate::privacy::open(cx, opts, move |w, cx| {
@@ -670,6 +842,7 @@ impl Workbench {
         cx.spawn(async move |view, cx| {
             let new = open.await;
             let _ = view.update(cx, |s, cx| {
+                s.trainer_opening = false;
                 match new {
                     Ok(handle) => s.trainer = Some(handle),
                     Err(e) => s.message = e.to_string(),
@@ -690,14 +863,74 @@ impl Workbench {
     }
 
     fn accept_fen(&mut self, game: Game, window: &mut Window, cx: &mut Context<Self>) {
+        use fen::Submission::*;
+        let submission = fen::Submission::for_game(&self.game, &game, self.timeline.dirty);
+        if submission == Unchanged {
+            self.close_fen(window, cx);
+            return;
+        }
         if self.layout == Layout::Trainer {
+            self.close_fen(window, cx);
             if !self.academy.expanded() {
                 self.enter_academy(window, cx);
             }
             self.use_position(game, cx);
-        } else {
-            self.apply_game(game);
+            return;
         }
+        match submission {
+            Unchanged => self.close_fen(window, cx),
+            Replace => {
+                self.close_fen(window, cx);
+                self.apply_game(game);
+            }
+            Confirm => {
+                self.editor = None;
+                self.pending_fen = Some(game);
+                self.guard = Some(Command::Apply);
+                self.focus.focus(window, cx);
+            }
+        }
+    }
+
+    fn close_fen(&mut self, window: &mut Window, cx: &mut App) {
+        self.editor = None;
+        if let Some(cycle) = self.fen_focus.take() {
+            cycle.restore(&self.focus, window, cx);
+        }
+    }
+
+    fn edit_fen(&mut self, editor: FenEditor, window: &mut Window, cx: &mut App) {
+        let mut cycle = FocusCycle::open(window, cx);
+        cycle.opener = cycle.opener.filter(|opener| opener == &self.fen_opener);
+        self.fen_focus = Some(cycle);
+        self.editor = Some(editor);
+    }
+
+    fn focus_promotion(&mut self, window: &mut Window, cx: &mut App) {
+        if self.academy.promotion.is_some() && self.promotion_focus.is_none() {
+            self.promotion_focus = Some(FocusCycle::open(window, cx));
+        }
+    }
+
+    fn finish_promotion(
+        &mut self,
+        role: Option<char>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(role) = role {
+            self.choose_promotion(role, cx);
+        } else {
+            self.academy.promotion = None;
+        }
+        if let Some(cycle) = self.promotion_focus.take() {
+            cycle.restore(&self.focus, window, cx);
+        }
+    }
+
+    fn stop_capture(&mut self, cx: &mut App) {
+        picker::cancel(cx);
+        self.stop();
     }
 
     fn apply_game(&mut self, game: Game) {
@@ -719,19 +952,41 @@ impl Workbench {
         }
         if let Some(action) = self.guard.take() {
             match cmd {
-                Cancel => {}
+                Cancel => {
+                    if action == Apply {
+                        fen::Submission::resolve(&mut self.pending_fen, false);
+                        self.close_fen(window, cx);
+                    }
+                }
                 Discard if action == Close => {
+                    if layout_editor::hold_exit(cx) {
+                        self.guard = Some(action);
+                        return;
+                    }
                     window.remove_window();
                     return;
                 }
-                Discard => self.change_tab(action, cx),
-                SaveGame => library::open(self, cmd, window, cx),
+                Discard if action == Apply => {
+                    if let Some(game) = fen::Submission::resolve(&mut self.pending_fen, true) {
+                        self.close_fen(window, cx);
+                        self.apply_game(game);
+                    }
+                }
+                Discard => self.switch_tab(action, cx),
+                SaveGame => {
+                    if action == Apply {
+                        fen::Submission::resolve(&mut self.pending_fen, false);
+                        self.close_fen(window, cx);
+                    }
+                    library::open(self, cmd, window, cx);
+                }
                 _ => self.guard = Some(action),
             }
             cx.notify();
             return;
         }
         self.remember_command(cmd);
+        let fen_open = self.editor.is_some();
         if cmd != LayoutMenu {
             self.layout_menu = false;
         }
@@ -763,18 +1018,18 @@ impl Workbench {
             GraphExport(png) => self.export_graph(png, cx),
             Discard => {}
             CloseTab if self.timeline.dirty => self.guard = Some(cmd),
-            Tab(_) | NextTab | PreviousTab | NewTab | CloseTab => self.change_tab(cmd, cx),
+            Tab(_) | NextTab | PreviousTab | NewTab | CloseTab => self.switch_tab(cmd, cx),
             Redo | FirstMove | PreviousMove | NextMove | LastMove => self.navigate(cmd),
             Paste => {
                 let mut e = FenEditor::new(self.game.fen());
                 e.paste(cx);
-                self.editor = Some(e);
+                self.edit_fen(e, window, cx);
             }
             Settings => {
                 settings::open(window, cx);
                 return;
             }
-            Close if self.editor.is_some() => self.editor = None,
+            Close if self.editor.is_some() => self.close_fen(window, cx),
             Close
                 if self.layout != Layout::Trainer
                     && self.prefs.experience.close_to_tray
@@ -786,19 +1041,21 @@ impl Workbench {
             }
             Close
                 if self.layout != Layout::Trainer
-                    && (config_editor::hold_exit(cx) || library::hold_exit(cx)) => {}
+                    && (config_editor::hold_exit(cx)
+                        || library::hold_exit(cx)
+                        || layout_editor::hold_exit(cx)) => {}
             Close
                 if self.layout != Layout::Trainer
                     && (0..self.tab_count()).any(|i| self.tab_dirty(i)) =>
             {
                 if self.phase != Phase::Manual {
-                    self.stop();
+                    self.stop_capture(cx);
                     vision::reset(cx);
                 }
                 if !self.timeline.dirty
                     && let Some(i) = (0..self.tab_count()).find(|&i| self.tab_dirty(i))
                 {
-                    self.change_tab(Tab(i), cx);
+                    self.switch_tab(Tab(i), cx);
                 }
                 self.guard = Some(cmd);
             }
@@ -887,7 +1144,10 @@ impl Workbench {
                     self.flipped = !self.flipped;
                 }
             }
-            Time(ms) => preferences::edit(cx, |p| p.analysis_ms = ms),
+            Time(ms) => {
+                self.analysis_overrides().time = Some(ms);
+                self.sync_engine(cx);
+            }
             Pause if self.engine.is_some() => {
                 self.paused = !self.paused;
                 self.refresh();
@@ -903,12 +1163,12 @@ impl Workbench {
             }
             Start => vision::start(self, window, cx, false),
             Stop => {
-                self.stop();
+                self.stop_capture(cx);
                 vision::reset(cx);
             }
             Pick => vision::start(self, window, cx, true),
             Fen if self.phase == Phase::Manual => {
-                self.editor = Some(FenEditor::new(self.game.fen()))
+                self.edit_fen(FenEditor::new(self.game.fen()), window, cx);
             }
             Copy => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.game.fen()));
@@ -919,9 +1179,9 @@ impl Workbench {
                     self.accept_fen(game, window, cx);
                 }
             }
-            Cancel if self.editor.is_some() => self.editor = None,
+            Cancel if self.editor.is_some() => self.close_fen(window, cx),
             Cancel if self.phase == Phase::Searching => {
-                self.stop();
+                self.stop_capture(cx);
                 vision::reset(cx);
             }
             Cancel => {
@@ -943,12 +1203,17 @@ impl Workbench {
             }
             _ => {}
         }
-        self.focus.focus(window, cx);
+        if !(matches!(cmd, Fen | Paste | Apply) || fen_open && matches!(cmd, Copy | Cancel | Close))
+        {
+            self.focus.focus(window, cx);
+        }
         cx.notify();
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        let tab =
+            k.key == "tab" && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform;
         if self.guard.is_some() && k.key != "tab" {
             if k.key == "escape" {
                 self.command(Command::Cancel, window, cx);
@@ -961,11 +1226,40 @@ impl Workbench {
         }
         if self.academy.promotion.is_some() {
             match k.key.as_str() {
-                "escape" => self.academy.promotion = None,
+                "tab" if tab => {
+                    if let Some(cycle) = &self.promotion_focus {
+                        cycle.advance(k.modifiers.shift, window, cx);
+                    }
+                }
+                "escape" => self.finish_promotion(None, window, cx),
                 "q" | "r" | "b" | "n" if !event.is_held => {
-                    self.choose_promotion(k.key.as_bytes()[0] as char, cx)
+                    self.finish_promotion(k.key.chars().next(), window, cx)
                 }
                 _ => {}
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if let Some(editor) = self.editor.as_mut() {
+            match k.key.as_str() {
+                "tab" if tab => {
+                    if let Some(cycle) = &self.fen_focus {
+                        cycle.advance(k.modifiers.shift, window, cx);
+                    }
+                }
+                "escape" => self.command(Command::Cancel, window, cx),
+                "enter" if !event.is_held => self.command(Command::Apply, window, cx),
+                "enter" | "tab" => {}
+                _ => {
+                    if self
+                        .fen_focus
+                        .as_ref()
+                        .is_none_or(|cycle| cycle.stops[0].is_focused(window))
+                    {
+                        editor.key(event, cx);
+                    }
+                }
             }
             cx.stop_propagation();
             cx.notify();
@@ -983,18 +1277,7 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        if let Some(editor) = self.editor.as_mut() {
-            if let Some(result) = editor.key(event, cx) {
-                if let Ok(game) = result {
-                    self.accept_fen(game, window, cx);
-                } else {
-                    self.editor = None;
-                }
-            }
-            cx.notify();
-            return;
-        }
-        if k.key == "tab" && !k.modifiers.control && !k.modifiers.alt {
+        if tab {
             if k.modifiers.shift {
                 window.focus_prev(cx);
             } else {
@@ -1014,12 +1297,18 @@ impl Workbench {
     }
 }
 
+fn begin_trainer_open(opening: &mut bool) -> bool {
+    !std::mem::replace(opening, true)
+}
+
 pub(crate) fn request_update_exit(cx: &mut App) -> bool {
     if config_editor::hold_exit(cx)
         || library::hold_exit(cx)
+        || layout_editor::hold_exit(cx)
         || power::hub(cx).running.is_some()
         || power::hub(cx).series.is_some()
         || vision::busy(cx)
+        || vision_package::busy(cx)
         || recording::busy(cx)
         || vision_benchmark::busy(cx)
     {
@@ -1133,5 +1422,106 @@ fn main() {
     if let Some(restart) = updates::after_exit() {
         drop(_instance);
         restart();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{begin_trainer_open, focus_step};
+
+    #[test]
+    fn fen_tab_cycle_visits_input_cancel_copy_apply_in_both_directions() {
+        let forward = [1, 2, 3, 0];
+        let backward = [3, 0, 1, 2];
+        assert_eq!(
+            std::array::from_fn(|i| focus_step(Some(i), 4, false)),
+            forward
+        );
+        assert_eq!(
+            std::array::from_fn(|i| focus_step(Some(i), 4, true)),
+            backward
+        );
+    }
+
+    #[test]
+    fn promotion_tab_cycle_stays_in_the_chooser() {
+        assert_eq!(focus_step(None, 5, false), 0);
+        assert_eq!(focus_step(Some(0), 5, true), 4);
+        assert_eq!(focus_step(Some(4), 5, false), 0);
+        assert_eq!(
+            std::array::from_fn(|i| focus_step(Some(i), 5, false)),
+            [1, 2, 3, 4, 0]
+        );
+    }
+
+    #[test]
+    fn trainer_reserves_the_open_slot_until_the_request_finishes() {
+        let mut opening = false;
+        assert!(begin_trainer_open(&mut opening));
+        assert!(!begin_trainer_open(&mut opening));
+        opening = false;
+        assert!(begin_trainer_open(&mut opening));
+    }
+
+    #[test]
+    #[ignore = "requires an interactive desktop for GPUI and the region picker"]
+    fn stop_cancels_a_pending_region_picker() {
+        use super::{
+            Command, Layout, Phase, Workbench, options, picker, platform, power, preferences,
+            vision,
+        };
+        use gpui::AppContext;
+        use std::{cell::RefCell, rc::Rc, sync::mpsc::TryRecvError, time::Duration};
+
+        let result = Rc::new(RefCell::new(None));
+        let completion = result.clone();
+        gpui_platform::application().run(move |cx| {
+            let store = gazchess_settings::Store::isolated();
+            let themes = crate::theme_store::ThemeStore::new(store.config_dir().join("themes"));
+            preferences::install(store, themes, cx);
+            cx.set_global(power::Hub::default());
+            vision::install(cx);
+            let opts = options(Layout::Trainer, cx.primary_display(), cx);
+            let opened = cx.open_window(opts, |w, cx| {
+                cx.new(|cx| Workbench::new(Layout::Trainer, preferences::theme(cx), w, cx))
+            });
+            cx.spawn(async move |cx| {
+                let result = async {
+                    let handle = opened.await.map_err(|e| e.to_string())?;
+                    let choice = handle
+                        .update(cx, |v, w, cx| {
+                            let monitor = platform::Monitor::for_window(w, cx);
+                            let pixels = monitor.width() * monitor.height() * 4;
+                            if pixels == 0 {
+                                return Err("no display available");
+                            }
+                            let choice = picker::open(monitor, vec![0; pixels], cx);
+                            if !matches!(choice.try_recv(), Err(TryRecvError::Empty)) {
+                                return Err("picker was never pending");
+                            }
+                            v.layout = Layout::Widget;
+                            v.phase = Phase::Searching;
+                            v.command(Command::Stop, w, cx);
+                            v.layout = Layout::Trainer;
+                            Ok(choice)
+                        })
+                        .map_err(|e| e.to_string())??;
+                    for _ in 0..50 {
+                        if matches!(choice.try_recv(), Err(TryRecvError::Disconnected)) {
+                            return Ok(());
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(10))
+                            .await;
+                    }
+                    Err("Stop left the picker running".to_owned())
+                }
+                .await;
+                completion.replace(Some(result));
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        result.borrow_mut().take().unwrap().unwrap();
     }
 }
