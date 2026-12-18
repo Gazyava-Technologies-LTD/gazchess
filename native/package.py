@@ -1,6 +1,7 @@
 """Bundle the native release for this host and produce a SHA-256 sidecar."""
 
 import argparse
+import filecmp
 import hashlib
 import platform
 import re
@@ -59,7 +60,13 @@ def stockfish(source, dest, binary):
 def windows_bundle(app, source):
     for name in ("GazChess.exe", "onnxruntime.dll", "LICENSE", *NOTICES):
         copy(source / name, app / name)
-    stockfish(source / "engine", app / "engine", app / "engine/stockfish.exe")
+    engine = source / "engine"
+    # build.ps1 overlays dist on rebuilds, so use the matching provisioned tree.
+    installed = ENGINE / "stockfish.exe"
+    prepared = engine / installed.name
+    if installed.is_file() and prepared.is_file() and filecmp.cmp(installed, prepared, shallow=False):
+        engine = ENGINE
+    stockfish(engine, app / "engine", app / "engine/stockfish.exe")
 
 
 def linux_bundle(app):

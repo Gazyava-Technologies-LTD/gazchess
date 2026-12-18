@@ -5,7 +5,7 @@
            UpgradeCode="8DB8C59A-4934-436D-8535-3F1849FC7E4B">
     <Package InstallerVersion="500" Compressed="yes"
              InstallScope="perUser" InstallPrivileges="limited" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of GazChess is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of GazChess is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
     <Icon Id="GazChess.ico" SourceFile="gazchess.ico" />
     <Property Id="ARPPRODUCTICON" Value="GazChess.ico" />

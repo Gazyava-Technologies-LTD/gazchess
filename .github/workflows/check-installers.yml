@@ -32,14 +32,19 @@ jobs:
           import hashlib, json, os, re, subprocess, urllib.request
 
           repo = "Gazyava-Technologies-LTD/gazchess"
+          requested = os.environ.get("RELEASE_TAG", "")
+          stable_tag = r"v[0-9]+\.[0-9]+\.[0-9]+"
+          if requested and not re.fullmatch(stable_tag, requested):
+              raise ValueError(f"Invalid Stable tag: {requested}")
+          endpoint = f"tags/{requested}" if requested else "latest"
           release = json.loads(subprocess.check_output([
-              "gh", "api", f"repos/{repo}/releases/latest", "-H", "Cache-Control: no-cache"
+              "gh", "api", f"repos/{repo}/releases/{endpoint}", "-H", "Cache-Control: no-cache"
           ]))
           tag = release["tag_name"]
-          if release["draft"] or release["prerelease"] or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+          if release["draft"] or release["prerelease"] or not re.fullmatch(stable_tag, tag):
               raise ValueError("Expected a published Stable release")
-          if os.environ.get("RELEASE_TAG") and os.environ["RELEASE_TAG"] != tag:
-              raise ValueError("The completed release is not Latest")
+          if requested and tag != requested:
+              raise ValueError(f"Expected release {requested}, got {tag}")
           base = f"https://github.com/{repo}/releases/download/{tag}/"
 
           def asset(name):
