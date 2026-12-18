@@ -91,6 +91,10 @@ fn title() -> String {
 }
 struct Opening(bool);
 impl Global for Opening {}
+
+pub(crate) struct AnalysisTime(pub u32);
+impl Global for AnalysisTime {}
+
 pub fn open(w: &Window, cx: &mut App) {
     open_impl(w, cx, None);
 }
@@ -398,7 +402,10 @@ impl Settings {
             Section(section) => self.select(section, cx),
             Language(lang) => edit(cx, |p| p.language = lang.into()),
             Theme(name) => edit(cx, |p| p.theme = name.into()),
-            Time(ms) => edit(cx, |p| p.analysis_ms = ms),
+            Time(ms) => {
+                edit(cx, |p| p.analysis_ms = ms);
+                cx.set_global(AnalysisTime(ms));
+            }
             Top(v) => edit(cx, |p| p.always_on_top = v),
             #[cfg(windows)]
             Exclude(v) => edit(cx, |p| p.exclude_from_capture = v),

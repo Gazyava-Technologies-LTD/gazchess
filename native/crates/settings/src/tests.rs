@@ -413,6 +413,29 @@ fn startup_restores_a_displaced_file_after_an_interrupted_swap() {
 }
 
 #[test]
+fn committed_pair_survives_failed_journal_cleanup() {
+    let store = Store::isolated();
+    let mut disk = Disk::new(store.paths().clone());
+    let mut draft = disk.load(disk.read()).unwrap();
+    draft.language = "lv".into();
+    draft.bindings.insert("undo".into(), "F5".into());
+
+    crate::disk::FAIL_SWAP_CLEANUP.set(true);
+    let saved = disk.save(&draft, false);
+    let journal = store.config_dir().join(".gazchess-pending-keybinds.toml");
+    let pending = journal.is_file();
+    let files = disk.read();
+    crate::disk::FAIL_SWAP_CLEANUP.set(false);
+
+    saved.unwrap();
+    assert!(pending);
+    assert_eq!(disk.load(files).unwrap(), draft);
+    assert!(journal.is_file());
+    assert_eq!(disk.load(disk.read()).unwrap(), draft);
+    assert!(!journal.exists());
+}
+
+#[test]
 fn conflict_preserves_both_versions_until_reload() {
     let mut store = Store::isolated();
     let path = store.config_dir().join("settings.toml");

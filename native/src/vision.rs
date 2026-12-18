@@ -620,11 +620,14 @@ fn complete(cx: &mut App) {
     cx.refresh_windows();
 }
 
+pub(crate) fn smoke_stop(cx: &mut App) {
+    cx.global_mut::<State>().request = Some(Action::Stop);
+}
+
 pub fn poll(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>) {
     sync_source(cx);
     if std::mem::take(&mut cx.global_mut::<State>().stop_on_source_change) {
-        crate::picker::cancel(cx);
-        widget.stop();
+        widget.stop_capture(cx);
         cx.notify();
         cx.refresh_windows();
     }
@@ -666,13 +669,13 @@ pub fn poll(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>)
             settings::open_at(w, cx, "capture", widget.purpose(), false);
         }
         Action::Stop => {
-            widget.stop();
+            widget.stop_capture(cx);
             reset(cx);
         }
         Action::Reject(id) => {
             if state(cx).draft.as_ref().is_some_and(|d| d.id == id) {
                 cx.global_mut::<State>().draft = None;
-                widget.stop();
+                widget.stop_capture(cx);
                 reset(cx);
             }
         }
