@@ -127,6 +127,14 @@ fn update_labels_and_vision_template_exist_in_every_locale() {
 }
 
 #[test]
+fn vision_package_busy_notice_uses_localized_text() {
+    let key = "vision_package.busy";
+    let notice = messages::notice(key, true);
+    assert!(translations(key).contains(&notice.text.as_str()));
+    assert_eq!(notice.hint, notice.text);
+}
+
+#[test]
 fn switch_explicitly_without_touching_data() {
     let raw = "r1bqk2r/pp1p1ppp/2p2n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w kq - 0 7";
     for code in LANGUAGES {
