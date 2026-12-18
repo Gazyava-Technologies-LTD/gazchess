@@ -27,17 +27,49 @@ struct Alerts {
     since: Option<Instant>,
     presenting: bool,
     pending: bool,
+    generation: u64,
     popup: Option<WindowHandle<Toast>>,
-    opening: bool,
+    opening: Option<Task<()>>,
+    popup_failed: bool,
     outside: bool,
+    desktop: bool,
+    #[cfg(windows)]
     last_check: Option<Instant>,
 }
 impl Global for Alerts {}
 pub(crate) fn install(cx: &mut App) {
-    cx.set_global(Alerts::default());
+    cx.set_global(Alerts {
+        desktop: preferences::current(cx).experience.notifications == "desktop",
+        ..Default::default()
+    });
+    cx.observe_global::<preferences::Active>(|cx| {
+        let prefs = &preferences::current(cx).experience;
+        let desktop = prefs.notifications == "desktop";
+        let silent = prefs.do_not_disturb;
+        let state = cx.global_mut::<Alerts>();
+        if silent {
+            state.desktop = desktop;
+            dismiss(cx);
+        } else if state.desktop != desktop {
+            state.desktop = desktop;
+            state.generation = state.generation.wrapping_add(1);
+            state.outside = false;
+            state.popup_failed = false;
+            close_popup(cx);
+        } else {
+            return;
+        }
+        cx.refresh_windows();
+    })
+    .detach();
 }
 pub(crate) fn presenting(cx: &App) -> bool {
     cx.try_global::<Alerts>().is_some_and(|s| s.presenting)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn generation(cx: &App) -> u64 {
+    cx.global::<Alerts>().generation
 }
 
 pub(crate) fn post(key: &str, cx: &mut App) {
@@ -60,11 +92,16 @@ pub(crate) fn send(message: String, cx: &mut App) {
     }
     state.message = Some(message);
     state.pending = true;
+    state.generation = state.generation.wrapping_add(1);
+    state.popup_failed = false;
+    state.outside = false;
+    close_popup(cx);
 }
 
 pub(crate) fn present(cx: &mut App) {
     dismiss(cx);
     cx.global_mut::<Alerts>().presenting = true;
+    audio::sync_mute(cx);
     for window in cx.windows() {
         let _ = window.update(cx, |_, w, _| w.minimize_window());
     }
@@ -75,10 +112,13 @@ fn dismiss(cx: &mut App) {
     state.pending = false;
     state.outside = false;
     state.since = None;
+    state.generation = state.generation.wrapping_add(1);
     close_popup(cx);
 }
 fn close_popup(cx: &mut App) {
-    if let Some(h) = cx.global_mut::<Alerts>().popup.take() {
+    let state = cx.global_mut::<Alerts>();
+    state.opening = None;
+    if let Some(h) = state.popup.take() {
         let _ = h.update(cx, |_, w, _| w.remove_window());
     }
 }
@@ -152,7 +192,9 @@ pub(crate) fn overlay(cx: &App) -> Option<impl IntoElement> {
 
 fn show(w: &Window, cx: &mut App) {
     let Some(display) = w.display(cx) else {
-        cx.global_mut::<Alerts>().outside = false;
+        let state = cx.global_mut::<Alerts>();
+        state.outside = false;
+        state.popup_failed = true;
         return;
     };
     let bounds = display.bounds();
@@ -174,25 +216,39 @@ fn show(w: &Window, cx: &mut App) {
         is_movable: false,
         ..Default::default()
     };
-    cx.global_mut::<Alerts>().opening = true;
-    let task = crate::privacy::open(cx, options, |w, cx| {
-        tray::desktop(w);
+    let generation = cx.global::<Alerts>().generation;
+    let task = crate::privacy::open(cx, options, move |w, cx| {
+        if may_open(generation, cx) {
+            tray::desktop(w);
+            cx.global_mut::<Alerts>().popup = w.window_handle().downcast::<Toast>();
+        } else {
+            w.remove_window();
+        }
         cx.new(|_| Toast)
     });
-    cx.spawn(async move |cx| {
-        let result = task.await;
-        cx.update(|cx| {
-            let state = cx.global_mut::<Alerts>();
-            state.opening = false;
-            state.popup = result.ok();
-            state.outside &= state.popup.is_some();
-            if !state.outside {
-                close_popup(cx);
-            }
-            cx.refresh_windows();
-        });
-    })
-    .detach();
+    let completion = cx.spawn(async move |cx| {
+        if task.await.is_err() {
+            cx.update(|cx| {
+                if may_open(generation, cx) {
+                    let state = cx.global_mut::<Alerts>();
+                    state.outside = false;
+                    state.popup_failed = true;
+                    cx.refresh_windows();
+                }
+            });
+        }
+    });
+    cx.global_mut::<Alerts>().opening = Some(completion);
+}
+
+fn may_open(generation: u64, cx: &App) -> bool {
+    let state = cx.global::<Alerts>();
+    let prefs = &preferences::current(cx).experience;
+    state.generation == generation
+        && state.outside
+        && !state.presenting
+        && !prefs.do_not_disturb
+        && prefs.notifications == "desktop"
 }
 
 pub(crate) fn tick(w: &Window, cx: &mut Context<Workbench>) {
@@ -200,6 +256,7 @@ pub(crate) fn tick(w: &Window, cx: &mut Context<Workbench>) {
     if state.presenting {
         if w.is_window_active() {
             cx.global_mut::<Alerts>().presenting = false;
+            audio::sync_mute(cx);
         }
         return;
     }
@@ -220,21 +277,30 @@ pub(crate) fn tick(w: &Window, cx: &mut Context<Workbench>) {
         cx.notify();
         return;
     }
-    if pending
+    #[cfg(windows)]
+    let check = pending
         || state.outside
             && state
                 .last_check
-                .is_none_or(|t| t.elapsed() > Duration::from_millis(150))
-    {
+                .is_none_or(|t| t.elapsed() > Duration::from_millis(150));
+    #[cfg(target_os = "linux")]
+    let check = pending || desktop;
+    if check {
         let fs = if desktop {
             tray::fullscreen(w, cx)
         } else {
             None
         };
-        let outside = route(silent, false, desktop, fs) == Route::Desktop;
+        let outside = !state.popup_failed && route(silent, false, desktop, fs) == Route::Desktop;
         let s = cx.global_mut::<Alerts>();
+        #[cfg(windows)]
+        {
+            s.last_check = Some(Instant::now());
+        }
+        if !pending && s.outside == outside {
+            return;
+        }
         s.outside = outside;
-        s.last_check = Some(Instant::now());
         if pending {
             s.since = Some(Instant::now());
             s.pending = false;
@@ -243,7 +309,7 @@ pub(crate) fn tick(w: &Window, cx: &mut Context<Workbench>) {
             close_popup(cx);
         } else if let Some(h) = s.popup {
             let _ = h.update(cx, |_, _, cx| cx.notify());
-        } else if !s.opening {
+        } else if s.opening.is_none() {
             show(w, cx);
         }
         if pending {
