@@ -282,7 +282,7 @@ fn press(
 ) -> Stateful<Div> {
     let t = theme(cx);
     let click = action.clone();
-    row()
+    let control = row()
         .h(px(26.))
         .px(px(7.))
         .rounded(px(3.))
@@ -317,7 +317,8 @@ fn press(
                     cx.notify();
                 }
             }
-        }))
+        }));
+    super::reveal_on_tab(control, cx)
 }
 
 fn group(title: impl Into<SharedString>, t: Theme) -> Div {

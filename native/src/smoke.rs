@@ -205,27 +205,69 @@ fn check_fen(main: View, cx: &mut AsyncApp, fen: &str) -> Result<(), String> {
     }
 }
 
-async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Result<(), String> {
-    use settings::{Control, Settings};
-    let (fen, area) = main.read_with(cx, |v, _| (v.game.fen(), v.area)).unwrap();
-    let before = trainer.read_with(cx, |v, _| v.game.fen()).unwrap();
-    press_key(main, cx, ",", true);
-    action(main, cx, Command::Settings);
+async fn wait_for_settings(cx: &mut AsyncApp) -> Result<WindowHandle<settings::Settings>, String> {
     let deadline = Instant::now() + Duration::from_secs(5);
-    let settings = loop {
-        if let Some(view) =
-            cx.update(|cx| cx.windows().iter().find_map(|h| h.downcast::<Settings>()))
-        {
-            break view;
+    loop {
+        if let Some(view) = cx.update(|cx| {
+            cx.windows()
+                .iter()
+                .find_map(|h| h.downcast::<settings::Settings>())
+        }) {
+            return Ok(view);
         }
         if Instant::now() > deadline {
-            return Err("settings did not open".into());
+            return Err("Ctrl+, did not open Settings".into());
         }
         cx.background_executor()
             .timer(Duration::from_millis(18))
             .await;
-    };
-    action(main, cx, Command::Settings);
+    }
+}
+
+async fn verify_settings_entry<C, H: PartialEq>(
+    cx: &mut C,
+    shortcut: impl AsyncFnOnce(&mut C) -> Result<H, String>,
+    activate: impl AsyncFnOnce(&mut C) -> Result<H, String>,
+) -> Result<H, String> {
+    let opened = shortcut(cx).await?;
+    if activate(cx).await? != opened {
+        return Err("Settings activation replaced the original window".into());
+    }
+    Ok(opened)
+}
+
+async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Result<(), String> {
+    use settings::{Control, Settings};
+    let (fen, area) = main.read_with(cx, |v, _| (v.game.fen(), v.area)).unwrap();
+    let before = trainer.read_with(cx, |v, _| v.game.fen()).unwrap();
+    let settings = verify_settings_entry(
+        cx,
+        async |cx: &mut AsyncApp| {
+            if cx.update(|cx| {
+                cx.windows()
+                    .iter()
+                    .any(|h| h.downcast::<Settings>().is_some())
+            }) {
+                return Err("Settings was already open before Ctrl+,".into());
+            }
+            press_key(main, cx, ",", true);
+            wait_for_settings(cx).await
+        },
+        async |cx: &mut AsyncApp| {
+            action(main, cx, Command::Settings);
+            cx.update(|cx| {
+                let mut windows = cx
+                    .windows()
+                    .into_iter()
+                    .filter_map(|h| h.downcast::<Settings>());
+                match (windows.next(), windows.next()) {
+                    (Some(view), None) => Ok(view),
+                    _ => Err("expected one Settings window after activation".into()),
+                }
+            })
+        },
+    )
+    .await?;
     let control =
         |cx: &mut AsyncApp, cmd| settings.update(cx, |s, w, cx| s.act(cmd, w, cx)).unwrap();
     for lang in ["ru", "uk", "be", "lv", "en-femboy", "en"] {
@@ -270,7 +312,25 @@ async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Re
     crate::alerts::smoke(cx).await?;
     control(cx, Control::Section("updates"));
     crate::updates::smoke(cx).await?;
+    settings::smoke_tab_scroll(settings, cx).await?;
     control(cx, Control::Section("appearance"));
+    settings
+        .update(cx, |s, _, cx| {
+            s.start_editor(cx);
+            cx.notify();
+        })
+        .map_err(|e| e.to_string())?;
+    cx.background_executor()
+        .timer(Duration::from_millis(100))
+        .await;
+    settings
+        .update(cx, |s, w, cx| {
+            s.smoke_color_tab(w, cx)?;
+            s.key(&key("escape", false), w, cx);
+            s.key(&key("escape", false), w, cx);
+            Ok::<(), String>(())
+        })
+        .map_err(|e| e.to_string())??;
     // Each preset updates both windows without changing the session, even
     // with an independent board palette, a custom arrow and a different set.
     let original = cx.update(|cx| preferences::current(cx).board.clone());
@@ -878,5 +938,48 @@ pub async fn run(main: View, start: Instant, cx: &mut AsyncApp) {
         .unwrap_or(false)
     {
         action(main, cx, Command::Discard);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_settings_entry;
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    #[test]
+    fn settings_activation_cannot_mask_a_failed_shortcut() {
+        let run = |shortcut, activation| {
+            let mut events = Vec::new();
+            let result = {
+                let mut check = pin!(verify_settings_entry(
+                    &mut events,
+                    async |events: &mut Vec<_>| {
+                        events.push("shortcut");
+                        shortcut
+                    },
+                    async |events: &mut Vec<_>| {
+                        events.push("activate");
+                        Ok(activation)
+                    },
+                ));
+                let Poll::Ready(result) =
+                    check.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+                else {
+                    panic!("immediately ready test inputs stalled");
+                };
+                result
+            };
+            (result, events)
+        };
+        assert_eq!(
+            run(Err("timeout".into()), 7),
+            (Err("timeout".into()), vec!["shortcut"])
+        );
+        assert_eq!(run(Ok(7), 7), (Ok(7), vec!["shortcut", "activate"]));
+        assert!(run(Ok(7), 8).0.is_err());
     }
 }
