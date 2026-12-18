@@ -6,7 +6,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
 };
 
 pub const VISION_MODEL: &[u8] = include_bytes!("../assets/chess-tiles-v2.onnx");
@@ -20,16 +20,65 @@ pub enum Runtime {
     Disabled,
 }
 
-static SELECTED: Mutex<Runtime> = Mutex::new(Runtime::Bundled);
-static LOADED: OnceLock<(Runtime, Environment)> = OnceLock::new();
+struct RuntimeState<E> {
+    selected: Runtime,
+    pinned: Option<PathBuf>,
+    environment: Option<E>,
+}
+
+impl<E> RuntimeState<E> {
+    const fn new() -> Self {
+        Self {
+            selected: Runtime::Bundled,
+            pinned: None,
+            environment: None,
+        }
+    }
+
+    fn select(&mut self, runtime: Runtime) -> bool {
+        let usable = self
+            .pinned
+            .as_ref()
+            .is_none_or(|path| runtime_path(&runtime).as_ref() == Ok(path));
+        self.selected = runtime;
+        usable
+    }
+
+    fn environment<B: FnOnce() -> Result<E, String>>(
+        &mut self,
+        path: &Path,
+        init: impl FnOnce(&Path) -> Result<B, String>,
+    ) -> Result<&E, String> {
+        if self.pinned.as_deref().is_some_and(|pinned| pinned != path) {
+            return Err("ONNX Runtime · restart".into());
+        }
+        if self.environment.is_none() {
+            let build = init(path)?;
+            // ORT pins the dylib when init_from succeeds, before build can fail.
+            self.pinned = Some(path.to_owned());
+            self.environment = Some(build()?);
+        }
+        Ok(self.environment.as_ref().unwrap())
+    }
+}
+
+static RUNTIME: Mutex<RuntimeState<Environment>> = Mutex::new(RuntimeState::new());
+
+fn runtime_path(runtime: &Runtime) -> Result<PathBuf, String> {
+    match runtime {
+        Runtime::Bundled => bundled_runtime(),
+        Runtime::Profile(path) => Ok(path.clone()),
+        Runtime::Disabled => Err("Vision".into()),
+    }
+}
 
 /// Returns false when ORT has already mapped a different version. The
 /// application must restart before using a new library in that case.
 pub fn select_runtime(runtime: Runtime) -> bool {
-    let mut selected = SELECTED.lock().unwrap_or_else(|e| e.into_inner());
-    let usable = LOADED.get().is_none_or(|(loaded, _)| loaded == &runtime);
-    *selected = runtime;
-    usable
+    RUNTIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .select(runtime)
 }
 
 pub fn bundled_runtime() -> Result<PathBuf, String> {
@@ -90,18 +139,19 @@ struct Verified {
 
 fn verify(runtime: &Runtime) -> Result<Verified, String> {
     const MODEL_HASH: &str = "883f6a8e639e6d6b6399b3fda0508ad772e3c6f9cefa2e678a13f27b9fa6248d";
-    let (path, model) = match runtime {
+    let path = runtime_path(runtime)?;
+    let model = match runtime {
         Runtime::Disabled => return Err("Vision".into()),
         Runtime::Bundled => {
             if !valid(VISION_MODEL, MODEL_HASH) {
                 return Err("Fenshot · SHA-256".into());
             }
-            (bundled_runtime()?, Cow::Borrowed(VISION_MODEL))
+            Cow::Borrowed(VISION_MODEL)
         }
         Runtime::Profile(path) => {
             let file = path.with_file_name("chess-tiles-v2.onnx");
             let (_, bytes) = checked(&file, VISION_MODEL.len() as u64, MODEL_HASH)?;
-            (path.clone(), Cow::Owned(bytes))
+            Cow::Owned(bytes)
         }
     };
     #[cfg(windows)]
@@ -138,22 +188,17 @@ pub fn verify_runtime(runtime: &Runtime) -> bool {
 }
 
 pub fn session() -> Result<Session, String> {
-    // Keep the environment only after a successful load. In particular a
-    // missing runtime must not poison future attempts after offline repair.
-    let selected = SELECTED.lock().unwrap_or_else(|e| e.into_inner());
-    let verified = verify(&selected)?;
-    if LOADED.get().is_none() {
-        let env = ort::init_from(&verified.path)
-            .map_err(|e| format!("ONNX Runtime: {e}"))?
-            .with_telemetry(false)
-            .build()
-            .map_err(|e| format!("ONNX Runtime: {e}"))?;
-        let _ = LOADED.set((selected.clone(), env));
-    }
-    let (loaded, env) = LOADED.get().unwrap();
-    if loaded != &*selected {
-        return Err("ONNX Runtime · restart".into());
-    }
+    let mut runtime = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+    let verified = verify(&runtime.selected)?;
+    let env = runtime.environment(&verified.path, |path| {
+        let builder = ort::init_from(path).map_err(|e| format!("ONNX Runtime: {e}"))?;
+        Ok(move || {
+            builder
+                .with_telemetry(false)
+                .build()
+                .map_err(|e| format!("ONNX Runtime: {e}"))
+        })
+    })?;
     Session::builder(env)
         .map_err(|e| e.to_string())?
         .with_intra_threads(1)
@@ -247,6 +292,34 @@ pub fn classify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_pins_the_library_even_if_environment_creation_fails() {
+        let a = Path::new("runtime-a");
+        let b = Path::new("runtime-b");
+        let mut state = RuntimeState::new();
+        assert_eq!(
+            state.environment(a, |_| Ok(|| Err("build".into()))),
+            Err("build".into())
+        );
+        assert!(!state.select(Runtime::Profile(b.into())));
+        assert!(
+            state
+                .environment(b, |_| Ok(|| Ok(2)))
+                .unwrap_err()
+                .contains("restart")
+        );
+        assert!(state.select(Runtime::Profile(a.into())));
+        assert_eq!(state.environment(a, |_| Ok(|| Ok(1))), Ok(&1));
+
+        let mut state = RuntimeState::new();
+        assert_eq!(
+            state.environment::<fn() -> Result<i32, String>>(a, |_| Err("init".into())),
+            Err("init".into())
+        );
+        assert!(state.select(Runtime::Profile(b.into())));
+        assert_eq!(state.environment(b, |_| Ok(|| Ok(2))), Ok(&2));
+    }
 
     #[test]
     #[ignore = "requires the platform ONNX Runtime installed by the provisioning script"]
