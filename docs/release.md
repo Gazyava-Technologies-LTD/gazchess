@@ -1,10 +1,12 @@
-### What’s new in GazChess 1.2.0
+### What’s new in GazChess 1.2.1
 
-- **Engine Arena.** Open the engine menu to run local round robins. Follow live boards, resume interrupted tournaments and save individual games to your Library.
-- **Strength.** Compare relative Elo by configuration, tournament and clock. Scientific results have a separate pool. Benchmark overlays now accept more than three runs.
-- **Hardware.** Inspect CPU features and available sensors. Smart Install suggests a Windows Lc0 GPU package and runs a test search. Linux users can approve an installed Lc0 executable.
-- **Themes and language.** Preview built-in and custom themes in the title bar. English (Femboy) now uses playful uwu spelling.
-- **Capture fix.** Uncertain readings stay in the widget. Click Check position to open review.
+- **Screen capture.** Losing a board or changing displays keeps the error in the widget. Open position review when you are ready. New frames preserve your pending corrections.
+- **Engine Arena.** Improved shutdown and resume behavior, engine verification and saving games to the Library.
+- **Small displays.** Settings fits the available work area and wraps controls at high display scaling.
+- **Portable and Nightly updates.** A recovery journal helps restore interrupted updates on the next launch. Keep the backup and profile if the application cannot start.
+- **Reliability.** Improved settings file handling, PGN imports, engine process cleanup and installer checks.
+
+Thanks to @kuroleesov for the audit and fixes in [#7](https://github.com/Gazyava-Technologies-LTD/gazchess/pull/7).
 
 ### Installation
 

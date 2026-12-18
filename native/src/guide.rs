@@ -461,6 +461,7 @@ impl Guide {
         let mut d = col();
         let [academy, workbench, vision] = feature_changes();
         for (version, key, description) in [
+            ("1.2.1", "fixed", msg("stability_update").into()),
             ("1.2.0", "new", msg("arena_update").into()),
             ("1.1.0", "changed", msg("palette_update").into()),
             ("1.0.0", "changed", msg("narrow").into()),
