@@ -1,25 +1,25 @@
 # gazchess-vision
 
-Модуль принимает кадр RGBA без отступов между строками. `find_board` возвращает левый верхний угол и сторону доски в пикселях. `stable` сравнивает два квадратных фрагмента перед запуском распознавания. Модуль не открывает экран и не сохраняет кадры.
+Pass a tightly packed RGBA frame without row padding. `find_board` returns the top-left corner and side length in pixels. `stable` compares two square crops before recognition. The library never opens the display or saves frames.
 
-Для нового захвата создайте `Recognizer` в рабочем потоке и передайте в `set_reference` известную расстановку в порядке a8…h1. `read` возвращает фигуры и подсветку **в экранном порядке**. Верхний левый угол имеет индекс 0, пустая клетка обозначается точкой. `flipped` оценивает ориентацию при старте. Зафиксируйте её на время сессии, поскольку после размена последних пешек определить направление по одному кадру не всегда возможно.
+For each capture session, create a `Recognizer` on a worker thread. Pass the known position to `set_reference` in a8…h1 order. `read` returns pieces and highlights **in screen order**. Index 0 is the top-left square and a period denotes an empty square. Estimate orientation with `flipped` at startup and keep it fixed for the session. Once the last pawns disappear, a single frame may be ambiguous.
 
-## Установка на Windows x64
+## Windows x64 setup
 
-Из корня репозитория выполните
+From the repository root, run
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File native/crates/vision/fetch-runtime.ps1
 cargo test --manifest-path native/crates/vision/Cargo.toml
 ```
 
-Файл [chess-tiles-v2.onnx](assets/chess-tiles-v2.onnx) взят из `model/` пакета [@scoriiu/fenshot 0.1.6](https://www.npmjs.com/package/@scoriiu/fenshot/v/0.1.6) и встроен в программу вместе с контурами фигур тренажёра. [Лицензия на модель](assets/LICENSE-fenshot.txt) входит в комплект. Скрипт проверяет SHA-256 весов и загружает архив [Microsoft ONNX Runtime 1.32.0 для CPU](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0). После сверки SHA-256 архива он извлекает DLL и уведомления о лицензиях в локальный каталог `runtime/`.
+The application embeds [chess-tiles-v2.onnx](assets/chess-tiles-v2.onnx) from the `model/` directory in [@scoriiu/fenshot 0.1.6](https://www.npmjs.com/package/@scoriiu/fenshot/v/0.1.6) alongside the training board’s piece outlines. The distribution includes the [model license](assets/LICENSE-fenshot.txt). The script checks the weights and [Microsoft ONNX Runtime 1.32.0 CPU archive](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0) against their SHA-256 digests before extracting the DLL and notices to `runtime/`.
 
-В отладочной сборке DLL доступна из `runtime/`. Для запуска релизной сборки положите `onnxruntime.dll` рядом с исполняемым файлом. [Скрипт поставки](../../build.ps1) делает это автоматически. Распознавание работает без сети.
+Debug builds load the DLL from `runtime/`. Release builds need `onnxruntime.dll` beside the executable. The [build script](../../build.ps1) copies it there. Recognition works offline.
 
-## Сравнение с эталоном
+## Reference images
 
-Синтетические проверки геометрии, тем Graphite и Carbon, калибровки и перекрытия выполняются обычным `cargo test`. Дополнительная проверка читает шесть локальных PNG и `testset-manifest.json` из `.smoke/` в корне проекта. Скриншоты в репозиторий не входят.
+Run `cargo test` for synthetic geometry, Graphite and Carbon themes, calibration and occlusion tests. The optional corpus test reads six PNG files and `testset-manifest.json` from `.smoke/` in the repository root. These images stay outside the repository.
 
 ```powershell
 cargo test --manifest-path native/crates/vision/Cargo.toml --release fenshot_corpus -- --ignored --nocapture

@@ -1,31 +1,31 @@
-# Компоненты GazChess
+# GazChess components
 
-Каталог и контрольные суммы встроены в [манифест приложения](src/catalog.rs). При запуске и проверке обновлений модуль читает локальные данные. Подключение к GitHub выполняется только для явно выбранной установки из сети. Дополнительные движки не входят в репозиторий или поставку GazChess.
+The application embeds its catalog and checksums in the [manifest](src/catalog.rs). Startup and component update checks use local data. Only an explicit online installation contacts GitHub. Optional engines are distributed separately.
 
-| Движок и исходники | Проверенный вариант поставки | Веса |
-|---|---|---|
-| [Leela Chess Zero 0.32.1](https://github.com/LeelaChessZero/lc0/tree/v0.32.1) | [Windows x64, CPU OpenBLAS](https://github.com/LeelaChessZero/lc0/releases/tag/v0.32.1) | Файл `791556.pb.gz` из ZIP устанавливается рядом с `lc0.exe` |
-| [Berserk 14](https://github.com/jhonnold/berserk/tree/14) | [Windows x64 с POPCNT](https://github.com/jhonnold/berserk/releases/tag/14) | [Встроенная сеть](https://github.com/jhonnold/berserk/blob/14/src/makefile) `berserk-9b84c340af7e.nn` |
-| [Reckless 0.9.0](https://github.com/codedeliveryservice/Reckless/tree/v0.9.0) | [Windows x64 и Linux x86_64, generic](https://github.com/codedeliveryservice/Reckless/releases/tag/v0.9.0) | NNUE в составе движка |
+| Engine and source | Verified build | Weights |
+| --- | --- | --- |
+| [Leela Chess Zero 0.32.1](https://github.com/LeelaChessZero/lc0/tree/v0.32.1) | [Windows x64, CPU OpenBLAS](https://github.com/LeelaChessZero/lc0/releases/tag/v0.32.1) | The installer places `791556.pb.gz` from the ZIP beside `lc0.exe`. |
+| [Berserk 14](https://github.com/jhonnold/berserk/tree/14) | [Windows x64 with POPCNT](https://github.com/jhonnold/berserk/releases/tag/14) | [Embedded network](https://github.com/jhonnold/berserk/blob/14/src/makefile) `berserk-9b84c340af7e.nn` |
+| [Reckless 0.9.0](https://github.com/codedeliveryservice/Reckless/tree/v0.9.0) | [Generic Windows x64 and Linux x86_64](https://github.com/codedeliveryservice/Reckless/releases/tag/v0.9.0) | Embedded NNUE |
 
-## Установка
+## Installation
 
-Интерфейс подтверждает источник, путь и запуск, останавливает задачи выбранного движка и вызывает `install` в рабочем потоке. Для локальной установки Leela выбирают исходный ZIP. Для Berserk и Reckless принимается файл из официального релиза или ZIP с одним таким файлом под исходным именем. Произвольный UCI-файл подключается отдельно через Add engine.
+The UI asks you to confirm the source, path and permission to run the engine. It stops tasks for that engine and calls `install` on a worker thread. For offline installation, select the original Leela ZIP. For Berserk or Reckless, provide the official binary or a ZIP containing only that file under its original name. Use **Add engine** for other UCI executables.
 
-Имена файлов и SHA-256 берутся из приложения. После проверки файлов и ответов на `uci` и `isready` установщик атомарно заменяет файл `active` в каталоге компонента. Ошибка до этой операции оставляет предыдущую версию доступной. Отмена проверяется между чтениями и до переключения. Сетевой запрос и пробный запуск имеют собственные тайм-ауты.
+The application supplies the filenames and SHA-256 values. After checking files and responses to `uci` and `isready`, the installer atomically replaces the component’s `active` file. Earlier failures leave the previous version available. The worker checks cancellation between reads and before switching versions. Network requests and test launches have separate timeouts.
 
-При обновлении каталога сверьте хеши, размеры и условия распространения с официальным выпуском. Предыдущий проверенный манифест перенесите в `HISTORY` для локального использования ранее установленной версии. Повреждённые компоненты предлагаются к переустановке.
+When updating the catalog, compare hashes, sizes and redistribution terms with the official release. Move the previous verified manifest into `HISTORY` so existing installations still work offline. GazChess offers to reinstall damaged components.
 
 ## GazChess Vision 1.0.0
 
-Штатная установка Standard или Portable использует встроенную [модель Fenshot 0.1.6](../vision/assets/chess-tiles-v2.onnx) и [ONNX Runtime 1.32.0 для CPU](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0). Удаление в Components отключает Vision для текущего профиля. Файлы приложения сохраняются, поэтому при исправной поставке штатную версию можно вернуть без сети.
+Both Standard and Portable use the bundled [Fenshot 0.1.6 model](../vision/assets/chess-tiles-v2.onnx) and [ONNX Runtime 1.32.0 for CPU](https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0). Removing Vision in Components disables it for the current profile. The application files remain intact, allowing offline restoration if the bundle is healthy.
 
-Для восстановления отсутствующей библиотеки выберите загрузку или укажите исходный архив Microsoft. На Windows нужен `onnxruntime-win-x64-1.32.0.zip`, на Linux — `onnxruntime-linux-x64-1.32.0.tgz`. Установщик сверяет SHA-256 по [манифесту](src/vision.rs), создаёт копию модели из ресурсов приложения и помещает её вместе с библиотекой и лицензиями в `components/vision` каталога данных. Пользовательские модели не загружаются.
+To recover a missing library, download it or select the original Microsoft archive. Use `onnxruntime-win-x64-1.32.0.zip` on Windows or `onnxruntime-linux-x64-1.32.0.tgz` on Linux. The installer verifies SHA-256 against the [manifest](src/vision.rs) and copies the embedded model, library and notices to `components/vision` under the data directory. It does not load custom models.
 
-До переключения отдельный процесс проверяет запуск и выполняет вывод модели. Для диагностики `gazchess --check-vision` проверяет штатный комплект. Необязательный аргумент — абсолютный путь к библиотеке в каталоге полностью установленного компонента. Если текущий процесс уже загрузил другую библиотеку, Components сообщит о необходимости перезапуска. При запуске повторяется очистка ранее заблокированных файлов загруженной копии.
+A child process tests startup and inference before activation. Run `gazchess --check-vision` to test the bundle. You can also pass the absolute path to the library in a complete component installation. Components requests a restart if the process has loaded a different library. Startup retries cleanup of previously locked files.
 
-## Проверки
+## Tests
 
-Из корня репозитория запустите `cargo test --locked --release --manifest-path native/Cargo.toml -p gazchess-components`. Тесты компилируют локальный имитатор UCI и не обращаются к сети. Для дополнительной проверки содержимого ZIP Leela задайте `GAZCHESS_TEST_LC0_ZIP` с полным путём к архиву и повторите тест. Движок из архива при этом не запускается.
+Run `cargo test --locked --release --manifest-path native/Cargo.toml -p gazchess-components` from the repository root. The tests compile a local UCI simulator and work offline. To inspect the Leela ZIP without running its engine, set `GAZCHESS_TEST_LC0_ZIP` to the archive’s absolute path and repeat the test.
 
-Тест `vision_profile` использует архив ONNX Runtime из локального кэша подготовки зависимостей. Можно передать путь явно через `GAZCHESS_TEST_ORT_ZIP` или `GAZCHESS_TEST_ORT_TGZ`. С архивом проверяются установка, самопроверка в отдельном процессе, отмена, повреждение модели, переустановка, удаление и возврат штатной версии. Без архива выполняется только проверка отключения.
+The `vision_profile` test uses the cached ONNX Runtime archive. Override its location with `GAZCHESS_TEST_ORT_ZIP` or `GAZCHESS_TEST_ORT_TGZ`. With an archive, the test covers installation, a separate self-test process, cancellation, model corruption, reinstallation, removal and restoration of the bundle. Without one it checks only disabling Vision.

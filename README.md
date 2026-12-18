@@ -1,127 +1,126 @@
-# ![GazChess — широкое окно анализа и узкий виджет](docs/branding/cover.svg)
+# ![GazChess in Wide and Widget layouts](docs/branding/cover.svg)
 
-[![Desktop](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/workflows/desktop.yml)　[Скачать релиз](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest)　[Сборка из исходников](native/README.md)　[Лицензия AGPLv3](LICENSE)
+[![Desktop](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/Gazyava-Technologies-LTD/gazchess/actions/workflows/desktop.yml)　[Download](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest)　[Build from source](native/README.md)　[AGPLv3](LICENSE)
 
-Шахматный виджет на Rust и GPUI. Разбери позицию вручную, загрузи FEN или подключи **Generate Session** к тренировочной доске в середине партии. Stockfish 19 и распознавание фигур работают локально.
+GazChess is a desktop chess widget built with Rust and GPUI. Set up a position, paste a FEN, or press **Generate Session** to follow a practice board halfway through a game. Stockfish 19 and board recognition run locally.
 
-В **GazChess 1.0.0** можно открыть PGN, найти ошибку на графике и переиграть позицию в [Академии](#академия). [Библиотека](#библиотека-и-разбор) сохраняет партии, варианты и комментарии на твоём компьютере.
+Open a PGN in the [Library](#library-and-game-review), find a mistake on the evaluation graph and play the position again in the [Academy](#academy). Games, variations and comments stay on your computer.
 
-## Скачать и запустить
+## Download and run
 
-Открой [стабильный выпуск](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest) и выбери свою систему в таблице загрузок. Для первого запуска рекомендуем **Standard**. В каждом издании есть Stockfish, ONNX Runtime, модель Fenshot и лицензии.
+Choose a package from the [latest stable release](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest). **Standard** is the easiest way to get started. All editions include Stockfish, ONNX Runtime, the Fenshot model and license notices.
 
-| Издание | Windows 11 x64 | Linux x86_64 · Ubuntu 24.04 |
+| Edition | Windows 11 x64 | Ubuntu 24.04 x86_64 |
 | --- | --- | --- |
-| **Standard** · установка для повседневной работы | Открой `GazChess-v1.0.0-standard-windows-x86_64.msi` и запусти GazChess из меню «Пуск». | Из папки загрузок выполни `sudo apt install ./GazChess-v1.0.0-standard-linux-x86_64.deb`. Открой GazChess в меню приложений. |
-| **Portable** · отдельный профиль | Распакуй `GazChess-v1.0.0-portable-windows-x86_64.zip` и запусти `GazChess\GazChess.exe`. | Распакуй `GazChess-v1.0.0-portable-linux-x86_64.tar.gz` и запусти `./GazChess/gazchess`. |
-| **Nightly** · тестовая сборка | Распакуй ZIP из [предварительного выпуска](https://github.com/Gazyava-Technologies-LTD/gazchess/releases) и запусти `GazChess\GazChess.exe`. | Распакуй tar.gz из предварительного выпуска и запусти `./GazChess/gazchess`. |
+| Standard | Run the [MSI](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.0.0/GazChess-v1.0.0-standard-windows-x86_64.msi) and open GazChess from Start. | Download the [DEB](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.0.0/GazChess-v1.0.0-standard-linux-x86_64.deb), run `sudo apt install ./GazChess-v1.0.0-standard-linux-x86_64.deb` in your downloads folder and open GazChess from the applications menu. |
+| Portable | Extract the [ZIP](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.0.0/GazChess-v1.0.0-portable-windows-x86_64.zip) and run `GazChess\GazChess.exe`. | Extract the [tar.gz](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.0.0/GazChess-v1.0.0-portable-linux-x86_64.tar.gz) and run `./GazChess/gazchess`. |
+| Nightly | Extract the ZIP from a [prerelease](https://github.com/Gazyava-Technologies-LTD/gazchess/releases) when available. Run the EXE. | Extract the prerelease tar.gz and run the binary as above. |
 
-Сверь SHA-256 файла с `SHA256SUMS.txt` своего выпуска. Распаковывай архивы целиком в папку с правом записи. Portable хранит настройки и библиотеку в `data/` рядом с программой. При переносе копируй всю папку GazChess. Nightly использует тот же профиль, что и Standard.
+Check your download against `SHA256SUMS.txt` from the same release. Extract archives in full to a writable folder. Portable keeps settings and games in `data/` beside the executable, so copy the entire folder when moving it. Nightly shares the Standard profile.
 
-- **Windows.** Сборка без подписи издателя. При ошибке VCRUNTIME или MSVCP установи [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe).
-- **Linux.** Для захвата экрана нужен сеанс X11. Под Wayland доступен ручной разбор через XWayland. Для звука нужны `libpulse0` и совместимый с PulseAudio сервис.
+- **Windows** builds are unsigned. For missing VCRUNTIME or MSVCP files, install the [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe).
+- **Linux** requires X11 for live capture. Manual analysis works through XWayland. Audio needs `libpulse0` and a PulseAudio-compatible service.
 
-[Что проверено в 1.0.0](docs/STABLE.md) · [Подробнее об изданиях](docs/releasing.md)
+[Release checks](docs/STABLE.md) · [Packaging and editions](docs/releasing.md)
 
-## Первая тренировка
+## Two ways to study a position
 
-1. Нажми на робота, выбери «За двоих» и сделай несколько ходов. Размести виджет рядом с доской на том же мониторе.
-2. Нажми **Generate Session** («Начать сессию» в русском интерфейсе) или **G**. Виджет найдёт сетку и покажет позицию. Если открыто несколько досок, нажми кнопку с рамкой и выдели ровно 64 клетки без полей и подписей.
-3. Проверь очередь хода и ориентацию под доской. Знак вопроса означает, что очередь ещё не подтверждена. При игре за чёрных нажми **Старт** в тренировочном окне, когда будешь готов к первому ходу бота.
-4. После хода на тренировочной доске изменятся стрелка, глубина и оценка. Если картинка перекрыта, убери препятствие. После переноса или масштабирования доски повтори поиск клавишей **R**.
-5. Нажми **Остановить** или **G**. Последняя подтверждённая позиция останется для разбора.
+| Wide · Carbon | Widget · Graphite |
+| :---: | :---: |
+| ![Wide layout with the evaluation, forecast and analysis time beside the board](docs/branding/wide.png) | ![Widget layout showing a suggested move above the board](docs/branding/widget.png) |
 
-Захват включается вручную. Для поиска приложение читает кадр выбранного монитора, области или окна, затем обрабатывает область доски. Кадры не записываются на диск и не отправляются в сеть. GazChess не управляет браузером и не делает ходы на сайте.
+## First practice session
 
-Используй анализ для разбора и тренировок. Во время игры против людей движок запрещён правилами [Lichess](https://lichess.org/page/fair-play) и [Chess.com](https://www.chess.com/legal/fair-play).
+1. Click the robot, choose **Two players** and play a few moves. Keep the widget beside the practice board on the same display.
+2. Click **Generate Session** or press **G**. If several boards are visible, click the frame tool and select exactly the 64 squares, excluding margins and labels.
+3. Check orientation and whose turn it is. A question mark means the side to move is unconfirmed. When playing Black against the bot, press **Start** when you are ready for its first move.
+4. Play a move and watch the arrow, search depth and evaluation change. Clear any obstruction. Press **R** to search again after moving or resizing the board.
+5. Press **G** or click **Stop**. The last confirmed position stays available for analysis.
 
-## Управление
+Capture starts only when you request it. GazChess searches the selected monitor, region or window, then reads the board area. It neither uploads nor saves live frames. It does not control your browser or play moves on a website.
 
-| Действие | Управление |
+**Fair play** — use engine analysis for practice and review. [Lichess](https://lichess.org/page/fair-play) and [Chess.com](https://www.chess.com/legal/fair-play) prohibit engine assistance during games against other people.
+
+## Controls
+
+| Action | Shortcut or gesture |
 | --- | --- |
-| Сделать ход | Два клика или перетаскивание. При превращении пешки выбери фигуру или нажми Q, R, B, N. |
-| Отменить ход | Ctrl+Z |
-| Ввести позицию | **FEN** или Ctrl+V, затем Enter. Для отмены нажми Esc. |
-| Скопировать FEN | Кнопка с двумя листами или Ctrl+C |
-| Начать или остановить захват | G в окне виджета |
-| Повторить поиск | R в активной сессии |
-| Сменить тему или компоновку | Полукруг, разделённый прямоугольник и стрелки в заголовке |
+| Move a piece | Click twice or drag. Choose a promotion piece or press Q, R, B or N. |
+| Undo / redo | Ctrl+Z / Ctrl+Y |
+| Enter a position | Click FEN or press Ctrl+V, then Enter. Esc cancels. |
+| Copy FEN | Click the copy icon or press Ctrl+C. |
+| Start / stop capture | G in the widget |
+| Find the board again | R during a session |
+| Flip the board / pause analysis | F / Space outside a focused button |
+| Change theme or layout | Use the half-circle, split rectangle or arrows in the title bar. |
 
-## Настройки
+## Settings
 
-Нажми шестерёнку в заголовке или `Ctrl+,`. **Ctrl+F** переводит фокус в поиск. Параметры можно искать на выбранном языке и по английским названиям. **Tab** и **Shift+Tab** перемещают фокус, **Enter** и **Пробел** активируют кнопку. За пределами кнопок **Пробел** ставит анализ на паузу и возобновляет его. **F** переворачивает доску.
+Click the gear or press **Ctrl+,**. Use **Ctrl+F** to search in English or your selected language. Tab and Shift+Tab move focus. Enter or Space activates a button. To rebind a command, select its shortcut and press a new combination. GazChess previews both changes if a binding conflicts. Esc cancels.
 
-В общих настройках выбери язык системы или одну из шести локализаций. Доступны русский, украинский, белорусский, латышский, английский и English (Femboy). Оформление и время анализа можно менять и в самом виджете. В разделе клавиш нажми назначенную комбинацию и введи новую. При совпадении с другой командой GazChess покажет оба изменения перед заменой. **Esc** отменит запись.
+**General** offers automatic language selection, English, Russian, Ukrainian, Belarusian, Latvian and English (Femboy). The optional setup wizard covers language, theme, components, hardware and shortcuts. Reopen it here along with the tour, release notes, sound, notifications, Do Not Disturb and the [TOML editor](docs/SETTINGS.md). The Widget section includes tray behavior.
 
-В разделе **Оформление** доступны девять тем. Нажми «Изменить копию», задай акцент или выбери картинку. В режиме **Pixel Sommelier** нажми на элемент макета, чтобы выбрать его цвет. Закрепи удачные оттенки перед следующей генерацией. Пипетка берёт образец из макета. Сохрани копию или нажми Esc для отмены. Тему TOML можно передать другому пользователю. Для импорта перетащи её в настройки.
+**Appearance** offers nine themes. Edit a copy, choose an accent or load a background. In Pixel Sommelier, select a preview element, sample a color with the eyedropper and pin colors before generating another palette. Save the copy or cancel with Esc. Share the TOML file or drop it into Settings to import it.
 
-В разделе **Доска** можно отключить «Тема окна для доски», выбрать палитру клеток, поменять фигуры, стрелки и анимацию. Для выделения поля щёлкни правой кнопкой, для стрелки протяни её между полями. Shift, Ctrl и Alt меняют цвет, Esc стирает разметку. [Формат своего набора фигур](docs/THEMES.md#импорт-фигур).
+**Board** lets you unlink the board palette from the window and customize [pieces](docs/THEMES.md), arrows and animation. Right-click a square to highlight it or right-drag to draw an arrow. Shift, Ctrl and Alt change the color. Esc clears annotations.
 
-Путь к файлам показан в разделе «Общие». В Windows по умолчанию это `%LOCALAPPDATA%\GazChess`, в Linux — `$XDG_CONFIG_HOME/gazchess` или `~/.config/gazchess`. В издании Portable каталог `data` уже есть в архиве. Изменения в `settings.toml` и `keybinds.toml` применяются автоматически. Если файл повреждён, открой настройки, исправь указанную строку или экспортируй рабочие значения в отдельный TOML. Импорт показывает изменения перед применением.
+Find your profile in General. Standard uses `%LOCALAPPDATA%\GazChess` on Windows and `$XDG_CONFIG_HOME/gazchess` or `~/.config/gazchess` on Linux. Edits to `settings.toml` and `keybinds.toml` apply automatically. If parsing fails, fix the indicated line or export working values to a separate file. Imports show a preview.
 
-В разделе «О программе» доступны лицензии, версия и участники. При открытии раздела приложение запрашивает список участников у GitHub. Без сети отображается Gazyava Technologies LTD. Содержимое диагностики можно проверить перед копированием.
+**About** shows licenses, version and contributors. It requests the contributor list from GitHub when opened and shows Gazyava Technologies LTD offline. Review diagnostic data before copying it.
 
-## Как читать оценку
+## Reading an evaluation
 
-По одному кадру нельзя узнать всю историю партии. Для точных прав на рокировку, взятия на проходе и счётчиков заранее загрузи FEN той же позиции. В эндшпилях без пешек проверь ориентацию вручную. Мелкие перекрытия и нестандартные фигуры могут мешать распознаванию.
+Positive scores favor White. M3 means White can force mate in three. The percentages are Stockfish forecasts assuming strong play on both sides. Choose 0.3, 0.9 or 2.5 seconds per search. The training window also has its own simple bot.
 
-Оценка со знаком плюс означает преимущество белых. M3 означает мат белыми за три хода. Проценты отражают прогноз Stockfish при сильной игре обеих сторон. Время анализа можно менять между 0,3, 0,9 и 2,5 с. В тренировочном окне играет отдельный простой бот.
+A single frame cannot establish castling rights, en passant or move counters. Load the matching FEN first when these matter. Check orientation manually in pawnless endings. Overlays and unusual pieces can affect recognition.
 
-## Движки и замеры
+## Engines and benchmarks
 
-Нажми на название движка в строке состояния. Стрелка влево открывает характеристики, Escape возвращает на уровень выше. В **Настройки → Движок** выбери задачу и профиль. В режиме «Свой» доступны лимиты времени и глубины, число потоков, объём Hash и MultiPV, если выбранный движок объявляет эти опции. Наведи указатель на лучший ход, чтобы увидеть продолжения.
+Click the engine name in the status bar. Left opens details and Esc goes back. Under **Settings → Engine**, choose a task and profile. Custom settings include time, depth, threads, Hash and MultiPV when supported. Hover over the best move to see continuations.
 
-В **Компонентах** можно поставить [совместимую версию движка](native/crates/components/README.md) из сети или локального файла. Для собственной программы UCI нажми «Добавить движок». Подтверждение запуска выдаётся локально на конкретный путь и SHA-256. Импорт настроек не переносит разрешение. Отвязка сохраняет исходный файл.
+Use **Components** to install a [compatible engine](native/crates/components/README.md) online or from a local file. Adding a custom UCI engine requires local approval for its path and SHA-256. Imported settings carry no execution permission. Removing the association keeps the original file.
 
-В **Тесте движков** выбери программы и общий бюджет на позицию. Пока идёт тест, анализ виджета приостановлен. В архиве можно наложить до трёх результатов. Исходные данные записываются локально в `benchmarks/uci-*.json`. Отчёт содержит параметры устройства и пути к выбранным программам. Учитывай это, если делишься файлом с другими.
+Choose engines and a common time budget per position to benchmark them. Widget analysis pauses during the test. Overlay up to three saved runs. Reports in `benchmarks/uci-*.json` include hardware details and executable paths. Check these before sharing.
 
-## Захват и записи
+## Capture and recordings
 
-В **Настройки → Захват экрана** выбери монитор, область или одно окно. При запуске клавишей G используется выбранный источник. Для рамки можно запомнить координаты на конкретном дисплее. При смене масштаба или разрешения рамку нужно проверить заново. По умолчанию GazChess ждёт неподвижный кадр и проверяет ход. Режим «Каждый ход» добавляет ручное подтверждение каждой позиции.
+Under **Settings → Screen capture**, choose a monitor, region or window. **G** uses that source. You can remember a region per display. Recheck it after changing resolution or scale. GazChess waits for a stable frame and checks the move by default. Choose per-move confirmation to verify every position.
 
-Для разового разбора выбери «Картинка», открой PNG или JPEG либо вставь изображение. В окне проверки укажи очередь хода и ориентацию. Чтобы поменять фигуру, выбери её и нажми на поле. Кнопка × выбирает ластик. Точную исходную позицию можно вставить в формате FEN. Для калибровки под свой набор фигур сверь первый кадр, нажми «Калибровать» и проверь профиль на другой известной позиции. Профиль хранит признаки фигур без исходного кадра.
+For a single position, open or paste a PNG or JPEG. Confirm the turn and orientation, then select a piece and click a square to correct it. Use × to erase or paste an exact FEN. To calibrate a piece set, verify the first frame, calibrate and test on another known position. The profile stores piece features without the source image.
 
-**Видеозаписи** принимают локальные AVI с MJPEG. Для других форматов выбери установленный FFmpeg. Перед экспортом PGN сверь пропуски и спорные позиции. **Тест Vision** работает без захвата экрана на встроенном наборе. Подробнее о компонентах и хранении данных в [описании Vision](docs/VISION.md).
+Recordings support local MJPEG AVI files. Select an installed FFmpeg executable for other formats. Review gaps and ambiguous positions before exporting PGN. The [Vision benchmark](docs/VISION.md) uses built-in fixtures without screen capture.
 
-## Компоновки и вкладки
+## Layouts and tabs
 
-Нажми значок компоновки справа от темы или открой палитру команд клавишами **Ctrl+Shift+P**. Поиск понимает названия на всех шести языках. Чтобы свободно менять размер виджета, открой **Настройки → Оформление** и включи «Разрешить изменение размера окна». В разделе виджета отдельно включаются запоминание размеров и привязка к краям.
+Use the layout icon beside the theme switch or press **Ctrl+Shift+P**. Command search understands all six languages. Enable free resizing in Appearance. Size memory and edge snapping are separate Widget settings.
 
-| Действие | Как выполнить |
-| --- | --- |
-| Поменять расположение блоков | В меню компоновок открой редактор. Перетащи блок за название, задай высоту и нажми «Применить». Именованные шаблоны и текущая схема хранятся в `layouts/custom.toml`. |
-| Открыть партию рядом с текущей | В широком виде или студии нажми **Ctrl+T**. Переход между партиями — **Ctrl+Tab** и **Ctrl+Shift+Tab**. Закрыть текущую вкладку — **Ctrl+W**. Для переключения сначала останови захват. |
-| Вернуться к позиции | В студии выбери полуход в истории или на графике. **←** и **→** перемещают на один полуход, **Home** и **End** переходят к началу и концу. Новый ход из прошлой позиции создаёт вариант. Оба продолжения доступны в сохранённой партии. |
-| Быстро свернуть доску | Нажми «Компактный вид». Повторное нажатие вернёт прежнюю компоновку и активную партию. |
+- In the layout editor, drag blocks by their titles, set heights and apply. Named presets and the current layout live in `layouts/custom.toml`.
+- In Wide or Studio, press **Ctrl+T** to open a tab. Ctrl+Tab and Ctrl+Shift+Tab cycle through games. Ctrl+W closes the active tab. Stop capture before switching.
+- In Studio, select a move in the history or graph. Left and Right step by one ply. Home and End jump to the beginning and end. Playing from an earlier position adds a variation and preserves both lines.
+- Toggle Compact to collapse the board and return to the same layout and game.
 
-## Академия
+## Academy
 
-Нажми на робота и выбери **Академия**. В ней восемь режимов. Для игры за двоих выбери **Игра вдвоём**, для настройки соперника — **Игра с движком**. Выбери сторону, часы и режим тренера. Для движка UCI профиль соперника настраивается отдельно от анализа.
+Click the robot to open eight [training modes](docs/TRAINING.md). Play both sides or choose an engine opponent. Set your side, clock and coaching mode. The opponent has a separate UCI profile.
 
-- **Продолжить с позиции.** В «Повторе партии» открой PGN, остановись на нужном полуходе и нажми «Тренироваться отсюда». Новая партия начинается с этой позиции. В «Редакторе позиции» можно расставить фигуры, задать очередь хода, права и счётчики.
-- **Сравнить продолжения.** В свободном анализе отмени ход и сделай другой. Щёлкни по строке варианта, чтобы вернуться к соответствующей позиции.
-- **Потренироваться без сети.** В приложении есть задачи, дебютные линии и эндшпили. Дополнительные учебные наборы устанавливаются отдельно в «Настройки → Компоненты». Подробности и ограничения собраны в [руководстве по тренировкам](docs/TRAINING.md).
+Open a PGN in game replay and start practice from any move. The position editor lets you set pieces, turn, rights and counters. In free analysis, undo a move and play an alternative. Click a variation to revisit it. Puzzles, opening lines and endgames work offline. Install additional study packs through Components.
 
-## Библиотека и разбор
+## Library and game review
 
-Нажми **Ctrl+S**, чтобы сохранить текущую партию. **Ctrl+L** открывает библиотеку, **Ctrl+O** показывает выбор файла PGN. Перед импортом отметь нужные партии. Ошибочные записи и дубликаты видны в списке. Имена игроков, дебют, даты и теги помогут найти партию повторно.
+**Ctrl+S** saves a game, **Ctrl+L** opens the [Library](docs/LIBRARY.md) and **Ctrl+O** opens a PGN file. Select games before importing. The preview flags duplicates and invalid records. Search by player, opening, date or tag.
 
-В открытой партии выбери продолжение и нажми **Разбор партии → Разобрать партию**. Щёлкни по столбцу ошибок, чтобы отфильтровать ходы одной стороны. Выбор ошибки открывает позицию перед ходом, щелчок по графику — позицию после него. Вариант можно переиграть в Академии или добавить в личные задачи. [Как устроены график и точность](docs/REVIEW.md).
+Select a line and start [Game Review](docs/REVIEW.md). Click a mistake column to filter by side. Selecting a mistake shows the position before the move. Clicking the graph shows the position after it. Replay a line in the Academy or save it as a personal puzzle.
 
-История хранится локально. Автосохранение вкладок включается в библиотеке. Распознанные фрагменты сохраняются только после проверки. [Формат, хранение и доступные команды](docs/LIBRARY.md).
+History stays local. Enable tab autosave in the Library. Captured fragments are saved only after review.
 
-## Первый запуск и обновления
+## Updates
 
-При первом запуске мастер предлагает выбрать язык и тему, проверить компоненты, оборудование и клавиши. Его можно пропустить. Повторный запуск, короткий тур и список изменений доступны в общих настройках. В том же разделе находятся уведомления, звук, «Не беспокоить» и [редактор TOML](docs/SETTINGS.md#встроенный-редактор-конфигурации). В разделе «Виджет» можно включить сворачивание в трей.
+Choose Stable or Nightly in [Updates](docs/UPDATES.md). Automatic checks are off by default. GazChess shows changes and asks for confirmation before installing. Engines, Vision and study packs are managed in Components.
 
-В [настройках обновлений](docs/UPDATES.md) выбери Stable или Nightly. По умолчанию автоматическая проверка выключена. Перед установкой GazChess показывает изменения и запрашивает подтверждение. Загружаемые движки, Vision и наборы упражнений по-прежнему находятся в разделе «Компоненты».
+## Development
 
-## Разработка
+[Product](docs/PRODUCT.md) · [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Developer guide](docs/DEVELOPMENT.md) · [Build and test](native/README.md) · [Design](docs/rust-gpui/style-guide.md) · [Releasing](docs/releasing.md)
 
-[Спецификация продукта](docs/PRODUCT.md) · [Дорожная карта](docs/ROADMAP.md) · [Архитектура](docs/ARCHITECTURE.md) · [Руководство разработчика](docs/DEVELOPMENT.md)
+On Windows, [GazChess.cmd](GazChess.cmd) invokes the [build script](native/build.ps1) on first launch. All platform sources live in `native/`.
 
-[Проект и тесты](native/README.md) · [Интерфейс](docs/rust-gpui/style-guide.md) · [Публикация релизов](docs/releasing.md)
-
-На Windows из исходников можно запустить [GazChess.cmd](GazChess.cmd). При первом запуске он вызывает [скрипт сборки](native/build.ps1). Исходники всех платформ находятся в `native/`.
-
-GazChess распространяется под [GNU AGPLv3](LICENSE). В дистрибутивы входят лицензии зависимостей, [Stockfish 19](https://github.com/official-stockfish/Stockfish/tree/sf_19) под GPLv3 с соответствующими исходниками, модель [Fenshot](https://github.com/scoriiu/fenshot) и [ONNX Runtime](https://github.com/microsoft/onnxruntime). Исходники GazChess для каждой сборки доступны по тегу релиза.
+GazChess is licensed under [GNU AGPLv3](LICENSE). Distributions include dependency notices, [Stockfish 19](https://github.com/official-stockfish/Stockfish/tree/sf_19) under GPLv3 with corresponding source, [Fenshot](https://github.com/scoriiu/fenshot) and [ONNX Runtime](https://github.com/microsoft/onnxruntime). Each release tag identifies the corresponding GazChess source.
