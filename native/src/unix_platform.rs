@@ -130,6 +130,7 @@ pub struct Monitor {
     pub rect: Rect,
     pub(crate) root: u32,
     atom: u32,
+    stable_id: u64,
     scale: f32,
     widget: Option<u32>,
     window: Option<WindowId>,
@@ -147,6 +148,7 @@ impl Monitor {
             number: 0,
             root: 0,
             atom: 0,
+            stable_id: 0,
             scale: window.scale_factor(),
             display: display
                 .as_ref()
@@ -193,7 +195,7 @@ impl Monitor {
     pub fn source_id(self) -> String {
         match self.window {
             Some(w) => format!("window:{:x}:{}:{:x}", w.xid, w.pid, w.fingerprint),
-            None => format!("monitor:{}", self.number),
+            None => format!("monitor:{}", self.stable_id),
         }
     }
 
@@ -273,8 +275,13 @@ pub(crate) fn connect() -> Result<RustConnection, String> {
 pub use x11::{keep_visible, pin, sources, topmost};
 pub(crate) use x11::{limits, settle};
 
+pub(crate) fn notification_monitor(conn: &RustConnection, win: u32) -> Option<Monitor> {
+    x11::from_connection(conn, win).map(|p| p.0)
+}
+
 mod x11 {
     use super::*;
+    use sha2::{Digest, Sha256};
     use x11rb::{
         connection::Connection,
         protocol::{
@@ -400,16 +407,82 @@ mod x11 {
         1.
     }
 
+    fn monitor_id(screen: u64, name: Option<&[u8]>) -> u64 {
+        let mut hash = Sha256::new();
+        hash.update(screen.to_be_bytes());
+        if let Some(name) = name {
+            hash.update(name);
+        }
+        let id = u64::from_be_bytes(hash.finalize()[..8].try_into().unwrap());
+        // The high bit keeps old ordinal selections from silently matching a display.
+        id | (1 << 63)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn saved_randr_display_survives_reordering_and_requires_reselection_if_missing() {
+        use crate::vision::source_by_id;
+
+        let sources = |names: &[&[u8]]| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let monitor = Monitor {
+                        number: i as u32 + 1,
+                        display: DisplayId::new(0),
+                        bounds: Bounds::default(),
+                        rect: Rect {
+                            x: 0,
+                            y: 0,
+                            width: 1280,
+                            height: 720,
+                        },
+                        root: 1,
+                        atom: 2,
+                        stable_id: monitor_id(0, Some(name)),
+                        scale: 1.,
+                        widget: None,
+                        window: None,
+                    };
+                    Source {
+                        title: String::new(),
+                        id: monitor.source_id(),
+                        monitor,
+                        window: false,
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let initial = sources(&[b"A", b"B", b"C"]);
+        let saved = &initial[1].id;
+        let reordered = sources(&[b"B", b"C"]);
+        assert_eq!(source_by_id(&reordered, saved, false).unwrap().number, 1);
+        assert!(source_by_id(&sources(&[b"C"]), saved, false).is_none());
+        assert!(source_by_id(&reordered, "monitor:2", false).is_none());
+        assert_ne!(monitor_id(0, Some(b"B")), monitor_id(1, Some(b"B")));
+    }
+
     fn monitors(conn: &RustConnection) -> Vec<Monitor> {
         let mut monitors = vec![];
         for (i, screen) in conn.setup().roots.iter().enumerate() {
             let scale = scale(conn, screen.root);
             for (atom, rect) in areas(conn, screen.root) {
+                let name = if atom == 0 {
+                    None
+                } else {
+                    let Some(name) = conn.get_atom_name(atom).ok().and_then(|c| c.reply().ok())
+                    else {
+                        continue;
+                    };
+                    Some(name.name)
+                };
                 monitors.push(Monitor {
                     number: monitors.len() as u32 + 1,
                     display: DisplayId::new(i as u64),
                     root: screen.root,
                     atom,
+                    stable_id: monitor_id(i as u64, name.as_deref()),
                     rect,
                     bounds: rect.bounds(scale),
                     scale,
@@ -433,7 +506,7 @@ mod x11 {
             .copied()
     }
 
-    fn from_connection(conn: &RustConnection, win: u32) -> Option<(Monitor, Rect)> {
+    pub(super) fn from_connection(conn: &RustConnection, win: u32) -> Option<(Monitor, Rect)> {
         let root = conn.get_geometry(win).ok()?.reply().ok()?.root;
         let widget = rectangle(conn, root, win)?;
         Some((nearest(&monitors(conn), root, widget)?, widget))

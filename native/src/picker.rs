@@ -21,6 +21,43 @@ pub struct Picker {
     choice: Sender<Region>,
 }
 
+#[derive(Default)]
+struct PickerState {
+    generation: u64,
+    pending: Option<Task<gpui::Result<WindowHandle<Picker>>>>,
+    window: Option<AnyWindowHandle>,
+}
+
+impl Global for PickerState {}
+
+impl PickerState {
+    fn invalidate(&mut self) -> Option<AnyWindowHandle> {
+        self.generation += 1;
+        self.pending = None;
+        self.window.take()
+    }
+
+    fn identify(&mut self, generation: u64, window: AnyWindowHandle) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        self.window = Some(window);
+        true
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        self.generation == generation
+    }
+}
+
+pub(crate) fn cancel(cx: &mut App) {
+    if cx.has_global::<PickerState>()
+        && let Some(window) = cx.global_mut::<PickerState>().invalidate()
+    {
+        let _ = window.update(cx, |_, w, _| w.remove_window());
+    }
+}
+
 pub fn open(monitor: Monitor, rgba: Vec<u8>, cx: &mut App) -> Receiver<Region> {
     let (choice, rx) = mpsc::channel();
     // A monitor can be disconnected between preview and selection. Never
@@ -34,6 +71,18 @@ pub fn open(monitor: Monitor, rgba: Vec<u8>, cx: &mut App) -> Receiver<Region> {
     {
         return rx;
     }
+    if !cx.has_global::<PickerState>() {
+        cx.set_global(PickerState::default());
+        cx.on_window_closed(|cx, id| {
+            let state = cx.global_mut::<PickerState>();
+            if state.window.is_some_and(|window| window.window_id() == id) {
+                state.invalidate();
+            }
+        })
+        .detach();
+    }
+    cancel(cx);
+    let generation = cx.global::<PickerState>().generation;
     let picture = to_image(rgba, monitor.width() as u32, monitor.height() as u32);
     let options = WindowOptions {
         #[cfg(target_os = "linux")]
@@ -47,12 +96,21 @@ pub fn open(monitor: Monitor, rgba: Vec<u8>, cx: &mut App) -> Receiver<Region> {
         is_movable: false,
         ..Default::default()
     };
-    crate::privacy::open(cx, options, move |window, cx| {
-        platform::topmost(window, Some(monitor.bounds));
-        window.activate_window();
+    let task = crate::privacy::open(cx, options, move |window, cx| {
+        let current = cx
+            .global_mut::<PickerState>()
+            .identify(generation, window.window_handle());
+        if current {
+            platform::topmost(window, Some(monitor.bounds));
+            window.activate_window();
+        } else {
+            window.remove_window();
+        }
         cx.new(|cx| {
             let focus = cx.focus_handle();
-            focus.focus(window, cx);
+            if current {
+                focus.focus(window, cx);
+            }
             Picker {
                 picture,
                 monitor,
@@ -62,8 +120,8 @@ pub fn open(monitor: Monitor, rgba: Vec<u8>, cx: &mut App) -> Receiver<Region> {
                 choice,
             }
         })
-    })
-    .detach();
+    });
+    cx.global_mut::<PickerState>().pending = Some(task);
     rx
 }
 
@@ -254,7 +312,22 @@ impl Render for Picker {
 
 #[cfg(test)]
 mod tests {
-    use super::{Projection, Region, point, px, size, square};
+    use super::{PickerState, Projection, Region, Task, point, px, size, square};
+
+    #[test]
+    fn cancel_drops_pending_open_and_invalidates_only_old_generations() {
+        let mut state = PickerState::default();
+        let first = state.generation;
+        state.pending = Some(Task::ready(Err(std::io::Error::other("test open").into())));
+        assert!(state.is_current(first));
+        assert!(state.invalidate().is_none());
+        assert!(state.pending.is_none());
+        let next = state.generation;
+        assert!(!state.is_current(first));
+        assert!(state.is_current(next));
+        state.invalidate();
+        assert!(!state.is_current(next));
+    }
 
     #[test]
     fn fractional_dpi_round_trips_the_selected_physical_pixels() {
