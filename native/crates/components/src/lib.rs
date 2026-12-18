@@ -11,6 +11,7 @@ mod transfer;
 pub mod vision;
 pub use catalog::{catalog, package};
 pub use store::{check_updates, inventory, remove};
+pub use transfer::{open_bounded_zip, visit_release_tar};
 
 /// Default neural network supplied inside the engine package.
 #[derive(Clone, Copy, Debug)]

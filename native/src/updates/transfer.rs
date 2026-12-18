@@ -262,6 +262,28 @@ pub(super) fn download(
     })
 }
 
+pub(super) fn is_cached_package(name: &str, portable: bool) -> bool {
+    let Some((version, edition)) = name
+        .strip_prefix("GazChess-v")
+        .and_then(|name| name.split_once('-'))
+    else {
+        return false;
+    };
+    let tag = if edition.starts_with("nightly-") {
+        let Some(tag) = edition.get(..25) else {
+            return false;
+        };
+        tag.to_owned()
+    } else {
+        format!("v{version}")
+    };
+    let build = Build {
+        tag,
+        version: version.into(),
+    };
+    build.valid() && build.name(portable) == name
+}
+
 fn download_with(
     root: &Path,
     release: &Release,

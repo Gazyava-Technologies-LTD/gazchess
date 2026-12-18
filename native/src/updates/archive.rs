@@ -40,6 +40,21 @@ const REQUIRED: &[&str] = &[
 
 const LIMIT: u64 = 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 8192;
+#[cfg(any(windows, test))]
+const MAX_ZIP_DIRECTORY: u64 = 8 * 1024 * 1024;
+const STAGE_PREFIX: &str = ".gazchess-stage-";
+const BACKUP_PREFIX: &str = ".gazchess-backup-";
+
+pub(super) fn temporary_tree(name: &str) -> Option<bool> {
+    let (stage, suffix) = name
+        .strip_prefix(STAGE_PREFIX)
+        .map(|suffix| (true, suffix))
+        .or_else(|| {
+            name.strip_prefix(BACKUP_PREFIX)
+                .map(|suffix| (false, suffix))
+        })?;
+    (suffix.len() == 6 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())).then_some(stage)
+}
 
 pub(super) struct Stage {
     dir: TempDir,
@@ -188,10 +203,9 @@ impl Stage {
 
     #[cfg(windows)]
     fn extract(&mut self, file: File, worker: &Worker) -> Result<()> {
-        let mut zip = zip::ZipArchive::new(file).map_err(|_| Error::Archive)?;
-        if zip.len() > MAX_ENTRIES {
-            return Err(Error::Archive);
-        }
+        let mut zip =
+            gazchess_components::open_bounded_zip(file, MAX_ENTRIES, MAX_ZIP_DIRECTORY, false)
+                .map_err(|_| Error::Archive)?;
         for i in 0..zip.len() {
             let item = zip.by_index(i).map_err(|_| Error::Archive)?;
             let dir = item.is_dir();
@@ -207,19 +221,24 @@ impl Stage {
 
     #[cfg(target_os = "linux")]
     fn extract(&mut self, file: File, worker: &Worker) -> Result<()> {
-        let mut tar =
-            tar::Archive::new(flate2::read::GzDecoder::new(file).take(LIMIT + 64 * 1024 * 1024));
-        for member in tar.entries().map_err(|_| Error::Archive)? {
-            let item = member.map_err(|_| Error::Archive)?;
-            let ty = item.header().entry_type();
-            if !ty.is_file() && !ty.is_dir() {
-                return Err(Error::Archive);
-            }
-            let path =
-                String::from_utf8(item.path_bytes().into_owned()).map_err(|_| Error::Archive)?;
-            self.entry(&path, ty.is_dir(), item.size(), item, worker)?;
-        }
-        Ok(())
+        self.extract_tar(
+            flate2::read::GzDecoder::new(file).take(LIMIT + 64 * 1024 * 1024),
+            worker,
+        )
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    fn extract_tar(&mut self, reader: impl Read, worker: &Worker) -> Result<()> {
+        gazchess_components::visit_release_tar(
+            reader,
+            MAX_ENTRIES,
+            Error::Archive,
+            || worker.check(),
+            |name, dir, size, item| {
+                let name = std::str::from_utf8(name).map_err(|_| Error::Archive)?;
+                self.entry(name, dir, size, item, worker)
+            },
+        )
     }
 
     pub fn prepare(
@@ -229,12 +248,7 @@ impl Stage {
         portable: bool,
         worker: &Worker,
     ) -> Result<Self> {
-        let prefix = if !portable && build.nightly() && !Build::running().nightly() {
-            format!("GazChess-{}-", build.tag)
-        } else {
-            ".gazchess-stage-".into()
-        };
-        let mut stage = Self::new(parent, &prefix)?;
+        let mut stage = Self::new(parent, STAGE_PREFIX)?;
         stage.extract(file, worker)?;
         let marker = portable && !build.nightly();
         if stage.seen.contains("data") != marker
@@ -327,15 +341,30 @@ impl Stage {
         Ok(())
     }
 
-    pub fn side_by_side(self) -> PathBuf {
-        self.dir.keep().join(EXE)
+    pub fn side_by_side(self, build: &Build) -> Result<PathBuf> {
+        let name = self
+            .dir
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(Error::Path)?;
+        let suffix = name.strip_prefix(STAGE_PREFIX).ok_or(Error::Path)?;
+        let target = self
+            .dir
+            .path()
+            .with_file_name(format!("GazChess-{}-{suffix}", build.tag));
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(Error::Path);
+        }
+        fs::rename(self.dir.path(), &target)?;
+        Ok(target.join(EXE))
     }
 
     // Only the files present in the official archive participate in the
     // transaction. User data and unrelated files never enter the undo log.
     pub fn replace(self, root: &Path, finish: impl FnOnce() -> Result<()>) -> Result<()> {
         let backup = tempfile::Builder::new()
-            .prefix(".gazchess-backup-")
+            .prefix(BACKUP_PREFIX)
             .tempdir_in(root)?;
         let mut log = Vec::new();
         let operation = (|| {
@@ -378,6 +407,119 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zip_preflight_bounds_directory_and_rejects_physical_duplicates() {
+        use std::io::Cursor;
+        use zip::{ZipWriter, write::SimpleFileOptions};
+
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for name in ["GazChess/licenses/a", "GazChess/licenses/b"] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        }
+        let original = zip.finish().unwrap().into_inner();
+        let validate = |data: Vec<u8>, entries, bytes| {
+            gazchess_components::open_bounded_zip(Cursor::new(data), entries, bytes, false)
+                .map(|zip| zip.len())
+                .map_err(|_| Error::Archive)
+        };
+        assert_eq!(
+            validate(original.clone(), MAX_ENTRIES, MAX_ZIP_DIRECTORY),
+            Ok(2)
+        );
+        assert_eq!(
+            validate(original.clone(), 1, MAX_ZIP_DIRECTORY),
+            Err(Error::Archive)
+        );
+        assert_eq!(
+            validate(original.clone(), MAX_ENTRIES, 100),
+            Err(Error::Archive)
+        );
+
+        let earlier = zip::ZipArchive::new(Cursor::new(&original)).unwrap();
+        let offset = earlier.central_directory_start() as usize;
+        let mut fallback = original.clone();
+        let mut corrupt = original[offset..].to_vec();
+        corrupt[10..12].copy_from_slice(&99u16.to_le_bytes());
+        let relative_offset = corrupt.len() - 6;
+        corrupt[relative_offset..relative_offset + 4]
+            .copy_from_slice(&(original.len() as u32).to_le_bytes());
+        fallback.extend(corrupt);
+        assert_eq!(
+            zip::ZipArchive::new(Cursor::new(&fallback))
+                .unwrap()
+                .central_directory_start(),
+            offset as u64
+        );
+        assert_eq!(
+            validate(fallback, MAX_ENTRIES, MAX_ZIP_DIRECTORY),
+            Err(Error::Archive)
+        );
+
+        let mut duplicate = original;
+        for index in 0..duplicate.len() - b"GazChess/licenses/b".len() {
+            if duplicate[index..].starts_with(b"GazChess/licenses/b") {
+                duplicate[index + b"GazChess/licenses/".len()] = b'a';
+            }
+        }
+        assert_eq!(
+            zip::ZipArchive::new(Cursor::new(&duplicate)).unwrap().len(),
+            1
+        );
+        assert_eq!(
+            validate(duplicate, MAX_ENTRIES, MAX_ZIP_DIRECTORY),
+            Err(Error::Archive)
+        );
+    }
+
+    fn tar_header(name: &str, ty: u8, size: usize) -> [u8; 512] {
+        let mut header = [0; 512];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        header[124..135].copy_from_slice(format!("{size:011o}").as_bytes());
+        header[148..156].fill(b' ');
+        header[156] = ty;
+        header[257..265].copy_from_slice(b"ustar\x0000");
+        let checksum: u32 = header.iter().map(|&byte| u32::from(byte)).sum();
+        header[148..154].copy_from_slice(format!("{checksum:06o}").as_bytes());
+        header[154] = 0;
+        header
+    }
+
+    #[test]
+    fn release_tar_accepts_pax_and_gnu_names_and_rejects_large_metadata_before_reading_it() {
+        let root = tempfile::tempdir().unwrap();
+        let worker = Worker::default();
+        let pax = b"28 path=GazChess/licenses/a\n";
+        let gnu = b"GazChess/licenses/b\0";
+        let mut tar = Vec::new();
+        for (name, ty, data) in [
+            ("GazChess/", b'5', &b""[..]),
+            ("PaxHeader", b'x', &pax[..]),
+            ("file", b'0', &b"pax"[..]),
+            ("././@LongLink", b'L', &gnu[..]),
+            ("file", b'0', &b"gnu"[..]),
+        ] {
+            tar.extend(tar_header(name, ty, data.len()));
+            tar.extend(data);
+            tar.resize(tar.len().next_multiple_of(512), 0);
+        }
+        tar.extend([0; 1024]);
+        let mut stage = Stage::new(root.path(), "valid-").unwrap();
+        stage.extract_tar(&tar[..], &worker).unwrap();
+        for (name, data) in [("licenses/a", b"pax"), ("licenses/b", b"gnu")] {
+            assert_eq!(fs::read(stage.dir.path().join(name)).unwrap(), data);
+        }
+        for &ty in b"xgLKS" {
+            let header = tar_header("oversized", ty, 32 * 1024);
+            let unreadable = io::repeat(0).take(1).chain(io::empty());
+            let mut reader = (&header[..]).chain(unreadable);
+            let mut stage = Stage::new(root.path(), "invalid-").unwrap();
+            assert_eq!(stage.extract_tar(&mut reader, &worker), Err(Error::Archive));
+            assert_eq!(reader.get_mut().1.read(&mut [0]).unwrap(), 1);
+            assert!(stage.files.is_empty());
+        }
+    }
+
     fn sample(parent: &Path) -> Stage {
         let mut stage = Stage::new(parent, "test-").unwrap();
         for path in ["engine/stockfish", "licenses/new.md", EXE] {
