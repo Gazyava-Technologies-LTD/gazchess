@@ -116,6 +116,10 @@ impl Drop for Session {
 }
 
 impl Session {
+    pub fn exited(&self) -> bool {
+        platform::exited(&self.child)
+    }
+
     fn open(config: &Config, cancel: &dyn Fn() -> bool) -> Result<Self, String> {
         let path = config
             .path
@@ -326,6 +330,10 @@ impl Session {
 
     pub fn new_game(&self, cancel: &dyn Fn() -> bool) -> Result<(), String> {
         self.ready("ucinewgame\n", cancel)
+    }
+
+    pub fn resynchronize(&self, cancel: &dyn Fn() -> bool) -> Result<(), String> {
+        self.ready("", cancel)
     }
 
     pub fn resources(&self) -> (Option<u64>, Option<u64>) {
