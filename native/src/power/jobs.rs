@@ -160,13 +160,12 @@ fn perform(
             }
             let path = e.path.unwrap_or_else(uci::bundled_path);
             let canonical = canonical_engine(&path)?;
-            let caps = match e.sha.as_deref() {
-                Some(sha) => uci::probe_verified(&canonical, sha),
-                None => uci::probe(&canonical),
-            }?;
-            if stop.load(Ordering::Acquire) {
+            let cancelled = || stop.load(Ordering::Acquire);
+            let caps = uci::probe_cancellable(&canonical, e.sha.as_deref(), &cancelled);
+            if cancelled() {
                 return Err("components.cancelled".into());
             }
+            let caps = caps?;
             if canonical_engine(&path)? != canonical
                 || e.sha
                     .as_deref()
@@ -455,50 +454,149 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
-    fn pending_handshake_reply_is_discarded_after_switch() {
+    fn switching_engines_cancels_stalled_handshakes_without_caching() {
+        use crate::preferences::Active;
         use std::{
             fs,
-            os::unix::fs::PermissionsExt,
+            process::Command,
             thread,
             time::{Duration, Instant},
         };
 
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("engine");
-        fs::write(&path, "#!/bin/sh\nread line\ntouch started\nwhile [ ! -f release ]; do sleep 0.02; done\nprintf 'id name Mock\\nuciok\\n'\nread line\nprintf 'readyok\\n'\n").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        // The UCI launcher uses the binary's directory as the working directory.
-        let mut old = entry();
-        old.sha = None;
-        old.path = Some(path);
-        let stop = AtomicBool::new(false);
-        thread::scope(|scope| {
-            let handle = scope.spawn(|| {
-                let (tx, _) = mpsc::channel();
-                perform(
-                    Action::Probe(old.clone()),
-                    dir.path(),
-                    dir.path(),
-                    None,
-                    &stop,
-                    &tx,
-                )
+        let target = std::env::current_exe().unwrap();
+        let dir = tempfile::tempdir_in(target.parent().unwrap()).unwrap();
+        let source = dir.path().join("engine.rs");
+        let path = source.with_extension(std::env::consts::EXE_EXTENSION);
+        fs::write(
+            &source,
+            r#"
+use std::{io::{self, BufRead}, time::Duration};
+fn main() {
+    let stall = std::fs::read_to_string("stall-at").unwrap();
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        if line == stall {
+            std::fs::write("pid", std::process::id().to_string()).unwrap();
+            std::fs::write("stalled", []).unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+        }
+        if line == "uci" { println!("uciok"); }
+    }
+}
+"#,
+        )
+        .unwrap();
+        assert!(
+            Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+                .args(["--edition=2024", "-C", "debuginfo=0"])
+                .arg(&source)
+                .arg("-o")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let path = canonical_engine(&path).unwrap();
+        let (sha256, size) = digest(&path).unwrap();
+        let external = ExternalEngine {
+            id: entry().id,
+            name: "Fixture".into(),
+            path: path.to_str().unwrap().into(),
+            sha256,
+        };
+        gpui_platform::headless().run(move |cx| {
+            cx.set_global(Active(gazchess_settings::Preferences::default()));
+            cx.set_global(Hub {
+                loaded: true,
+                approvals: vec![Approval {
+                    external: external.clone(),
+                    canonical: path,
+                    size,
+                    capabilities: Capabilities::default(),
+                }],
+                ..Hub::default()
             });
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while !dir.path().join("started").exists() {
-                assert!(Instant::now() < deadline);
-                thread::sleep(Duration::from_millis(10));
+            for command in ["uci", "isready"] {
+                fs::write(dir.path().join("stall-at"), command).unwrap();
+                let stalled = dir.path().join("stalled");
+                let stop = {
+                    let engines = &mut cx.global_mut::<Active>().0.engines;
+                    engines.external = vec![external.clone()];
+                    engines.choice_mut(TASKS[0]).engine.clone_from(&external.id);
+                    let request = entries(cx)
+                        .into_iter()
+                        .find(|entry| entry.id == external.id)
+                        .unwrap();
+                    assert!(active_probe(&request, cx));
+                    enqueue(cx, Action::Probe(request));
+                    poll(cx);
+                    hub(cx).running.as_ref().unwrap().stop.clone()
+                };
+                let deadline = Instant::now() + Duration::from_secs(15);
+                while !stalled.is_file() {
+                    poll(cx);
+                    assert!(
+                        hub(cx).running.is_some(),
+                        "probe ended before {command}: {:?}",
+                        hub(cx).feedback
+                    );
+                    assert!(Instant::now() < deadline, "probe never reached {command}");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let pid = fs::read_to_string(dir.path().join("pid"))
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                assert!(probe_process_alive(pid));
+                let deadline = Instant::now() + Duration::from_secs(3);
+                cx.global_mut::<Active>()
+                    .0
+                    .engines
+                    .choice_mut(TASKS[0])
+                    .engine = super::super::BUNDLED.into();
+                invalidate_probes(cx);
+                assert!(stop.load(Ordering::Acquire));
+                while {
+                    poll(cx);
+                    hub(cx).running.is_some()
+                } {
+                    assert!(Instant::now() < deadline, "switch did not cancel {command}");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                assert!(!probe_process_alive(pid), "unreaped UCI process {pid}");
+                assert!(hub(cx).caps.is_empty());
+                assert_eq!(hub(cx).revision, 0);
+                assert!(hub(cx).feedback.is_none());
+                fs::remove_file(stalled).unwrap();
             }
-            let active = entry();
-            if !matches_probe(&old, &active) {
-                stop.store(true, Ordering::Release);
-            }
-            fs::write(dir.path().join("release"), "").unwrap();
-            assert!(
-                matches!(handle.join().unwrap(), Err(error) if error == "components.cancelled")
-            );
+            cx.quit();
         });
+    }
+
+    fn probe_process_alive(pid: u32) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            Path::new(&format!("/proc/{pid}")).exists()
+        }
+        #[cfg(windows)]
+        {
+            use windows::Win32::{
+                Foundation::{CloseHandle, STILL_ACTIVE},
+                System::Threading::{
+                    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+                },
+            };
+            // SAFETY: query only the fixture process and close the obtained handle.
+            unsafe {
+                let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                    return false;
+                };
+                let mut code = 0;
+                let result = GetExitCodeProcess(handle, &mut code);
+                CloseHandle(handle).unwrap();
+                result.unwrap();
+                code == STILL_ACTIVE.0 as u32
+            }
+        }
     }
 }
