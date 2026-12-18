@@ -262,6 +262,23 @@ fn scan_recovers_after_bad_utf8_moves_and_comments_and_cancels() {
     assert_eq!(scan(&path, &cancel, |_, _| panic!()), Err(Cancelled));
 }
 #[test]
+fn scan_recovers_tagless_games_after_an_unclosed_variation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broken-variation.pgn");
+    std::fs::write(
+        &path,
+        "1. e4 (1. d4\n\n1. c4 { ignore ) } c5 *\n\n1. Nf3 Nf6 *",
+    )
+    .unwrap();
+    let mut records = Vec::new();
+    scan(&path, &AtomicBool::new(false), |index, game| {
+        records.push((index, game.is_ok()));
+    })
+    .unwrap();
+    assert_eq!(records, [(1, false), (2, true), (3, true)]);
+}
+
+#[test]
 fn scan_keeps_blank_lines_inside_variations() {
     let first = "1. e4 (\n\n1. d4 d5)\n1... e5 *";
     let second = "1. c4 *";

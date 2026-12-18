@@ -858,6 +858,61 @@ mod tests {
     #[test]
     fn closing_about_interrupts_an_active_body_read() {
         use std::{
+            io::Read,
+            sync::{Mutex, mpsc},
+            thread,
+        };
+
+        struct StalledBody {
+            chunk: usize,
+            reading: mpsc::Sender<()>,
+            resume: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl Read for StalledBody {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.chunk += 1;
+                match self.chunk {
+                    1 => (&b"["[..]).read(buf),
+                    2 => {
+                        self.reading.send(()).unwrap();
+                        self.resume
+                            .get_mut()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(8))
+                            .unwrap();
+                        (&br#"{"login":"alice"}]"#[..]).read(buf)
+                    }
+                    _ => panic!("read continued after About closed"),
+                }
+            }
+        }
+
+        let open = Arc::new(());
+        let weak = Arc::downgrade(&open);
+        let (reading, started) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let (finish, done) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let mut response = Some(Response::new(Body::builder().reader(StalledBody {
+                chunk: 0,
+                reading,
+                resume: Mutex::new(paused),
+            })));
+            let result = contributors(weak, |_, _| response.take());
+            finish.send(result.is_none()).unwrap();
+        });
+        started.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(done.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(open);
+        resume.send(()).unwrap();
+        assert!(done.recv_timeout(Duration::from_secs(2)).unwrap());
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn stalled_contributor_socket_has_a_read_deadline() {
+        use std::{
             io::{BufRead, BufReader, Write},
             net::TcpListener,
             sync::mpsc,
@@ -867,6 +922,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (release, stalled) = mpsc::channel();
+        let (sent, received) = mpsc::channel();
         let server = thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             socket
@@ -883,7 +939,8 @@ mod tests {
             socket
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n[")
                 .unwrap();
-            let _ = stalled.recv_timeout(Duration::from_secs(7));
+            sent.send(()).unwrap();
+            let _ = stalled.recv_timeout(Duration::from_secs(8));
         });
         let open = Arc::new(());
         let weak = Arc::downgrade(&open);
@@ -893,20 +950,17 @@ mod tests {
             open: Some(open),
             agent,
         };
-        let (headers, received) = mpsc::channel();
         let (finish, done) = mpsc::channel();
         let worker = thread::spawn(move || {
             let result = contributors(weak, |_, timeout| {
-                let response = client
+                client
                     .get(&url)
                     .config()
                     .timeout_global(Some(timeout))
                     .timeout_per_read(Some(READ_TIMEOUT))
                     .build()
                     .call()
-                    .ok()?;
-                headers.send(()).unwrap();
-                Some(response)
+                    .ok()
             });
             finish.send(result.is_none()).unwrap();
         });

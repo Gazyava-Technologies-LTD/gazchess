@@ -11,6 +11,7 @@ pub struct Config {
     pub profile: Option<Calibration>,
 }
 use std::{
+    collections::VecDeque,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, LazyLock, Mutex,
@@ -41,22 +42,54 @@ pub struct Capture {
 #[derive(Default)]
 struct Events {
     problem: Option<Event>,
-    observation: Option<Event>,
+    observations: VecDeque<Event>,
 }
 
 impl Events {
     fn push(&mut self, event: Event) {
         match event {
             Event::Lost(_) | Event::Failed(_) => {
-                self.observation = None;
+                self.observations.clear();
                 self.problem = Some(event);
             }
-            Event::Position(..) | Event::Preview(..) => self.observation = Some(event),
+            Event::Position(..) | Event::Preview(..) => {
+                if self
+                    .observations
+                    .back()
+                    .is_some_and(|last| match (last, &event) {
+                        (Event::Position(a, r, _), Event::Position(b, s, _)) => {
+                            a == b
+                                && r.pieces == s.pieces
+                                && r.flipped == s.flipped
+                                && r.uncertain == s.uncertain
+                                && r.marked == s.marked
+                                && r.confidence == s.confidence
+                                && r.backend == s.backend
+                        }
+                        (Event::Preview(a, pixels), Event::Preview(b, next)) => {
+                            a.number == b.number
+                                && a.origin() == b.origin()
+                                && a.width() == b.width()
+                                && a.height() == b.height()
+                                && pixels == next
+                        }
+                        _ => false,
+                    })
+                {
+                    return;
+                }
+                if self.observations.len() == 16 {
+                    self.observations.pop_front();
+                }
+                self.observations.push_back(event);
+            }
         }
     }
 
     fn pop(&mut self) -> Option<Event> {
-        self.problem.take().or_else(|| self.observation.take())
+        self.problem
+            .take()
+            .or_else(|| self.observations.pop_front())
     }
 }
 
@@ -358,15 +391,40 @@ mod tests {
     }
 
     #[test]
+    fn two_recognized_plies_reach_the_consumer_in_order() {
+        let mut mailbox = Events::default();
+        let mut game = gazchess_game::Game::default();
+        for (from, to) in [(52, 36), (12, 28)] {
+            assert!(game.play(from, to));
+            let Event::Position(region, mut reading, elapsed) = position(0) else {
+                unreachable!()
+            };
+            reading.pieces = game.pieces();
+            mailbox.push(Event::Position(region, reading.clone(), elapsed));
+            mailbox.push(Event::Position(region, reading, elapsed));
+        }
+        let mut expected = gazchess_game::Game::default();
+        for (from, to) in [(52, 36), (12, 28)] {
+            assert!(expected.play(from, to));
+            let Some(Event::Position(_, reading, _)) = mailbox.pop() else {
+                panic!("missing recognized ply")
+            };
+            assert_eq!(reading.pieces, expected.pieces());
+        }
+        assert!(mailbox.pop().is_none());
+    }
+
+    #[test]
     fn loss_and_failure_invalidate_backlog_before_recovered_positions() {
         let mut mailbox = Events::default();
         for x in 0..10_000 {
             mailbox.push(position(x));
         }
-        assert!(matches!(
-            mailbox.pop(),
-            Some(Event::Position(Region { x: 9_999, .. }, ..))
-        ));
+        for expected in 9_984..10_000 {
+            assert!(
+                matches!(mailbox.pop(), Some(Event::Position(region, ..)) if region.x == expected)
+            );
+        }
         assert!(mailbox.pop().is_none());
         for x in 0..10_000 {
             mailbox.push(position(x));
@@ -378,6 +436,10 @@ mod tests {
         mailbox.push(position(1));
         mailbox.push(position(2));
         assert!(matches!(mailbox.pop(), Some(Event::Lost(_))));
+        assert!(matches!(
+            mailbox.pop(),
+            Some(Event::Position(Region { x: 1, .. }, ..))
+        ));
         assert!(matches!(
             mailbox.pop(),
             Some(Event::Position(Region { x: 2, .. }, ..))

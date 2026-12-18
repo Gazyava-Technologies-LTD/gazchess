@@ -1,10 +1,12 @@
 //! An inactive tab owns chess data, never a live UCI client or a capture.
-use super::{Analysis, Command, Context, Game, Phase, Workbench, board, preferences};
+use super::{
+    Analysis, AnalysisOverrides, Command, Context, Game, Phase, Workbench, board, preferences,
+};
 use gazchess_settings::{EngineChoice, Preferences};
 
 use gazchess_library::{Id, Source};
 use gazchess_pgn::{Document as Tree, NodeId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) struct Timeline {
@@ -228,6 +230,30 @@ impl Default for Tabs {
 }
 
 impl Tabs {
+    pub(crate) fn assigned_engines(
+        &self,
+        active: &TabAnalysis,
+        overrides: &[AnalysisOverrides],
+    ) -> BTreeSet<String> {
+        let mut engines =
+            BTreeSet::from([active.manual.engine.clone(), active.session.engine.clone()]);
+        for (i, doc) in self.docs.iter().enumerate() {
+            if let Some(doc) = doc {
+                let analysis = &doc.analysis;
+                let prior = overrides.get(i);
+                let manual = prior
+                    .and_then(|o| o.manual.as_ref())
+                    .unwrap_or(&analysis.manual);
+                let session = prior
+                    .and_then(|o| o.session.as_ref())
+                    .unwrap_or(&analysis.session);
+                engines.insert(manual.engine.clone());
+                engines.insert(session.engine.clone());
+            }
+        }
+        engines
+    }
+
     pub(crate) fn active_analysis(&self, prefs: &Preferences) -> TabAnalysis {
         let mut current = TabAnalysis::from(prefs);
         if let Some((active, defaults)) = &self.analysis {
@@ -321,6 +347,7 @@ impl Workbench {
         if self.phase != Phase::Manual {
             return;
         }
+        let old_index = self.tabs.active;
         let Some(doc) = self
             .tabs
             .activate(cmd, preferences::current(cx), |analysis| Document {
@@ -335,6 +362,10 @@ impl Workbench {
         else {
             return;
         };
+        if cmd == Command::CloseTab && old_index < self.analysis_overrides.len() {
+            self.analysis_overrides.remove(old_index);
+        }
+        self.plan_tab = None;
         self.game = doc.game;
         self.timeline = doc.timeline;
         self.marks = doc.marks;
@@ -348,6 +379,7 @@ impl Workbench {
         // Request IDs belong to the window and are never restored from a
         // tab. Even an already queued bestmove from the previous tab is stale.
         self.refresh();
+        self.sync_engine(cx);
     }
     pub(crate) fn navigate(&mut self, cmd: Command) {
         let to = match cmd {
@@ -375,6 +407,85 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::power;
+    use gpui::AppContext;
+
+    #[test]
+    fn active_and_inactive_tab_assignments_end_when_the_owner_is_released() {
+        gpui_platform::headless().run(|cx| {
+            cx.set_global(preferences::Active(Preferences::default()));
+            cx.set_global(power::Hub::default());
+            let owner = cx.new(|cx| {
+                let mut tabs = Tabs::default();
+                let prefs = preferences::current(cx).clone();
+                let mut previous = prefs.clone();
+                previous.engines.manual.engine = "old-tab-engine".into();
+                tabs.activate(Command::NewTab, &previous, Document::new)
+                    .unwrap();
+                let mut current = tabs.active_analysis(&prefs);
+                current.session.engine = "current-tab-engine".into();
+                power::track_window_engines(cx);
+                power::sync_window_engines(tabs.assigned_engines(&current, &[]), cx);
+                tabs
+            });
+            owner.update(cx, |_, cx| {
+                assert!(power::in_use("old-tab-engine", cx));
+                assert!(power::in_use("current-tab-engine", cx));
+            });
+            drop(owner);
+            // A new update flushes release callbacks after the last handle drops.
+            let _flush = cx.new(|_| ());
+            assert!(!power::in_use("old-tab-engine", cx));
+            assert!(!power::in_use("current-tab-engine", cx));
+            cx.quit();
+        });
+    }
+
+    #[test]
+    fn widget_time_persists_but_switching_tabs_never_saves_the_tab_time() {
+        use gazchess_settings::editor::{File, Response};
+        use std::{fs, time::Duration};
+
+        gpui_platform::headless().run(|cx| {
+            let _locale = crate::LOCALE_TEST.lock().unwrap();
+            let language = gazchess_i18n::language();
+            let store = gazchess_settings::Store::isolated();
+            let path = store.config_dir().join("settings.toml");
+            let themes = crate::theme_store::ThemeStore::new(store.config_dir().join("themes"));
+            preferences::install(store, themes, cx);
+            let first = preferences::current(cx).clone();
+            let mut tabs = Tabs::default();
+            tabs.activate(Command::NewTab, &first, Document::new)
+                .unwrap();
+            let mut overrides = AnalysisOverrides::default();
+            overrides.set_time(2500, cx);
+            let defaults = preferences::current(cx).clone();
+            let persisted = || {
+                let Response::Opened(doc) = preferences::store(cx)
+                    .open_document(File::Settings)
+                    .recv_timeout(Duration::from_secs(8))
+                    .unwrap()
+                    .unwrap()
+                else {
+                    panic!("expected persisted settings");
+                };
+                assert_eq!(doc.file().validate(doc.source()).unwrap().analysis_ms, 2500);
+                fs::read(&path).unwrap()
+            };
+            assert_eq!(defaults.analysis_ms, 2500);
+            let before = persisted();
+            tabs.activate(Command::PreviousTab, &defaults, Document::new)
+                .unwrap();
+            assert_eq!(
+                tabs.active_analysis(preferences::current(cx)).time,
+                first.analysis_ms
+            );
+            assert_eq!(preferences::current(cx).analysis_ms, 2500);
+            assert_eq!(persisted(), before);
+            gazchess_i18n::set_language(language);
+            cx.quit();
+        });
+    }
 
     #[test]
     fn switching_tabs_keeps_per_tab_analysis_and_global_preferences() {

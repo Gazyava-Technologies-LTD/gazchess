@@ -106,6 +106,47 @@ fn preserve(mut displaced: TempPath) -> WriteError {
     WriteError::Conflict(Some(displaced.to_path_buf()))
 }
 
+fn pending_swap(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".gazchess-pending-{name}"))
+}
+
+fn recover_swap(path: &Path) -> Result<(), String> {
+    let pending = pending_swap(path);
+    let Some(name) = read(&pending)? else {
+        return Ok(());
+    };
+    let prefix = format!(
+        "{}.conflict-",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    );
+    if !name.strip_prefix(&prefix).is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+    }) {
+        return Err(format!("{}: invalid pending swap", pending.display()));
+    }
+    let recover = || -> io::Result<()> {
+        match path.symlink_metadata() {
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let mut displaced = TempPath::try_from_path(path.with_file_name(name))?;
+                displaced.disable_cleanup(true);
+                if let Err(e) = displaced.persist_noclobber(path)
+                    && !matches!(
+                        e.error.kind(),
+                        io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound
+                    )
+                {
+                    return Err(e.error);
+                }
+            }
+            Err(err) => return Err(err),
+        }
+        fs::remove_file(&pending)
+    };
+    recover().map_err(|e| format!("{}: {e}", pending.display()))
+}
+
 pub(super) fn write_checked(
     path: &Path,
     expected: Option<&str>,
@@ -129,15 +170,23 @@ pub(super) fn write_checked(
     // Move the actual target aside so even a last-moment external replacement
     // can be checked and restored without overwriting a subsequent edit.
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let displaced = tempfile::Builder::new()
+    let mut displaced = tempfile::Builder::new()
         .prefix(&format!("{name}.conflict-"))
         .tempfile_in(path.parent().unwrap_or(Path::new(".")))
         .map_err(|e| WriteError::io(path, e))?
         .into_temp_path();
-    fs::rename(path, &displaced).map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => WriteError::Conflict(None),
-        _ => WriteError::io(path, e),
-    })?;
+    // The journal must never point to an empty reservation left before rename.
+    fs::remove_file(&displaced).map_err(|e| WriteError::io(path, e))?;
+    let pending = pending_swap(path);
+    let name = displaced.file_name().unwrap_or_default().to_string_lossy();
+    replace(&pending, &name).map_err(WriteError::Io)?;
+    if let Err(e) = fs::rename(path, &displaced) {
+        fs::remove_file(&pending).map_err(|e| WriteError::io(&pending, e))?;
+        return Err(match e.kind() {
+            io::ErrorKind::NotFound => WriteError::Conflict(None),
+            _ => WriteError::io(path, e),
+        });
+    }
     let unchanged = || read(&displaced).is_ok_and(|text| text.as_deref() == Some(expected));
     let result = if unchanged() {
         install()
@@ -145,15 +194,30 @@ pub(super) fn write_checked(
         Err(WriteError::Conflict(None))
     };
     if let Err(error) = result {
-        return match displaced.persist_noclobber(path) {
+        let rolled_back = match displaced.persist_noclobber(path) {
             Ok(()) => Err(error),
-            Err(e) => Err(preserve(e.path)),
+            Err(e) => {
+                let conflict = preserve(e.path);
+                // Leave the journal if rollback still needs to restore the missing target.
+                if path.symlink_metadata().is_err() {
+                    return Err(conflict);
+                }
+                Err(conflict)
+            }
         };
+        fs::remove_file(&pending).map_err(|e| WriteError::io(&pending, e))?;
+        return rolled_back;
     }
-    if !unchanged() || (removing && path.symlink_metadata().is_ok()) {
-        return Err(preserve(displaced));
+    let conflict = !unchanged() || (removing && path.symlink_metadata().is_ok());
+    if let Err(e) = fs::remove_file(&pending) {
+        displaced.disable_cleanup(true);
+        return Err(WriteError::io(&pending, e));
     }
-    Ok(())
+    if conflict {
+        Err(preserve(displaced))
+    } else {
+        Ok(())
+    }
 }
 
 pub(super) fn backup(path: &Path, text: &str) -> Result<PathBuf, String> {
@@ -227,7 +291,18 @@ impl Disk {
             file.lock_shared()?;
             Ok(Some(file))
         };
-        lock().map_err(|e| format!("{}: {e}", path.display()))
+        let file = lock().map_err(|e| format!("{}: {e}", path.display()))?;
+        for (name, _) in FILES {
+            let pending = pending_swap(&self.paths.config.join(name));
+            if pending
+                .try_exists()
+                .map_err(|e| format!("{}: {e}", pending.display()))?
+            {
+                drop(file);
+                return self.lock().map(Some);
+            }
+        }
+        Ok(file)
     }
 
     pub fn lock(&self) -> Result<fs::File, String> {
@@ -242,7 +317,11 @@ impl Disk {
             file.lock()?;
             Ok(file)
         };
-        lock().map_err(|e| format!("{}: {e}", path.display()))
+        let file = lock().map_err(|e| format!("{}: {e}", path.display()))?;
+        for (name, _) in FILES {
+            recover_swap(&self.paths.config.join(name))?;
+        }
+        Ok(file)
     }
 
     fn decode(&self) -> Result<Preferences, String> {

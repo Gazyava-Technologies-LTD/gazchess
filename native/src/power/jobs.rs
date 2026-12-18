@@ -81,6 +81,7 @@ pub fn enqueue(cx: &mut App, action: Action) {
     let h = cx.global_mut::<Hub>();
     if h.running
         .as_ref()
+        .filter(|r| !r.stop.load(Ordering::Acquire))
         .map(|r| &r.action)
         .into_iter()
         .chain(h.queue.iter())
@@ -146,12 +147,28 @@ fn perform(
             {
                 path.to_owned()
             } else {
-                canonical_engine(path).or_else(|_| {
-                    let parent = canonical_engine(path.parent().ok_or("power.bad_path")?)?;
-                    Ok::<_, String>(parent.join(path.file_name().ok_or("power.bad_path")?))
-                })?
+                match path.canonicalize() {
+                    Ok(canonical) => canonical,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        let parent = path.parent().ok_or("power.bad_path")?;
+                        match parent.canonicalize() {
+                            Ok(parent) => parent.join(path.file_name().ok_or("power.bad_path")?),
+                            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                                path.to_owned()
+                            }
+                            Err(err) => return Err(err.to_string()),
+                        }
+                    }
+                    Err(err) => return Err(err.to_string()),
+                }
             };
+            local_engine_path(&canonical)?;
             revoke(trust, &canonical)?;
+            match std::fs::remove_file(legacy_file(trust, &e)) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.to_string()),
+            }
             return Ok(Change::Forget(e, canonical));
         }
         Action::Probe(e) => {
@@ -419,6 +436,33 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_probe_does_not_deduplicate_reselection() {
+        gpui_platform::headless().run(|cx| {
+            cx.set_global(Hub::default());
+            let request = entry();
+            let (_tx, rx) = mpsc::channel();
+            cx.global_mut::<Hub>().running = Some(Running {
+                action: Action::Probe(request.clone()),
+                progress: None,
+                stop: Arc::new(AtomicBool::new(false)),
+                rx,
+            });
+            enqueue(cx, Action::Probe(request.clone()));
+            assert!(hub(cx).queue.is_empty());
+            cancel(cx, None);
+            let mut other = entry();
+            other.id = "other-uci".into();
+            enqueue(cx, Action::Probe(other));
+            enqueue(cx, Action::Probe(request.clone()));
+            assert_eq!(
+                hub(cx).queue.iter().map(Action::id).collect::<Vec<_>>(),
+                ["other-uci", &request.id]
+            );
+            cx.quit();
+        });
+    }
+
+    #[test]
     fn forget_revokes_approval_even_after_the_engine_folder_disappears() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("engine");
@@ -452,6 +496,75 @@ mod tests {
             verify(&path, Some(&external), &trust).unwrap_err(),
             "power.untrusted"
         );
+    }
+
+    #[test]
+    fn forget_revokes_legacy_approval_and_removes_deleted_engine_from_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("engine");
+        let file = root.join("uci");
+        let trust = dir.path().join("trusted-uci");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(&file, "fixture").unwrap();
+        std::fs::create_dir(&trust).unwrap();
+        let external = ExternalEngine {
+            id: "user-uci".into(),
+            name: "Fixture".into(),
+            path: file.to_str().unwrap().into(),
+            sha256: digest(&file).unwrap().0,
+        };
+        let legacy = legacy_file(&trust, &external);
+        std::fs::write(&legacy, &external.sha256).unwrap();
+        assert!(known(&trust, &file, &external));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+
+        gpui_platform::headless().run(move |cx| {
+            let _locale = crate::LOCALE_TEST.lock().unwrap();
+            let store = gazchess_settings::Store::isolated();
+            let themes = crate::theme_store::ThemeStore::new(store.config_dir().join("themes"));
+            crate::preferences::install(store, themes, cx);
+            crate::preferences::edit(cx, |p| p.engines.external.push(external.clone()));
+            let action = Action::Forget(external.clone());
+            let (tx, rx) = mpsc::channel();
+            let stop = Arc::new(AtomicBool::new(false));
+            let result = perform(action.clone(), dir.path(), &trust, None, &stop, &tx);
+            cx.set_global(Hub {
+                running: Some(Running {
+                    action,
+                    progress: None,
+                    stop,
+                    rx,
+                }),
+                ..Hub::default()
+            });
+            finish(result, cx);
+            assert!(
+                current(cx).engines.external.is_empty(),
+                "{:?}",
+                hub(cx).feedback
+            );
+            assert!(!known(&trust, &file, &external));
+            assert!(!legacy.exists());
+            let store = crate::preferences::store(cx);
+            let gazchess_settings::editor::Response::Opened(doc) = store
+                .open_document(gazchess_settings::editor::File::Settings)
+                .recv_timeout(std::time::Duration::from_secs(8))
+                .unwrap()
+                .unwrap()
+            else {
+                panic!("expected persisted settings");
+            };
+            assert!(
+                doc.file()
+                    .validate(doc.source())
+                    .unwrap()
+                    .engines
+                    .external
+                    .is_empty()
+            );
+            cx.quit();
+        });
     }
 
     #[test]

@@ -185,6 +185,11 @@ struct AnalysisOverrides {
 }
 
 impl AnalysisOverrides {
+    fn set_time(&mut self, ms: u32, cx: &mut App) {
+        self.time = Some(ms);
+        preferences::edit(cx, |p| p.analysis_ms = ms);
+    }
+
     fn apply(&self, mut analysis: tabs::TabAnalysis) -> tabs::TabAnalysis {
         if let Some(time) = self.time {
             analysis.time = time;
@@ -209,6 +214,16 @@ impl AnalysisOverrides {
             self.session = Some(after.session.clone());
         }
     }
+}
+
+fn clear_capture_state(
+    phase: &mut Phase,
+    capture: &mut Option<impl Sized>,
+    picker: &mut Option<impl Sized>,
+) {
+    *capture = None;
+    *picker = None;
+    *phase = Phase::Manual;
 }
 
 struct Workbench {
@@ -367,7 +382,7 @@ impl Workbench {
             tentative: false,
             message: String::new(),
             editor: None,
-            fen_opener: cx.focus_handle(),
+            fen_opener: cx.focus_handle().tab_stop(true),
             fen_focus: None,
             pending_fen: None,
             academy: Default::default(),
@@ -391,6 +406,8 @@ impl Workbench {
             layout_item: 0,
             covered: false,
         };
+        power::track_window_engines(cx);
+        this.sync_assigned_engines(cx);
         this.refresh();
         cx.spawn_in(window, async move |view, cx| {
             loop {
@@ -479,36 +496,15 @@ impl Workbench {
         self.sync_engine(cx);
     }
 
-    fn uses_analysis_engine(&self, id: &str, cx: &App) -> bool {
-        let active = self.active_analysis(cx);
-        active.manual.engine == id
-            || active.session.engine == id
-            || self.analysis_overrides.iter().any(|overrides| {
-                [&overrides.manual, &overrides.session]
-                    .into_iter()
-                    .flatten()
-                    .any(|choice| choice.engine == id)
-            })
-    }
-
-    fn switch_tab(&mut self, cmd: Command, cx: &mut Context<Self>) {
-        let old_index = self.tabs.active;
-        let old_count = self.tab_count();
-        let old_plan = self.plan_tab.take();
-        self.change_tab(cmd, cx);
-        if cmd == Command::CloseTab
-            && self.tab_count() < old_count
-            && old_index < self.analysis_overrides.len()
-        {
-            self.analysis_overrides.remove(old_index);
-        }
-        if old_index == self.tabs.active && old_count == self.tab_count() {
-            self.plan_tab = old_plan;
-        }
-        self.sync_engine(cx);
+    fn sync_assigned_engines(&self, cx: &mut Context<Self>) {
+        let engines = self
+            .tabs
+            .assigned_engines(&self.active_analysis(cx), &self.analysis_overrides);
+        power::sync_window_engines(engines, cx);
     }
 
     fn sync_engine(&mut self, cx: &mut Context<Self>) {
+        self.sync_assigned_engines(cx);
         let h = power::hub(cx);
         self.engine_revision = h.revision;
         if self.layout == Layout::Trainer && self.academy.mode != academy::Mode::Free {
@@ -673,11 +669,9 @@ impl Workbench {
     }
 
     fn stop(&mut self) {
-        self.capture = None;
-        self.picker = None;
+        clear_capture_state(&mut self.phase, &mut self.capture, &mut self.picker);
         self.reading = None;
         self.area = None;
-        self.phase = Phase::Manual;
         self.message.clear();
         self.tentative = false;
         self.refresh();
@@ -807,7 +801,7 @@ impl Workbench {
                     vision::reset(cx);
                 }
                 self.resize(Layout::Studio, w);
-                self.switch_tab(Command::NewTab, cx);
+                self.change_tab(Command::NewTab, cx);
             }
             Train => self.open_trainer(w, cx),
             OpenPgn => library::open(self, Command::OpenPgn, w, cx),
@@ -972,7 +966,7 @@ impl Workbench {
                         self.apply_game(game);
                     }
                 }
-                Discard => self.switch_tab(action, cx),
+                Discard => self.change_tab(action, cx),
                 SaveGame => {
                     if action == Apply {
                         fen::Submission::resolve(&mut self.pending_fen, false);
@@ -1018,7 +1012,7 @@ impl Workbench {
             GraphExport(png) => self.export_graph(png, cx),
             Discard => {}
             CloseTab if self.timeline.dirty => self.guard = Some(cmd),
-            Tab(_) | NextTab | PreviousTab | NewTab | CloseTab => self.switch_tab(cmd, cx),
+            Tab(_) | NextTab | PreviousTab | NewTab | CloseTab => self.change_tab(cmd, cx),
             Redo | FirstMove | PreviousMove | NextMove | LastMove => self.navigate(cmd),
             Paste => {
                 let mut e = FenEditor::new(self.game.fen());
@@ -1055,7 +1049,7 @@ impl Workbench {
                 if !self.timeline.dirty
                     && let Some(i) = (0..self.tab_count()).find(|&i| self.tab_dirty(i))
                 {
-                    self.switch_tab(Tab(i), cx);
+                    self.change_tab(Tab(i), cx);
                 }
                 self.guard = Some(cmd);
             }
@@ -1145,7 +1139,7 @@ impl Workbench {
                 }
             }
             Time(ms) => {
-                self.analysis_overrides().time = Some(ms);
+                self.analysis_overrides().set_time(ms, cx);
                 self.sync_engine(cx);
             }
             Pause if self.engine.is_some() => {
@@ -1464,64 +1458,20 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires an interactive desktop for GPUI and the region picker"]
-    fn stop_cancels_a_pending_region_picker() {
-        use super::{
-            Command, Layout, Phase, Workbench, options, picker, platform, power, preferences,
-            vision,
-        };
-        use gpui::AppContext;
-        use std::{cell::RefCell, rc::Rc, sync::mpsc::TryRecvError, time::Duration};
+    fn stopping_capture_drops_pending_handles_and_returns_to_manual() {
+        use super::{Phase, clear_capture_state};
+        use std::sync::mpsc::{self, TryRecvError};
 
-        let result = Rc::new(RefCell::new(None));
-        let completion = result.clone();
-        gpui_platform::application().run(move |cx| {
-            let store = gazchess_settings::Store::isolated();
-            let themes = crate::theme_store::ThemeStore::new(store.config_dir().join("themes"));
-            preferences::install(store, themes, cx);
-            cx.set_global(power::Hub::default());
-            vision::install(cx);
-            let opts = options(Layout::Trainer, cx.primary_display(), cx);
-            let opened = cx.open_window(opts, |w, cx| {
-                cx.new(|cx| Workbench::new(Layout::Trainer, preferences::theme(cx), w, cx))
-            });
-            cx.spawn(async move |cx| {
-                let result = async {
-                    let handle = opened.await.map_err(|e| e.to_string())?;
-                    let choice = handle
-                        .update(cx, |v, w, cx| {
-                            let monitor = platform::Monitor::for_window(w, cx);
-                            let pixels = monitor.width() * monitor.height() * 4;
-                            if pixels == 0 {
-                                return Err("no display available");
-                            }
-                            let choice = picker::open(monitor, vec![0; pixels], cx);
-                            if !matches!(choice.try_recv(), Err(TryRecvError::Empty)) {
-                                return Err("picker was never pending");
-                            }
-                            v.layout = Layout::Widget;
-                            v.phase = Phase::Searching;
-                            v.command(Command::Stop, w, cx);
-                            v.layout = Layout::Trainer;
-                            Ok(choice)
-                        })
-                        .map_err(|e| e.to_string())??;
-                    for _ in 0..50 {
-                        if matches!(choice.try_recv(), Err(TryRecvError::Disconnected)) {
-                            return Ok(());
-                        }
-                        cx.background_executor()
-                            .timer(Duration::from_millis(10))
-                            .await;
-                    }
-                    Err("Stop left the picker running".to_owned())
-                }
-                .await;
-                completion.replace(Some(result));
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-        });
-        result.borrow_mut().take().unwrap().unwrap();
+        let (cancel, stopped) = mpsc::channel::<()>();
+        let (picked, choice) = mpsc::channel::<()>();
+        let mut capture = Some(cancel);
+        let mut picker = Some(choice);
+        let mut phase = Phase::Searching;
+        for _ in 0..2 {
+            clear_capture_state(&mut phase, &mut capture, &mut picker);
+            assert!(phase == Phase::Manual);
+            assert_eq!(stopped.try_recv(), Err(TryRecvError::Disconnected));
+            assert!(picked.send(()).is_err());
+        }
     }
 }

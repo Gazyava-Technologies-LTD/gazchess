@@ -7,12 +7,12 @@ use gazchess_components::{self as components, Inventory, Kind};
 use gazchess_engine::{self as uci, Capabilities, Config};
 use gazchess_i18n::tr;
 use gazchess_settings::{EngineChoice, ExternalEngine, TASKS, Task};
-use gpui::{App, AppContext, Global};
+use gpui::{App, AppContext, Context, EntityId, Global};
 pub use jobs::{Action, cancel, enqueue};
 pub use reports::{Record, run_benchmark, stop_benchmark};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Path, PathBuf},
 };
 
@@ -356,6 +356,7 @@ pub struct Hub {
     pub feedback: Option<String>,
     pub updates: Vec<String>,
     pub series: Option<reports::Series>,
+    window_engines: BTreeMap<EntityId, BTreeSet<String>>,
     report_writes: reports::Writes,
     pub revision: u64,
 }
@@ -462,20 +463,29 @@ fn analysis_plans(hub: &Hub, entries: &[Entry], analysis: &crate::tabs::TabAnaly
     ]
 }
 
+pub(crate) fn track_window_engines<T: 'static>(cx: &Context<T>) {
+    let id = cx.entity_id();
+    cx.on_release(move |_, cx| {
+        cx.global_mut::<Hub>().window_engines.remove(&id);
+    })
+    .detach();
+}
+
+pub(crate) fn sync_window_engines<T: 'static>(engines: BTreeSet<String>, cx: &mut Context<T>) {
+    let id = cx.entity_id();
+    if hub(cx).window_engines.get(&id) != Some(&engines) {
+        cx.global_mut::<Hub>().window_engines.insert(id, engines);
+    }
+}
+
 pub fn in_use(id: &str, cx: &App) -> bool {
+    let h = hub(cx);
     let assigned = |name: &str| {
         TASKS
             .iter()
             .any(|&task| current(cx).engines.choice(task).engine == name)
-            || hub(cx).series.as_ref().is_some_and(|s| s.contains(name))
-            || cx
-                .windows()
-                .iter()
-                .filter_map(|h| h.downcast::<crate::Workbench>())
-                .any(|h| {
-                    h.read_with(cx, |v, cx| v.uses_analysis_engine(name, cx))
-                        .unwrap_or(false)
-                })
+            || h.series.as_ref().is_some_and(|s| s.contains(name))
+            || h.window_engines.values().any(|ids| ids.contains(name))
     };
     assigned(id)
         || components::catalog()
