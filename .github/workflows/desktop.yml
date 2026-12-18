@@ -156,6 +156,7 @@ jobs:
         run: |
           python -B native/release/test_notes.py
           python -B native/release/test_editions.py
+          python -B native/release/test_measure_ui.py
       - name: Package and verify the selected channel
         shell: bash
         run: |

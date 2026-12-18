@@ -17,6 +17,7 @@ use gazchess_settings::{
 };
 use gpui::{prelude::*, *};
 use std::{
+    path::{Path, PathBuf},
     sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
@@ -24,6 +25,30 @@ use syntax::{Schema, Suggestions};
 
 fn msg(id: &str) -> &'static str {
     tr(&format!("config_editor.{id}"))
+}
+
+enum Status {
+    Saved(Option<PathBuf>),
+    Exported(PathBuf),
+    Text(String),
+}
+
+impl From<&str> for Status {
+    fn from(text: &str) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+impl Status {
+    fn text(&self) -> String {
+        let exported = |path: &Path| format!("{} · {}", msg("exported"), path.display());
+        match self {
+            Self::Saved(Some(path)) => format!("{} · {}", msg("saved"), exported(path)),
+            Self::Saved(None) => msg("saved").into(),
+            Self::Exported(path) => exported(path),
+            Self::Text(text) => text.clone(),
+        }
+    }
 }
 
 struct Opening(bool);
@@ -157,7 +182,7 @@ struct Editor {
     problem: Option<Error>,
     conflict: bool,
     preview: bool,
-    message: Option<String>,
+    message: Option<Status>,
     confirm: Option<Goal>,
     after_save: Option<Goal>,
     suggestions: Option<Suggestions>,
@@ -396,15 +421,7 @@ impl Editor {
                 self.load(doc, cx);
             }
             Ok(Response::Saved(doc)) => {
-                self.message = Some(match doc.ui_draft() {
-                    Some(path) => format!(
-                        "{} · {} · {}",
-                        msg("saved"),
-                        msg("exported"),
-                        path.display()
-                    ),
-                    None => msg("saved").into(),
-                });
+                self.message = Some(Status::Saved(doc.ui_draft().map(Path::to_owned)));
                 self.document = Some(doc);
                 self.conflict = false;
                 self.problem = None;
@@ -415,9 +432,7 @@ impl Editor {
                     self.proceed(goal, w, cx);
                 }
             }
-            Ok(Response::Exported(path)) => {
-                self.message = Some(format!("{} · {}", msg("exported"), path.display()))
-            }
+            Ok(Response::Exported(path)) => self.message = Some(Status::Exported(path)),
             Err(error) => {
                 self.after_save = None;
                 match error {
@@ -431,7 +446,7 @@ impl Editor {
                     }
                     Error::TooLarge => self.message = Some(msg("limit").into()),
                     Error::Io(reason) => {
-                        self.message = Some(format!("{} · {reason}", msg("failed")))
+                        self.message = Some(Status::Text(format!("{} · {reason}", msg("failed"))))
                     }
                     Error::Conflict => self.message = Some(msg("failed").into()),
                 }
@@ -464,7 +479,31 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{File, Preferences, Preview};
+    use super::{File, Preferences, Preview, Status, msg};
+
+    #[test]
+    fn saved_and_exported_status_follow_the_current_locale() {
+        let _locale = crate::LOCALE_TEST.lock().unwrap();
+        let statuses = [
+            Status::Saved(None),
+            Status::Saved(Some("draft.toml".into())),
+            Status::Exported("profile.toml".into()),
+        ];
+        let previous = gazchess_i18n::language();
+        gazchess_i18n::set_language("en");
+        let before = statuses.each_ref().map(Status::text);
+        gazchess_i18n::set_language("ru");
+        let after = statuses.each_ref().map(Status::text);
+        let expected = [
+            msg("saved").to_owned(),
+            format!("{} · {} · draft.toml", msg("saved"), msg("exported")),
+            format!("{} · profile.toml", msg("exported")),
+        ];
+        gazchess_i18n::set_language(previous);
+        assert_eq!(after, expected);
+        assert!(before.iter().zip(after).all(|(a, b)| a != &b));
+    }
+
     #[test]
     fn preview_is_scoped_and_never_arms_automation_or_opens_a_draft_path() {
         let mut candidate = Preferences {

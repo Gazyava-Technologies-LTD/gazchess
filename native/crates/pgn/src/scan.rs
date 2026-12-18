@@ -113,12 +113,17 @@ pub fn scan(
         if mode.blank
             && mode.body
             && !mode.comment
-            && mode.variation == 0
             && trimmed.starts_with(b"1.")
             && !trimmed.starts_with(b"1...")
         {
-            send(base)?;
-            mode = Boundary::default();
+            if mode.variation > 0 && base >= mode.variation_end {
+                mode.variation_end =
+                    variation_end(bytes, base, mode.variation, cancel)?.unwrap_or(0);
+            }
+            if mode.variation == 0 || mode.variation_end == 0 {
+                send(base)?;
+                mode = Boundary::default();
+            }
         }
         mode.blank = false;
         let mut i = 0;
@@ -185,6 +190,50 @@ pub fn scan(
     send(bytes.len())
 }
 
+fn variation_end(
+    bytes: &[u8],
+    start: usize,
+    mut depth: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<usize>, Error> {
+    let end = bytes.len().min(start + MAX_BYTES);
+    let mut comment = false;
+    let mut offset = start;
+    for line in bytes[start..end].split_inclusive(|&b| b == b'\n' || b == b'\r') {
+        check(cancel)?;
+        let trimmed = line.trim_ascii_start();
+        if !comment && trimmed.starts_with(b"[") {
+            return Ok(None);
+        }
+        if comment || !trimmed.starts_with(b"%") {
+            for (i, &b) in line.iter().enumerate() {
+                if i.is_multiple_of(32768) {
+                    check(cancel)?;
+                }
+                if comment {
+                    comment = b != b'}';
+                    continue;
+                }
+                match b {
+                    b';' => break,
+                    b'{' => comment = true,
+                    b'(' => depth += 1,
+                    b')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Ok(Some(offset + i));
+                        }
+                    }
+                    b'*' => return Ok(None),
+                    _ => {}
+                }
+            }
+        }
+        offset += line.len();
+    }
+    Ok(None)
+}
+
 // Tags can share a line with other tags or with moves. Quoted ']' and
 // result markers belong to the value and must never split the input.
 fn tag_length(bytes: &[u8]) -> usize {
@@ -211,6 +260,7 @@ struct Boundary {
     body: bool,
     comment: bool,
     variation: usize,
+    variation_end: usize,
     closes: bool,
     complete: bool,
     blank: bool,

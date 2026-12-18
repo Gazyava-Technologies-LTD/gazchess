@@ -373,6 +373,46 @@ fn external_edit_error_repair_and_last_good_restart() {
 }
 
 #[test]
+fn startup_restores_a_displaced_file_after_an_interrupted_swap() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let store = open(root);
+    let paths = store.paths().clone();
+    drop(store);
+
+    let live = paths.config.join("settings.toml");
+    let displaced = paths.config.join("settings.toml.conflict-fixture");
+    let pending = paths.config.join(".gazchess-pending-settings.toml");
+    fs::write(&live, "[general]\nlanguage = 'lv'\n").unwrap();
+    let store = open(root);
+    assert_eq!(store.prefs().language, "lv");
+    drop(store);
+    let checkpoint = paths.state.join("last-good.toml");
+    let original = fs::read(&checkpoint).unwrap();
+    fs::write(&pending, "settings.toml.conflict-fixture").unwrap();
+    fs::rename(&live, &displaced).unwrap();
+
+    let store = open(root);
+    assert_eq!(store.error(), None);
+    assert_eq!(store.prefs().language, "lv");
+    assert_eq!(
+        fs::read_to_string(&live).unwrap(),
+        "[general]\nlanguage = 'lv'\n"
+    );
+    assert_eq!(fs::read(&checkpoint).unwrap(), original);
+    assert!(!pending.exists());
+    drop(store);
+
+    fs::write(&displaced, "[general]\nlanguage = 'ru'\n").unwrap();
+    fs::write(&pending, "settings.toml.conflict-fixture").unwrap();
+    let store = open(root);
+    assert_eq!(store.prefs().language, "lv");
+    assert_eq!(fs::read(&checkpoint).unwrap(), original);
+    assert!(!pending.exists());
+    assert!(displaced.exists());
+}
+
+#[test]
 fn conflict_preserves_both_versions_until_reload() {
     let mut store = Store::isolated();
     let path = store.config_dir().join("settings.toml");

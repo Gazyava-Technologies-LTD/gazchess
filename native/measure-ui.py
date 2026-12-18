@@ -33,15 +33,16 @@ def distribution(numbers, higher=False):
 
 
 def summarize(rows):
+    animations = [r["animation"] for r in rows if r["animation"] is not None]
     return {
         "first_launch_ms": rows[0]["widget_ms_from_spawn"],
         "repeat_launch_ms": distribution(r["widget_ms_from_spawn"] for r in rows[1:]),
         "first_settings_ms": distribution(r["settings_ms"][0] for r in rows),
         "repeat_settings_ms": distribution(x for r in rows for x in r["settings_ms"][1:]),
         "theme_ms": distribution(x for r in rows for x in r["theme_ms"]),
-        "animation_fps": distribution((r["animation"]["fps"] for r in rows), higher=True),
-        "frame_p95_ms": distribution(r["animation"]["p95_ms"] for r in rows),
-        "max_frame_ms": max(r["animation"]["max_ms"] for r in rows),
+        "animation_fps": distribution((a["fps"] for a in animations), higher=True),
+        "frame_p95_ms": distribution(a["p95_ms"] for a in animations),
+        "max_frame_ms": max((a["max_ms"] for a in animations), default=None),
         "idle_rss_mib": distribution(r["idle"]["rss_end_bytes"] / 2**20 for r in rows if r["idle"]),
         "idle_cpu_percent": distribution(r["idle"]["cpu_percent_of_machine"] for r in rows if r["idle"]),
     }

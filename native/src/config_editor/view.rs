@@ -280,7 +280,7 @@ impl Editor {
         let (color, text) = if self.busy() {
             (t.subtle, msg("busy").into())
         } else if let Some(message) = &self.message {
-            (t.text, message.clone())
+            (t.text, message.text())
         } else if let Some(Error::Invalid { line, reason }) = &self.problem {
             status = status.child(button("jump", msg("jump"), false, cx, |v, w, cx| {
                 v.jump_error();
