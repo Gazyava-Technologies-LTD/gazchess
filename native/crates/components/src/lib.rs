@@ -170,6 +170,28 @@ fn probe(pkg: &Package, path: &Path) -> Result<(), Error> {
         .payload()
         .find(|f| f.name == pkg.entry)
         .ok_or(Error::Integrity)?;
+    if pkg.id.starts_with("lc0-") {
+        let config = gazchess_engine::Config {
+            path: Some(path.into()),
+            expected_sha256: Some(exe.sha256.into()),
+            weights: Some(path.with_file_name(pkg.weights.ok_or(Error::Integrity)?.name)),
+            ..Default::default()
+        };
+        let player =
+            gazchess_engine::Player::start(&config, &|| false).map_err(|_| Error::Probe)?;
+        let result = player
+            .best(
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                500,
+                &|| false,
+            )
+            .map_err(|_| Error::Probe)?;
+        return if result.best.is_empty() {
+            Err(Error::Probe)
+        } else {
+            Ok(())
+        };
+    }
     gazchess_engine::probe_verified(path, exe.sha256)
         .map(|_| ())
         .map_err(|_| Error::Probe)

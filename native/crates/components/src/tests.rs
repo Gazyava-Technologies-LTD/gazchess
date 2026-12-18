@@ -3,6 +3,15 @@ use std::{fs, io::Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 const TEXT: &[u8] = b"hello";
+#[test]
+fn installed_gpu_performs_verified_search() {
+    let Some(file) = std::env::var_os("GAZCHESS_TEST_CUDNN") else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let pkg = package("lc0-cudnn").unwrap();
+    attempt(root.path(), pkg, Path::new(&file), |path| probe(pkg, path)).unwrap();
+}
 const DIGEST: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
 // Most tests use inert bytes. The UCI integration test uses a program built

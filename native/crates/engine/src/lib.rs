@@ -20,6 +20,20 @@ use std::{
 use shakmaty::{CastlingMode, Chess, fen::Fen};
 use uci::Session;
 
+/// One verified child per seat, initialized outside the chess clock.
+pub struct Player(Session);
+impl Player {
+    pub fn start(config: &Config, cancel: &dyn Fn() -> bool) -> Result<Self, String> {
+        let session = Session::start(config, cancel)?;
+        session.new_game(cancel)?;
+        Ok(Self(session))
+    }
+    pub fn best(&self, fen: &str, ms: u32, cancel: &dyn Fn() -> bool) -> Result<Analysis, String> {
+        let pos = position(fen).ok_or("FEN")?;
+        self.0.search(1, &pos, ms, cancel, |_| {}).map(|p| p.0)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Line {
     pub number: u32,

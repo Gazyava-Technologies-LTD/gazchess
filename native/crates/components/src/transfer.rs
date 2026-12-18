@@ -129,7 +129,14 @@ fn unzip(mut file: File, pkg: &Package, dest: &Path, worker: &mut Worker<'_>) ->
     file.seek(SeekFrom::End(-22)).map_err(|_| Error::Archive)?;
     let mut tail = [0; 22];
     file.read_exact(&mut tail).map_err(|_| Error::Archive)?;
-    let count = pkg.payload().count();
+    // Two pinned releases include an installer script or training client.
+    // Neither belongs to the engine payload. Never extract or execute them.
+    let extra = match pkg.id {
+        "lc0-cuda12" => Some("lc0-training-client.exe"),
+        "lc0-dml" => Some("install.cmd"),
+        _ => None,
+    };
+    let count = pkg.payload().count() + usize::from(extra.is_some());
     if &tail[..8] != b"PK\x05\x06\0\0\0\0"
         || tail[8..10] != tail[10..12]
         || usize::from(u16::from_le_bytes([tail[10], tail[11]])) != count
@@ -139,7 +146,8 @@ fn unzip(mut file: File, pkg: &Package, dest: &Path, worker: &mut Worker<'_>) ->
     }
     file.rewind()?;
     let mut zip = zip::ZipArchive::new(file).map_err(|_| Error::Archive)?;
-    if zip.len() != count
+    if extra.is_some_and(|name| zip.by_name(name).is_err())
+        || zip.len() != count
         || zip.offset() != 0
         || zip.has_overlapping_files().map_err(|_| Error::Archive)?
     {
