@@ -8,10 +8,12 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::{Duration, Instant, SystemTime},
 };
 use tempfile::NamedTempFile;
 
@@ -70,20 +72,34 @@ impl Site {
             return None;
         }
         plain(&self.root, true).ok()?;
-        let path = self.receipt_path(&current);
-        plain(&path, false).ok()?;
+        let pair = self
+            .receipt_at(&self.receipt_path(&current))
+            .ok()
+            .flatten()?;
+        (pair.new.build == current).then_some(pair)
+    }
+
+    fn receipt_at(&self, path: &Path) -> Result<Option<Receipt>> {
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            other => {
+                other?;
+            }
+        }
+        plain(path, false)?;
         let mut bytes = Vec::new();
-        File::open(path)
-            .ok()?
-            .take(512 * 1024)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        let pair: Receipt = serde_json::from_slice(&bytes).ok()?;
-        (pair.new.build == current
-            && pair.old.build != current
-            && pair.new.valid(self.portable)
-            && pair.old.valid(self.portable))
-        .then_some(pair)
+        const LIMIT: u64 = 512 * 1024;
+        File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        let pair = (bytes.len() as u64 <= LIMIT)
+            .then(|| serde_json::from_slice::<Receipt>(&bytes).ok())
+            .flatten()
+            .filter(|pair| {
+                pair.old.build != pair.new.build
+                    && pair.new.valid(self.portable)
+                    && pair.old.valid(self.portable)
+                    && path == self.receipt_path(&pair.new.build)
+            });
+        Ok(pair)
     }
 
     pub fn history(&self) -> (Option<Release>, Option<Error>) {
@@ -101,7 +117,63 @@ impl Site {
 
     pub fn fetch(&self, release: &Release, worker: &Worker) -> Result<()> {
         self.dir()?;
-        transfer::download(&self.root, release, self.portable, worker)
+        transfer::download(&self.root, release, self.portable, worker)?;
+        let _ = self.prune([release.package.name.as_str()], SystemTime::now());
+        Ok(())
+    }
+
+    fn prune<'a>(&self, keep: impl IntoIterator<Item = &'a str>, now: SystemTime) -> Result<()> {
+        const KEEP_DOWNLOADS: usize = 2;
+        const STALE_STAGE: Duration = Duration::from_secs(24 * 60 * 60);
+        plain(&self.root, true)?;
+        let root = self.root.canonicalize()?;
+        let mut protected: BTreeSet<_> = keep.into_iter().map(str::to_owned).collect();
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(".json"))
+                .is_some_and(|name| transfer::is_cached_package(name, self.portable))
+                && let Some(pair) = self.receipt_at(&entry.path())?
+            {
+                // Older receipts can belong to a side-by-side install or a pending handoff.
+                protected.extend([pair.old.package.name, pair.new.package.name]);
+            }
+        }
+        let mut downloads = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let path = entry.path();
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !protected.contains(name)
+                && transfer::is_cached_package(name, self.portable)
+                && plain(&path, false).is_ok()
+            {
+                downloads.push((entry.metadata()?.modified()?, path));
+            } else if let Some(stage) = super::archive::temporary_tree(name)
+                && plain(&path, true).is_ok()
+                && now
+                    .duration_since(entry.metadata()?.modified()?)
+                    .is_ok_and(|age| age >= STALE_STAGE)
+                && path
+                    .canonicalize()
+                    .is_ok_and(|resolved| resolved.parent() == Some(root.as_path()))
+            {
+                if stage {
+                    let _ = fs::remove_dir_all(path);
+                } else {
+                    // A nonempty backup may contain the only copy of the running build.
+                    let _ = fs::remove_dir(path);
+                }
+            }
+        }
+        downloads.sort_unstable();
+        for (_, path) in downloads.into_iter().rev().skip(KEEP_DOWNLOADS) {
+            let _ = fs::remove_file(path);
+        }
+        Ok(())
     }
 
     fn verify(&self, release: &Release, worker: &Worker) -> Result<PathBuf> {
@@ -170,7 +242,7 @@ impl Site {
             pair.new
         } else {
             let old = transfer::previous(self.portable, worker)?;
-            self.fetch(&old, worker)?;
+            transfer::download(&self.root, &old, self.portable, worker)?;
             old
         };
         let pair = Receipt { old, new: release };
@@ -198,6 +270,13 @@ impl Site {
             action,
         };
         plan.validate(worker)?;
+        let _ = plan.site.prune(
+            [
+                plan.pair.old.package.name.as_str(),
+                plan.pair.new.package.name.as_str(),
+            ],
+            SystemTime::now(),
+        );
         Ok(plan)
     }
 }
@@ -242,13 +321,29 @@ fn launcher() -> Result<PathBuf> {
 }
 
 fn spawn(command: &mut Command) -> Result<()> {
+    launch(command).map(|_| ())
+}
+
+fn launch(command: &mut Command) -> Result<std::process::Child> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
         .map_err(|_| Error::Launcher)
+}
+
+fn spawn_system(command: &mut Command) -> Result<()> {
+    let mut child = launch(command)?;
+    let deadline = Instant::now() + Duration::from_millis(400);
+    loop {
+        match child.try_wait().map_err(|_| Error::Launcher)? {
+            Some(status) if status.success() => return Ok(()),
+            Some(_) => return Err(Error::Launcher),
+            None if Instant::now() >= deadline => return Ok(()),
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
 }
 
 impl Prepared {
@@ -284,13 +379,13 @@ impl Prepared {
                 let mut cmd = Command::new(program);
                 #[cfg(windows)]
                 cmd.arg("/i");
-                spawn(cmd.arg(package))?;
+                spawn_system(cmd.arg(package))?;
                 Ok(None)
             }
             Action::Files { stage, side: true } => {
                 stage.validate(&site.root, false, &worker)?;
                 site.save(&pair)?;
-                Ok(Some(stage.side_by_side()))
+                Ok(Some(stage.side_by_side(&pair.new.build)?))
             }
             Action::Files { stage, side: false } => {
                 stage.validate(&source, true, &worker)?;
@@ -349,6 +444,104 @@ mod tests {
             changes: "Release notes".into(),
         }
     }
+
+    #[test]
+    fn prune_preserves_installs_pending_receipts_and_rollback_pairs() {
+        let dir = tempfile::tempdir().unwrap();
+        let site = Site {
+            root: dir.path().join("updates"),
+            portable: false,
+        };
+        site.dir().unwrap();
+        let nightly = Build {
+            tag: "nightly-20260601-12345678".into(),
+            version: "0.10.0".into(),
+        };
+        let side = site.root.join(format!("GazChess-{}-123abc", nightly.tag));
+        fs::create_dir(&side).unwrap();
+        fs::write(side.join(EXE), b"installed").unwrap();
+        let active = Receipt {
+            new: release(Build::running(), false),
+            old: release(old(), false),
+        };
+        let pending = Receipt {
+            new: release(nightly, false),
+            old: active.new.clone(),
+        };
+        for pair in [&active, &pending] {
+            site.save(pair).unwrap();
+            for package in [&pair.old, &pair.new] {
+                fs::write(site.root.join(&package.package.name), b"test").unwrap();
+            }
+        }
+        let mut obsolete = Vec::new();
+        for patch in 1..=5 {
+            let version = format!("0.1.{patch}");
+            let build = Build {
+                tag: format!("v{version}"),
+                version,
+            };
+            let path = site.root.join(build.name(false));
+            let file = File::create(&path).unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(patch))
+                .unwrap();
+            obsolete.push(path);
+        }
+        let staging = site.root.join(".gazchess-stage-123abc");
+        let empty_backup = site.root.join(".gazchess-backup-123abc");
+        let recovery = site.root.join(".gazchess-backup-456def");
+        for path in [&staging, &empty_backup, &recovery] {
+            fs::create_dir(path).unwrap();
+        }
+        fs::write(staging.join(EXE), b"staged").unwrap();
+        fs::write(recovery.join(EXE), b"recover").unwrap();
+        let future = SystemTime::now() + Duration::from_secs(2 * 24 * 60 * 60);
+        site.prune([], future).unwrap();
+        assert!(obsolete[..3].iter().all(|path| !path.exists()));
+        assert!(obsolete[3..].iter().all(|path| path.is_file()));
+        assert!(!staging.exists() && !empty_backup.exists());
+        assert_eq!(fs::read(side.join(EXE)).unwrap(), b"installed");
+        assert_eq!(fs::read(recovery.join(EXE)).unwrap(), b"recover");
+        for pair in [&active, &pending] {
+            assert!(site.receipt_path(&pair.new.build).is_file());
+            for package in [&pair.old, &pair.new] {
+                site.verify(package, &Worker::default()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn system_handoff_detects_fast_failure_and_accepts_a_running_installer() {
+        const MODE: &str = "GAZCHESS_TEST_UPDATE_LAUNCHER";
+        const TEST: &str = "updates::apply::tests::system_handoff_detects_fast_failure_and_accepts_a_running_installer";
+        match std::env::var(MODE).as_deref() {
+            Ok("fail") => std::process::exit(42),
+            Ok("running") => {
+                std::thread::sleep(Duration::from_secs(1));
+                std::process::exit(42);
+            }
+            _ => {}
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let site = Site {
+            root: dir.path().join("updates"),
+            portable: false,
+        };
+        site.dir().unwrap();
+        let release = release(old(), false);
+        let package = site.root.join(&release.package.name);
+        fs::write(&package, b"test").unwrap();
+        for (mode, expected) in [("fail", Err(Error::Launcher)), ("running", Ok(()))] {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command.args(["--exact", TEST]).env(MODE, mode);
+            assert_eq!(spawn_system(&mut command), expected);
+            assert_eq!(
+                site.verify(&release, &Worker::default()),
+                Ok(package.clone())
+            );
+        }
+    }
+
     #[test]
     fn changing_channel_keeps_portable_and_system_installations_separate() {
         let stable = old();

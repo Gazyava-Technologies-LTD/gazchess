@@ -132,25 +132,32 @@ impl Store {
     }
 
     pub fn prune(&self, pkg: &Package, keep: Option<&Path>) -> Result<(), Error> {
+        let mut failure = None;
         for item in fs::read_dir(&self.dir)? {
             let item = item?;
             let dir = item.path();
             if Some(dir.as_path()) == keep || !item.file_name().to_str().is_some_and(release) {
                 continue;
             }
-            directory(&dir)?;
-            // Only our manifest's literal file names may be deleted. In
-            // particular, no recursive delete on a path taken from disk.
-            let known = std::iter::once(pkg).chain(HISTORY.iter().filter(|old| old.id == pkg.id));
-            for f in known.flat_map(Package::payload) {
-                let path = dir.join(f.name);
-                if exists(&path)? && plain(&path)?.is_file() {
-                    fs::remove_file(path)?;
+            let result = (|| {
+                directory(&dir)?;
+                // Only our manifest's literal file names may be deleted.
+                let known =
+                    std::iter::once(pkg).chain(HISTORY.iter().filter(|old| old.id == pkg.id));
+                for f in known.flat_map(Package::payload) {
+                    let path = dir.join(f.name);
+                    if exists(&path)? && plain(&path)?.is_file() {
+                        fs::remove_file(path)?;
+                    }
                 }
+                fs::remove_dir(dir)?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                failure.get_or_insert(error);
             }
-            fs::remove_dir(dir)?;
         }
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 }
 

@@ -62,6 +62,21 @@ struct Manager {
 
 impl Global for Manager {}
 
+impl Manager {
+    fn mutating(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| {
+            matches!(
+                job.action,
+                Some(Action::Install(_) | Action::Restore | Action::Disable)
+            )
+        })
+    }
+}
+
+pub(crate) fn busy(cx: &App) -> bool {
+    cx.try_global::<Manager>().is_some_and(Manager::mutating)
+}
+
 pub(crate) fn install(cx: &mut App) {
     let root = store(cx).paths().data.join("components");
     cx.set_global(Manager {
@@ -281,7 +296,7 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
         );
     if let Some(job) = &m.job {
         let mut line = row().child(progress_text(job.progress));
-        if job.action.is_some() {
+        if busy(cx) || matches!(job.action, Some(Action::Check)) {
             let cancel = job.cancel.clone();
             line = line.child(
                 choice("vision-package-stop", false, cx, move |_, _, _| {
@@ -302,6 +317,11 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
                 }))
                 .child(tr(key)),
         );
+    }
+    if let Some(error) = status.cleanup
+        && m.note != Some(error.key())
+    {
+        panel = panel.child(small().text_color(rgb(t.warning)).child(tr(error.key())));
     }
     let label = match status.runtime {
         Some(Runtime::Bundled) => format!("{} · {}", tr("vision_package.ready"), msg("bundled")),
@@ -402,7 +422,34 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::vision_info;
+    use super::{Action, Job, Manager, vision_info};
+    use std::sync::{Arc, atomic::AtomicBool, mpsc};
+
+    #[test]
+    fn busy_tracks_profile_mutations_until_the_job_finishes() {
+        let mut manager = Manager::default();
+        assert!(!manager.mutating());
+        manager.confirmation = Some(Action::Install(None));
+        assert!(!manager.mutating());
+        for (action, busy) in [
+            (None, false),
+            (Some(Action::Check), false),
+            (Some(Action::Install(None)), true),
+            (Some(Action::Restore), true),
+            (Some(Action::Disable), true),
+        ] {
+            let (_tx, events) = mpsc::channel();
+            manager.job = Some(Job {
+                cancel: Arc::new(AtomicBool::new(false)),
+                events,
+                progress: None,
+                action,
+            });
+            assert_eq!(manager.mutating(), busy);
+            manager.job = None;
+            assert!(!manager.mutating());
+        }
+    }
 
     #[test]
     fn vision_info_preserves_runtime_names_and_versions_in_every_locale() {

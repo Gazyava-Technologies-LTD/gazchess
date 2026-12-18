@@ -43,6 +43,29 @@ fn archive(path: &Path, entries: &[(&str, &[u8])]) {
 }
 
 #[test]
+fn zip64_wrapper_is_rejected_without_switching_active() {
+    let temp = tempfile::tempdir().unwrap();
+    let pkg = sample();
+    let file = temp.path().join("input");
+    let root = temp.path().join("components");
+    fs::write(&file, TEXT).unwrap();
+    let installed = attempt(&root, &pkg, &file, |_| Ok(())).unwrap();
+    let pointer = root.join(pkg.id).join("active");
+    let active = fs::read(&pointer).unwrap();
+    let mut zip = ZipWriter::new(fs::File::create(&file).unwrap());
+    zip.start_file(pkg.entry, SimpleFileOptions::default().large_file(true))
+        .unwrap();
+    zip.write_all(TEXT).unwrap();
+    drop(zip.finish().unwrap());
+    assert_eq!(
+        attempt(&root, &pkg, &file, |_| Ok(())).unwrap_err(),
+        Error::Archive
+    );
+    assert_eq!(fs::read(pointer).unwrap(), active);
+    assert!(installed.path.is_file());
+}
+
+#[test]
 fn manifest_has_consistent_sizes_names_and_pins() {
     assert!(package("../reckless").is_none());
     assert!(package("reckless").unwrap().compatible());
