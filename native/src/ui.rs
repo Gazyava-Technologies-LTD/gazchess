@@ -5,6 +5,7 @@ pub(super) use theme_menu::ThemeMenu;
 mod work_area;
 use super::*;
 use Command as Cmd;
+pub(super) use academy_view::BranchNotation;
 pub(super) use engine_menu::EngineMenu;
 use gazchess_i18n::{
     analysis_time,
@@ -14,6 +15,19 @@ use gazchess_i18n::{
 use gazchess_palette::Role;
 use std::sync::Arc;
 use theme::{EDGE, TRAIN_EDGE, UI, scaled as px};
+
+#[derive(Clone, Copy, Debug)]
+enum AnalyzePlacement {
+    Time,
+    Details,
+    Wide,
+}
+
+impl AnalyzePlacement {
+    fn id(self) -> SharedString {
+        format!("Analyze-{self:?}").into()
+    }
+}
 
 fn row(h: f32) -> Div {
     div()
@@ -155,12 +169,13 @@ fn percentages(wdl: [u16; 3]) -> [u16; 3] {
 
 impl Workbench {
     fn button(&self, cmd: Cmd, tip: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.styled_button(cmd, tip, None, cx)
+        self.styled_button(cmd, format!("{cmd:?}").into(), tip, None, cx)
     }
 
     fn styled_button(
         &self,
         cmd: Cmd,
+        id: SharedString,
         tip: &'static str,
         colors: Option<(u32, u32)>,
         cx: &mut Context<Self>,
@@ -170,7 +185,7 @@ impl Workbench {
             return row(28.)
                 .justify_center()
                 .opacity(0.55)
-                .id(SharedString::from(format!("disabled-{cmd:?}")))
+                .id(SharedString::from(format!("disabled-{id}")))
                 .tooltip(move |_, cx| cx.new(|_| Hint(reason.into())).into());
         }
         let key = self.command_hint(cmd);
@@ -183,9 +198,10 @@ impl Workbench {
             .justify_center()
             .text_color(rgb(t.subtle))
             .rounded(px(3.))
-            .id(SharedString::from(format!("{cmd:?}")))
+            .id(id)
             .cursor_pointer()
             .focusable()
+            .when(cmd == Cmd::Fen, |b| b.track_focus(&self.fen_opener))
             .tab_stop(true)
             .hover(move |s| match colors {
                 Some((hover, _)) => s.bg(rgb(hover)),
@@ -221,6 +237,17 @@ impl Workbench {
         self.button(cmd, tip, cx)
             .w(px(28.))
             .child(icon(path, self.theme.subtle, 14.))
+    }
+
+    fn analyze_tool(
+        &self,
+        placement: AnalyzePlacement,
+        tip: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        self.styled_button(Cmd::Analyze, placement.id(), tip, None, cx)
+            .w(px(28.))
+            .child(icon(RESET, self.theme.subtle, 14.))
     }
 
     fn titlebar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -508,15 +535,17 @@ impl Workbench {
                             .hover(|s| s.bg(rgba(0xffffff15)))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |s, _, _, cx| {
+                                cx.listener(move |s, _, w, cx| {
                                     s.press(i, cx);
+                                    s.focus_promotion(w, cx);
                                     cx.notify();
                                 }),
                             )
                             .on_mouse_up(
                                 MouseButton::Left,
-                                cx.listener(move |s, _, _, cx| {
+                                cx.listener(move |s, _, w, cx| {
                                     s.release(i, cx);
+                                    s.focus_promotion(w, cx);
                                     cx.notify();
                                 }),
                             )
@@ -866,9 +895,8 @@ impl Workbench {
                     }),
             );
         } else if !wide {
-            body = body.child(self.tool(
-                Cmd::Analyze,
-                RESET,
+            body = body.child(self.analyze_tool(
+                AnalyzePlacement::Time,
                 if self.paused {
                     tr("settings.resume")
                 } else if self.phase == Phase::Live {
@@ -896,9 +924,8 @@ impl Workbench {
                     .border_color(rgb(t.rule))
                     .justify_between()
                     .child(tr("engine.analysis"))
-                    .child(self.tool(
-                        Cmd::Analyze,
-                        RESET,
+                    .child(self.analyze_tool(
+                        AnalyzePlacement::Wide,
                         if self.paused {
                             tr("settings.resume")
                         } else if self.phase == Phase::Live {
@@ -955,6 +982,7 @@ impl Workbench {
         };
         self.styled_button(
             cmd,
+            format!("{cmd:?}").into(),
             if stop {
                 tr("capture.stop_tip")
             } else {
@@ -1327,6 +1355,16 @@ impl Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.academy.promotion.is_none() {
+            if let Some(cycle) = self.promotion_focus.take() {
+                cycle.restore(&self.focus, w, cx);
+            }
+        } else {
+            self.focus_promotion(w, cx);
+        }
+        if self.academy.mode == academy::Mode::Free {
+            self.branch_notation.update(&self.academy.lines);
+        }
         if self.layout != Layout::Trainer {
             crate::developer::frame(w, cx);
             crate::measure::widget(self.theme.carbon, w, cx);
@@ -1399,11 +1437,12 @@ impl Render for Workbench {
             return d.items_center().justify_center().child(panel);
         }
         if let Some(editor) = &self.editor {
+            let stops = self.fen_focus.as_ref().map(|cycle| &cycle.stops);
             return d
                 .justify_center()
                 .items_center()
                 .gap(px(6.))
-                .child(editor.view(t))
+                .child(editor.view(t, stops.map(|stops| stops[0].clone())))
                 .child(
                     row(28.)
                         .w(px(314.))
@@ -1411,17 +1450,20 @@ impl Render for Workbench {
                         .justify_between()
                         .child(
                             self.button(Cmd::Cancel, tr("fen.cancel"), cx)
+                                .when_some(stops, |b, stops| b.track_focus(&stops[1]))
                                 .w(px(92.))
                                 .bg(rgb(t.panel))
                                 .child(tr("fen.cancel")),
                         )
                         .child(
                             self.button(Cmd::Copy, tr("fen.copy_current"), cx)
+                                .when_some(stops, |b, stops| b.track_focus(&stops[2]))
                                 .w(px(100.))
                                 .child(tr("fen.copy")),
                         )
                         .child(
                             self.button(Cmd::Apply, tr("fen.apply"), cx)
+                                .when_some(stops, |b, stops| b.track_focus(&stops[3]))
                                 .w(px(104.))
                                 .bg(rgb(t.selected))
                                 .text_color(rgb(t.accent))
@@ -1453,6 +1495,21 @@ impl Render for Workbench {
 
 #[cfg(test)]
 mod tests {
+    use super::AnalyzePlacement;
+
+    #[test]
+    fn analyze_buttons_have_distinct_ids_in_combined_layouts() {
+        let ids = [
+            AnalyzePlacement::Time,
+            AnalyzePlacement::Details,
+            AnalyzePlacement::Wide,
+        ]
+        .map(AnalyzePlacement::id);
+        assert_ne!(ids[0], ids[1]);
+        assert_ne!(ids[0], ids[2]);
+        assert_ne!(ids[1], ids[2]);
+    }
+
     #[test]
     fn crown_uses_original_png_at_each_scale() {
         for size in [16, 20, 24, 32, 40, 48, 64, 128, 256] {

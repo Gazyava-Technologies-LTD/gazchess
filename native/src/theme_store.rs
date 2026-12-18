@@ -1,6 +1,7 @@
 //! Background theme IO. Only the initial catalog is read before GPUI starts.
 use gazchess_i18n::{language, tr, tr_format};
 use gazchess_palette::{ThemeError, ThemeFile, valid_id};
+use gpui::App;
 use std::{
     collections::BTreeMap,
     fs,
@@ -16,6 +17,20 @@ const LIMIT: usize = 4 * 1024 * 1024;
 const INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 750 });
 type Themes = BTreeMap<String, ThemeFile>;
 type Result<T> = std::result::Result<T, Problem>;
+
+pub(crate) fn observe_selection(cx: &mut App) {
+    let mut previous = crate::preferences::current(cx).theme.clone();
+    cx.observe_global::<crate::preferences::Active>(move |cx| {
+        let current = &crate::preferences::current(cx).theme;
+        if &previous != current {
+            previous.clone_from(current);
+            if cx.has_global::<ThemeStore>() {
+                cx.global_mut::<ThemeStore>().selection_changed();
+            }
+        }
+    })
+    .detach();
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Problem {
@@ -70,11 +85,8 @@ fn file_id(path: &Path) -> Result<&str> {
 
 fn read_theme(path: &Path) -> Result<ThemeFile> {
     let access = |e| Problem::access(path, e);
-    if !path.symlink_metadata().map_err(access)?.is_file() {
-        return Err(Problem::at(path, "regular", 1));
-    }
     let mut bytes = Vec::new();
-    fs::File::open(path)
+    crate::art::open_regular(path)
         .map_err(access)?
         .take(LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
@@ -355,11 +367,16 @@ impl ThemeStore {
     }
 
     pub fn cancel(&mut self) {
-        self.token += 1;
+        self.selection_changed();
         self.preview = None;
         self.preview_id = None;
         self.operation_error = None;
         self.refresh_error();
+    }
+
+    fn selection_changed(&mut self) {
+        self.token += 1;
+        self.saved = None;
     }
 
     /// Nonblocking. Re-translate a persistent error when the active language changes.
@@ -392,9 +409,9 @@ impl ThemeStore {
                 Event::Saved(token, Ok((id, theme))) => {
                     self.saving = false;
                     self.themes.insert(id.clone(), theme);
-                    self.saved = Some(id);
                     if token == self.token {
                         self.cancel();
+                        self.saved = Some(id);
                     }
                 }
                 Event::Exported(Ok(path)) => {
@@ -545,13 +562,54 @@ mod tests {
         store.cancel();
         assert!(store.saving && store.saved.is_none());
         wait(&mut store, |s| !s.saving);
-        assert_eq!(store.saved.as_deref(), Some("user-theme"));
+        assert!(store.saved.is_none());
+        assert_eq!(store.themes.get("user-theme"), Some(&theme));
         store.save_copy(theme);
         assert!(store.saving && store.saved.is_none());
         wait(&mut store, |s| !s.saving);
         assert_eq!(store.saved.as_deref(), Some("user-theme-2"));
         drop(store);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn saving_after_selection_changes_keeps_the_file_without_activating_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ThemeStore::new(dir.path().into());
+        let theme = ThemeFile::parse(SOURCE).unwrap();
+        store.save_copy(theme.clone());
+        store.selection_changed();
+        wait(&mut store, |s| !s.saving);
+        assert!(store.saved.is_none());
+        assert_eq!(store.themes.values().next(), Some(&theme));
+        let file = fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap();
+        assert_eq!(read_theme(&file.path()).unwrap(), theme);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bad_theme_files_do_not_block_the_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("broken.toml");
+        let fifo = dir.path().join("fifo.toml");
+        let valid = dir.path().join("valid.toml");
+        let mut store = ThemeStore::new(dir.path().into());
+        std::os::unix::fs::symlink(dir.path().join("missing"), &link).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::write(&valid, SOURCE).unwrap();
+        store.import(link);
+        wait(&mut store, |s| s.operation_error.is_some());
+        store.import(fifo);
+        wait(&mut store, |s| s.operation_error.is_some());
+        store.import(valid);
+        wait(&mut store, |s| s.preview.is_some());
+        assert_eq!(store.preview, Some(ThemeFile::parse(SOURCE).unwrap()));
     }
 
     #[test]

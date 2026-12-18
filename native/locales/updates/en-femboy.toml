@@ -1,6 +1,9 @@
 [updates]
 title = "Appwication updates"
 channel = "Wewease channew"
+channel_stable = "Stabwe"
+channel_nightly = "Nightwy"
+mode_portable = "Powtabwe"
 installed = "Instawwed"
 auto = "Chweck on stawtup"
 download_auto = "Downwoad automaticawwy"

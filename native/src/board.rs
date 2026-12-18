@@ -346,14 +346,15 @@ impl Board {
         svg.push_str("</svg>");
         let tree =
             usvg::Tree::from_str(&svg, &usvg::Options::default(), &Default::default()).unwrap();
-        let mut pixmap = tiny_skia::Pixmap::new(self.size, self.size).unwrap();
-        let scale = self.size as f32 / 480.;
+        let size = self.size.max(1);
+        let mut pixmap = tiny_skia::Pixmap::new(size, size).unwrap();
+        let scale = size as f32 / 480.;
         resvg::render(
             &tree,
             tiny_skia::Transform::from_scale(scale, scale),
             &mut pixmap.as_mut(),
         );
-        to_image(pixmap.take(), self.size, self.size)
+        to_image(pixmap.take(), size, size)
     }
 }
 
@@ -416,6 +417,14 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_size_frame_renders_one_pixel() {
+        let board = Board::new(&Game::default(), None, "", Theme::new(false), false, 0);
+        let frame = board.render();
+        assert_eq!(frame.as_bytes(0).unwrap().len(), 4);
+    }
+
     #[test]
     fn moves_and_rotation() {
         assert_eq!(arrow("g1f3"), Some((62, 45)));

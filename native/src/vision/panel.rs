@@ -92,8 +92,13 @@ fn control(
 }
 
 fn image(input: Input, preview: bool, cx: &mut App) {
+    sync_source(cx);
     if busy(cx) {
         cx.global_mut::<State>().status = "vision_package.busy".into();
+        return;
+    }
+    if !preview && state(cx).draft.is_some() {
+        cx.global_mut::<State>().status = "vision.review".into();
         return;
     }
     if !preview && !vision_package::available(cx) {
@@ -104,23 +109,37 @@ fn image(input: Input, preview: bool, cx: &mut App) {
     let threshold = current(cx).capture.threshold;
     let cal = profile(cx).ok().flatten();
     let s = cx.global_mut::<State>();
+    let snapshot = s.snapshot(match &input {
+        Input::Screen(m) => Some(geometry(*m)),
+        _ => None,
+    });
     s.preview = None;
     if !preview {
-        s.draft = None;
         s.diagnostics = None;
         if let Some(t) = s.training.as_mut() {
             t.verified = false;
         }
     }
+    let screen = matches!(&input, Input::Screen(_));
     job(cx, move || {
-        if preview {
-            input.preview()
+        let run = || {
+            if preview {
+                input.preview()
+            } else {
+                input.analyze(game, threshold, cal)
+            }
+        };
+        if screen {
+            crate::capture::with_stream(run)
         } else {
-            input.analyze(game, threshold, cal)
+            run()
         }
     });
+    cx.global_mut::<State>().snapshot = Some(snapshot);
 }
 fn browse(cx: &mut Context<Settings>) {
+    sync_source(cx);
+    let snapshot = state(cx).snapshot(None);
     let paths = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
@@ -132,8 +151,11 @@ fn browse(cx: &mut Context<Settings>) {
             && let Some(file) = items.pop()
         {
             let _ = view.update(cx, |_, cx| {
-                image(Input::Path(file), false, cx);
-                cx.notify();
+                sync_source(cx);
+                if state(cx).snapshot_current(&snapshot) {
+                    image(Input::Path(file), false, cx);
+                    cx.notify();
+                }
             });
         }
     })
@@ -155,10 +177,10 @@ fn paste(cx: &mut Context<Settings>) {
         cx.global_mut::<State>().status = "vision.image_error".into();
     }
 }
-fn modify(cx: &mut App, f: impl FnOnce(&mut Draft)) {
+fn modify(cx: &mut App, id: u64, f: impl FnOnce(&mut Draft)) {
     let s = cx.global_mut::<State>();
     if s.job.is_none()
-        && let Some(draft) = s.draft.as_mut()
+        && let Some(draft) = s.draft.as_mut().filter(|d| d.id == id)
     {
         if let Some(t) = s.training.as_mut() {
             t.verified = false;
@@ -167,8 +189,8 @@ fn modify(cx: &mut App, f: impl FnOnce(&mut Draft)) {
         s.status.clear();
     }
 }
-fn load(game: Game, cx: &mut App) {
-    modify(cx, |d| {
+fn load(game: Game, id: u64, cx: &mut App) {
+    modify(cx, id, |d| {
         d.reading.pieces = game.pieces();
         if d.flipped {
             d.reading.pieces.reverse();
@@ -180,6 +202,7 @@ fn load(game: Game, cx: &mut App) {
 }
 
 fn review(d: Draft, cx: &mut Context<Settings>) -> Div {
+    let id = d.id;
     let t = theme(cx);
     let mut grid = col().gap_0().w(px(242.));
     for r in 0..8 {
@@ -204,7 +227,7 @@ fn review(d: Draft, cx: &mut Context<Settings>) -> Div {
                     .cursor_pointer()
                     .hover(move |tile| tile.border_2().border_color(rgb(t.accent)))
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        modify(cx, |d| {
+                        modify(cx, id, |d| {
                             d.reading.pieces[i] = d.brush;
                             d.flagged.retain(|&j| j != i);
                         });
@@ -232,7 +255,7 @@ fn review(d: Draft, cx: &mut Context<Settings>) -> Div {
                 format!("vision-brush-{ch}"),
                 d.brush == ch,
                 cx,
-                move |_, _, cx| modify(cx, |d| d.brush = ch),
+                move |_, _, cx| modify(cx, id, |d| d.brush = ch),
             )
             .w(px(31.))
             .px_0();
@@ -255,7 +278,7 @@ fn review(d: Draft, cx: &mut Context<Settings>) -> Div {
                     },
                     false,
                     cx,
-                    |cx| modify(cx, |d| d.white = !d.white),
+                    move |cx| modify(cx, id, |d| d.white = !d.white),
                 ))
                 .child(control(
                     if d.flipped {
@@ -265,29 +288,29 @@ fn review(d: Draft, cx: &mut Context<Settings>) -> Div {
                     },
                     false,
                     cx,
-                    |cx| modify(cx, |d| d.flipped = !d.flipped),
+                    move |cx| modify(cx, id, |d| d.flipped = !d.flipped),
                 )),
         )
         .child(
             row()
-                .child(control("fen", false, cx, |cx| {
+                .child(control("fen", false, cx, move |cx| {
                     if let Some(game) = cx
                         .read_from_clipboard()
                         .and_then(|i| i.text())
                         .and_then(|s| Game::from_fen(s.trim()).ok())
                     {
-                        load(game, cx)
+                        load(game, id, cx)
                     } else {
                         cx.global_mut::<State>().status = "fen.invalid".into()
                     }
                 }))
-                .child(control("known", false, cx, |cx| {
-                    load(state(cx).game.clone(), cx)
+                .child(control("known", false, cx, move |cx| {
+                    load(state(cx).game.clone(), id, cx)
                 })),
         );
     if d.frame.is_some() {
-        let mut line = row().child(control("calibrate", false, cx, |cx| {
-            let Some(d) = state(cx).draft.clone() else {
+        let mut line = row().child(control("calibrate", false, cx, move |cx| {
+            let Some(d) = state(cx).draft.as_ref().filter(|d| d.id == id) else {
                 return;
             };
             let Some(frame) = d.frame.as_ref() else {
@@ -306,9 +329,11 @@ fn review(d: Draft, cx: &mut Context<Settings>) -> Div {
             });
         }));
         if state(cx).training.is_some() {
-            line = line.child(control("check", false, cx, |cx| {
+            line = line.child(control("check", false, cx, move |cx| {
                 let s = state(cx);
-                let Some(d) = s.draft.clone() else { return };
+                let Some(d) = s.draft.clone().filter(|d| d.id == id) else {
+                    return;
+                };
                 let Some(frame) = d.frame.clone() else { return };
                 let Some(t) = s.training.clone() else { return };
                 if d.resolve(&s.game).is_none() {
@@ -326,9 +351,11 @@ fn review(d: Draft, cx: &mut Context<Settings>) -> Div {
     let valid = d.resolve(&state(cx).game).is_some();
     tools = tools.child(
         row()
-            .child(control("fen.apply", valid, cx, |cx| accept(cx)))
-            .child(control("fen.cancel", false, cx, |cx| {
-                cx.global_mut::<State>().request = Some(Action::Reject)
+            .child(control("fen.apply", valid, cx, move |cx| {
+                request_accept(cx, id)
+            }))
+            .child(control("fen.cancel", false, cx, move |cx| {
+                cx.global_mut::<State>().request = Some(Action::Reject(id))
             })),
     );
     row().gap(px(18.)).child(grid).child(tools)
@@ -344,8 +371,8 @@ fn sources(cx: &mut Context<Settings>) -> Div {
                 p.source == kind,
                 cx,
                 move |s, _, cx| {
-                    cx.global_mut::<State>().preview = None;
                     edit(cx, |p| p.capture.source = kind.into());
+                    sync_source(cx);
                     if kind == "recording" {
                         s.go_to(("recording", gazchess_settings::Task::Session, false), cx);
                     }
@@ -384,8 +411,8 @@ fn sources(cx: &mut Context<Settings>) -> Div {
             .unwrap_or_default();
         displays = displays.child(
             control("auto", p.display == "auto", cx, |cx| {
-                cx.global_mut::<State>().preview = None;
                 edit(cx, |p| p.capture.display = "auto".into());
+                sync_source(cx);
             })
             .justify_start()
             .child(size),
@@ -406,12 +433,12 @@ fn sources(cx: &mut Context<Settings>) -> Div {
         };
         displays = displays.child(
             choice(format!("source-{id}"), active, cx, move |_, _, cx| {
-                cx.global_mut::<State>().preview = None;
                 if win {
                     cx.global_mut::<State>().window = id.clone()
                 } else {
                     edit(cx, |p| p.capture.display = id.clone())
                 }
+                sync_source(cx);
             })
             .justify_start()
             .child(div().truncate().flex_1().min_w_0().child(source.title))
@@ -420,13 +447,17 @@ fn sources(cx: &mut Context<Settings>) -> Div {
     }
     controls = controls.child(displays);
     let mut line = row().child(control("reload", false, cx, refresh));
-    if let Some(m) = selected(cx) {
+    if selected(cx).is_some() {
         line = line
-            .child(control("preview", false, cx, move |cx| {
-                image(Input::Screen(m), true, cx)
+            .child(control("preview", false, cx, |cx| {
+                if let Some(m) = selected(cx) {
+                    image(Input::Screen(m), true, cx);
+                }
             }))
-            .child(control("snapshot", false, cx, move |cx| {
-                image(Input::Screen(m), false, cx)
+            .child(control("snapshot", false, cx, |cx| {
+                if let Some(m) = selected(cx) {
+                    image(Input::Screen(m), false, cx);
+                }
             }));
     }
     if p.source == "area" {

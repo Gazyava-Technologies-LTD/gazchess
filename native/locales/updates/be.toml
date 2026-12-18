@@ -1,6 +1,9 @@
 [updates]
 title = "Абнаўленні праграмы"
 channel = "Канал абнаўленняў"
+channel_stable = "Стабільны"
+channel_nightly = "Начная зборка"
+mode_portable = "Партатыўная"
 installed = "Усталявана"
 auto = "Правяраць пры запуску"
 download_auto = "Спампоўваць аўтаматычна"

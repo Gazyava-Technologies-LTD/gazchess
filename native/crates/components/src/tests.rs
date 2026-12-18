@@ -10,7 +10,14 @@ fn installed_gpu_performs_verified_search() {
     };
     let root = tempfile::tempdir().unwrap();
     let pkg = package("lc0-cudnn").unwrap();
-    attempt(root.path(), pkg, Path::new(&file), |path| probe(pkg, path)).unwrap();
+    install(
+        root.path(),
+        pkg.id,
+        Source::Archive(Path::new(&file)),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
 }
 const DIGEST: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
 
@@ -49,6 +56,29 @@ fn archive(path: &Path, entries: &[(&str, &[u8])]) {
         zip.write_all(data).unwrap();
     }
     zip.finish().unwrap();
+}
+
+#[test]
+fn zip64_wrapper_is_rejected_without_switching_active() {
+    let temp = tempfile::tempdir().unwrap();
+    let pkg = sample();
+    let file = temp.path().join("input");
+    let root = temp.path().join("components");
+    fs::write(&file, TEXT).unwrap();
+    let installed = attempt(&root, &pkg, &file, |_| Ok(())).unwrap();
+    let pointer = root.join(pkg.id).join("active");
+    let active = fs::read(&pointer).unwrap();
+    let mut zip = ZipWriter::new(fs::File::create(&file).unwrap());
+    zip.start_file(pkg.entry, SimpleFileOptions::default().large_file(true))
+        .unwrap();
+    zip.write_all(TEXT).unwrap();
+    drop(zip.finish().unwrap());
+    assert_eq!(
+        attempt(&root, &pkg, &file, |_| Ok(())).unwrap_err(),
+        Error::Archive
+    );
+    assert_eq!(fs::read(pointer).unwrap(), active);
+    assert!(installed.path.is_file());
 }
 
 #[test]
@@ -198,6 +228,30 @@ fn archive_whitelist_rejects_traversal_symlinks_and_extra_payloads() {
 }
 
 #[test]
+fn gpu_zip_extras_are_named_and_never_extracted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("engines");
+    let file = tmp.path().join("file.zip");
+    for (id, extra) in [
+        ("lc0-cuda12", "lc0-training-client.exe"),
+        ("lc0-dml", "install.cmd"),
+    ] {
+        let pkg = Package { id, ..sample() };
+        archive(&file, &[(pkg.entry, TEXT), ("other", TEXT)]);
+        assert_eq!(
+            attempt(&root, &pkg, &file, |_| panic!()).unwrap_err(),
+            Error::Archive
+        );
+        archive(&file, &[(pkg.entry, TEXT), (extra, TEXT)]);
+        attempt(&root, &pkg, &file, |path| {
+            assert!(!path.with_file_name(extra).exists());
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+
+#[test]
 fn rollback_at_every_phase_replacement_and_tamper_detection() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("engines");
@@ -307,16 +361,108 @@ fn local_uci_must_complete_the_handshake_before_publication() {
     let mut pkg = sample();
     pkg.bytes = file.metadata().unwrap().len();
     pkg.sha256 = transfer::hash(&file, pkg.bytes).unwrap().leak();
-    let good = attempt(&root, &pkg, &file, |p| probe(&pkg, p)).unwrap();
+    let cancel = AtomicBool::new(false);
+    let source = Source::Archive(&file);
+    let good = install_package(&root, &pkg, source, &cancel, &mut |_| {}).unwrap();
     let pointer = root.join(pkg.id).join("active");
     let active = fs::read(&pointer).unwrap();
     pkg.entry = if cfg!(windows) { "fail.exe" } else { "fail" };
     assert_eq!(
-        attempt(&root, &pkg, &file, |p| probe(&pkg, p)).unwrap_err(),
+        install_package(&root, &pkg, source, &cancel, &mut |_| {}).unwrap_err(),
         Error::Probe
     );
     assert_eq!(fs::read(pointer).unwrap(), active);
     assert!(good.path.is_file());
+}
+
+#[test]
+fn cancelling_install_during_ready_handshake_keeps_active_and_unlocks_store() {
+    use std::{
+        process::Command,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let target = std::env::current_exe().unwrap();
+    let tmp = tempfile::tempdir_in(target.parent().unwrap()).unwrap();
+    let root = tmp.path().join("engines");
+    let file = tmp.path().join("input");
+    let mut pkg = sample();
+    fs::write(&file, TEXT).unwrap();
+    let good = attempt(&root, &pkg, &file, |_| Ok(())).unwrap();
+    let dir = root.join(pkg.id);
+    let active = dir.join("active");
+    let original = fs::read(&active).unwrap();
+
+    let source = tmp.path().join("stall.rs");
+    fs::write(
+        &source,
+        r#"
+use std::{io::{self, BufRead}, time::Duration};
+fn main() {
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        match line.as_str() {
+            "uci" => println!("uciok"),
+            "isready" => {
+                std::fs::write("../probe-ready", []).unwrap();
+                std::thread::sleep(Duration::from_secs(30));
+            }
+            _ => break,
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let exe = file.with_extension(if cfg!(windows) { "exe" } else { "" });
+    assert!(
+        Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .args(["--edition=2024", "-C", "debuginfo=0"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&exe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    pkg.bytes = exe.metadata().unwrap().len();
+    pkg.sha256 = transfer::hash(&exe, pkg.bytes).unwrap().leak();
+    let cancel = AtomicBool::new(false);
+    let (tx, rx) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            tx.send(install_package(
+                &root,
+                &pkg,
+                Source::Archive(&exe),
+                &cancel,
+                &mut |_| {},
+            ))
+            .unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !dir.join("probe-ready").is_file() {
+            assert!(Instant::now() < deadline, "probe never reached isready");
+            if let Ok(result) = rx.try_recv() {
+                panic!("install ended before isready: {result:?}");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(remove(&root, pkg.id), Err(Error::Busy));
+        cancel.store(true, Ordering::Release);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap_err(),
+            Error::Cancelled
+        );
+    });
+    assert_eq!(fs::read(active).unwrap(), original);
+    assert_eq!(fs::read(good.path).unwrap(), TEXT);
+    fs::remove_file(dir.join("probe-ready")).unwrap();
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+    assert!(store::Store::lock(&root, &pkg).is_ok());
 }
 
 #[cfg(unix)]

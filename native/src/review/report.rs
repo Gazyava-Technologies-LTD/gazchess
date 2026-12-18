@@ -73,14 +73,16 @@ impl Profile {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct Saved {
-    pub method: u16,
-    pub profile: Profile,
-    pub nodes: Vec<NodeId>,
-    pub root: String,
-    pub played: Vec<String>,
-    pub samples: Vec<Sample>,
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Saved {
+    #[serde(default)]
+    pub checkpoint_run: String,
+    pub(super) method: u16,
+    pub(super) profile: Profile,
+    pub(super) nodes: Vec<NodeId>,
+    pub(super) root: String,
+    pub(super) played: Vec<String>,
+    pub(super) samples: Vec<Sample>,
 }
 
 impl Saved {
@@ -135,6 +137,7 @@ impl Report {
         }
         let cursor = game.at_ply(0)?;
         let data = Saved {
+            checkpoint_run: format!("{:032x}", fastrand::u128(..)),
             method: METHOD,
             profile,
             nodes,
@@ -159,15 +162,30 @@ impl Report {
             return None;
         }
         let mut report = Self::new(game, data.nodes, data.profile)?;
+        if !data.checkpoint_run.is_empty() {
+            report.data.checkpoint_run = data.checkpoint_run;
+        }
         for sample in data.samples {
             report.append(sample)?;
         }
         Some(report)
     }
+    pub fn terminal(&self) -> Option<Sample> {
+        Sample::terminal(
+            &self.cursor,
+            self.data.samples.len() == self.data.played.len(),
+        )
+    }
+
     pub fn append(&mut self, sample: Sample) -> Option<()> {
         let i = self.data.samples.len();
         if self.data.complete()
-            || !sample.valid(&self.cursor, self.data.limit(), self.data.profile.multipv)
+            || !sample.valid(
+                &self.cursor,
+                self.data.limit(),
+                self.data.profile.multipv,
+                i == self.data.played.len(),
+            )
         {
             return None;
         }
@@ -177,7 +195,7 @@ impl Report {
             let fen = self.cursor.fen();
             let white = self.cursor.white_turn();
             let forced = chess(&self.cursor)?.legal_moves().len() == 1;
-            let san = self.cursor.record_notation(token)?;
+            let san = self.cursor.record_pgn(token)?;
             Some(Decision {
                 fen,
                 white,

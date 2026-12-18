@@ -31,6 +31,8 @@ struct State {
     tx: mpsc::Sender<Event>,
     rx: mpsc::Receiver<Event>,
     stop: Arc<AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    reserved: BTreeSet<String>,
     history: Vec<Played>,
     pending: Option<(i64, Tour)>,
     running: bool,
@@ -52,39 +54,81 @@ struct State {
 impl Global for State {}
 impl Drop for State {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release)
+        self.shutdown();
+    }
+}
+impl State {
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.join();
+    }
+
+    fn join(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+        self.running = false;
+        self.reserved.clear();
     }
 }
 fn state(cx: &App) -> &State {
     cx.global::<State>()
 }
-fn submit(req: Request, cx: &mut App) {
+fn submit(req: Request, cx: &mut App) -> bool {
+    let st = state(cx);
+    if st.running {
+        return false;
+    }
+    let tour = match &req {
+        Request::Start(tour) => Some(tour),
+        Request::Resume(id) => st
+            .pending
+            .as_ref()
+            .filter(|(saved, _)| id == saved)
+            .map(|(_, tour)| tour),
+        _ => None,
+    };
+    let reserved: BTreeSet<_> = tour
+        .into_iter()
+        .flat_map(|tour| &tour.seats)
+        .map(|seat| seat.id.clone())
+        .collect();
+    if power::hub(cx).adding_external()
+        && power::hub(cx)
+            .approvals
+            .iter()
+            .any(|a| reserved.contains(&a.external.id))
+    {
+        cx.global_mut::<State>().message = tr("experience.busy").into();
+        cx.refresh_windows();
+        return false;
+    }
     let entries = power::entries(cx);
     let st = cx.global_mut::<State>();
-    if st.running {
-        return;
-    }
     st.stop = Arc::new(AtomicBool::new(false));
     st.running = true;
+    st.reserved = reserved;
     st.blocked.clear();
     st.message.clear();
     st.started = Instant::now();
     st.at_start = st.history.len();
-    Run {
-        path: st.path.clone(),
-        tx: st.tx.clone(),
-        stop: st.stop.clone(),
-        entries,
-    }
-    .spawn(req)
+    st.worker = Some(
+        Run {
+            path: st.path.clone(),
+            tx: st.tx.clone(),
+            stop: st.stop.clone(),
+            entries,
+        }
+        .spawn(req),
+    );
+    true
 }
 pub fn in_use(id: &str, cx: &App) -> bool {
-    cx.try_global::<State>().is_some_and(|s| {
-        s.running
-            && s.pending
-                .as_ref()
-                .is_some_and(|(_, t)| t.seats.iter().any(|e| e.id == id))
-    })
+    cx.try_global::<State>()
+        .is_some_and(|s| s.reserved.contains(id))
+}
+pub fn hold_exit(cx: &App) -> bool {
+    cx.try_global::<State>().is_some_and(|s| s.running)
 }
 pub fn strength(id: &str, version: &str, threads: u32, hash: u32, cx: &App) -> Option<String> {
     let s = cx.try_global::<State>()?;
@@ -111,6 +155,8 @@ pub fn install(cx: &mut App) {
         tx,
         rx,
         stop: Default::default(),
+        worker: None,
+        reserved: BTreeSet::new(),
         history: vec![],
         pending: None,
         running: false,
@@ -130,7 +176,8 @@ pub fn install(cx: &mut App) {
         installing: None,
     });
     cx.on_app_quit(|cx| {
-        state(cx).stop.store(true, Ordering::Release);
+        // GPUI only gives asynchronous quit handlers 200 ms to complete.
+        cx.global_mut::<State>().shutdown();
         async {}
     })
     .detach();
@@ -166,7 +213,7 @@ pub fn poll(cx: &mut App) {
         match event {
             Event::Loaded(history, pending) => {
                 st.ready = true;
-                st.running = false;
+                st.join();
                 st.history = history;
                 st.pending = pending;
                 rating = true;
@@ -195,17 +242,17 @@ pub fn poll(cx: &mut App) {
                 notice = Some("blocked");
             }
             Event::Done => {
-                st.running = false;
+                st.join();
                 st.pending = None;
                 st.live.clear();
                 notice = Some("done")
             }
             Event::Paused => {
-                st.running = false;
+                st.join();
                 st.live.clear()
             }
             Event::Failed(s) => {
-                st.running = false;
+                st.join();
                 st.live.clear();
                 st.message = s;
                 notice = Some("error")
@@ -298,6 +345,101 @@ pub fn open(cx: &mut App) {
     })
     .detach();
 }
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn pending_arena_blocks_update_and_engine_mutations_until_paused() {
+    crate::tests::run_headless_test(|cx| {
+        let _locale = crate::LOCALE_TEST.lock().unwrap();
+        let store = gazchess_settings::Store::isolated();
+        let themes = crate::theme_store::ThemeStore::new(store.config_dir().join("themes"));
+        let external = gazchess_settings::ExternalEngine {
+            id: "user-legacy".into(),
+            name: "Fixture".into(),
+            path: store.paths().data.join("engine").to_str().unwrap().into(),
+            sha256: "ab".repeat(32),
+        };
+        preferences::install(store, themes, cx);
+        cx.global_mut::<preferences::Active>()
+            .0
+            .engines
+            .external
+            .push(external.clone());
+        cx.set_global(power::Hub::default());
+        crate::library::install(cx);
+        install(cx);
+        let wait = |cx: &mut App| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while hold_exit(cx) {
+                poll(cx);
+                assert!(Instant::now() < deadline, "Arena worker did not stop");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait(cx);
+        let db = rusqlite::Connection::open(state(cx).path.join("arena.sqlite3")).unwrap();
+        db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        let entries = power::entries(cx);
+        let seats = ["lc0", &external.id]
+            .map(|id| Seat::from(entries.iter().find(|e| e.id == id).unwrap(), 1, 16))
+            .to_vec();
+        let actions = [
+            power::Action::Forget(external.clone()),
+            power::Action::Remove("lc0".into()),
+            power::Action::Install("lc0".into(), None),
+            power::Action::Add(external.path.into()),
+        ];
+        submit(
+            Request::Start(Tour {
+                seats,
+                games: 2,
+                clock: [10, 0],
+                lanes: 1,
+                scientific: false,
+                openings: book(),
+            }),
+            cx,
+        );
+        assert!(state(cx).pending.is_none());
+        assert!(!crate::request_update_exit(cx));
+        for action in &actions {
+            power::enqueue(cx, action.clone());
+            assert!(power::hub(cx).queue.is_empty());
+            assert_eq!(power::hub(cx).feedback.as_deref(), Some("power.assigned"));
+        }
+        state(cx).stop.store(true, Ordering::Release);
+        db.execute_batch("COMMIT").unwrap();
+        wait(cx);
+        let id = state(cx).pending.as_ref().unwrap().0;
+        submit(Request::Resume(id), cx);
+        assert!(in_use("lc0", cx));
+        assert!(!crate::request_update_exit(cx));
+        state(cx).stop.store(true, Ordering::Release);
+        wait(cx);
+        for action in actions {
+            power::enqueue(cx, action);
+        }
+        assert_eq!(power::hub(cx).queue.len(), 4);
+        db.execute_batch("BEGIN").unwrap();
+        let done: i64 = db
+            .query_row("SELECT done FROM tours WHERE id=1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(done, 0);
+        submit(Request::Finish(id), cx);
+        assert!(
+            state(cx)
+                .rx
+                .recv_timeout(Duration::from_millis(100))
+                .is_err()
+        );
+        assert!(!crate::request_update_exit(cx));
+        db.execute_batch("COMMIT").unwrap();
+        wait(cx);
+        assert!(state(cx).pending.is_none());
+        assert!(crate::request_update_exit_with(cx, |_| false));
+    });
+}
+
 struct Arena {
     tab: usize,
     seats: Vec<Seat>,
@@ -408,21 +550,23 @@ impl Arena {
         let task = cx.background_spawn(async move {
             match path {
                 Some(p) => hardware::imported(&p),
-                None => hardware::download(&root).unwrap_or_default(),
+                None => Ok(hardware::download(&root).unwrap_or_default()),
             }
         });
         cx.spawn(async move |view, cx| {
             let data = task.await;
             let _ = view.update(cx, |v, cx| {
                 v.loading = false;
-                if data.is_empty() {
-                    cx.global_mut::<State>().message = msg("error").into()
-                } else {
+                if let Ok(data) = data
+                    && !data.is_empty()
+                {
                     if remote {
                         cx.global_mut::<State>().book = data.clone()
                     }
                     v.openings = data;
                     cx.global_mut::<State>().message.clear()
+                } else {
+                    cx.global_mut::<State>().message = msg("error").into()
                 }
                 cx.notify()
             });
@@ -445,6 +589,15 @@ impl Arena {
         })
         .detach()
     }
+}
+
+fn save_game(tour: i64, idx: usize, cx: &mut App) {
+    let path = state(cx).path.clone();
+    crate::library::save_document(
+        move || runner::document(&path, tour, idx),
+        gazchess_library::Source::Training,
+        cx,
+    );
 }
 
 // Isolated release check. No real capture, no component downloads.
@@ -559,6 +712,23 @@ pub async fn smoke(main: WindowHandle<crate::Workbench>, cx: &mut AsyncApp) {
         .unwrap();
         delay(cx, 180).await;
     }
-    println!("ARENA PASS");
-    cx.update(|cx| cx.quit());
+    view.update(cx, |_, w, cx| {
+        let game = &state(cx).history[0];
+        save_game(game.tour, game.idx, cx);
+        w.remove_window();
+    })
+    .unwrap();
+    for _ in 0..50 {
+        delay(cx, 100).await;
+        if cx.update(|cx| {
+            cx.windows()
+                .iter()
+                .any(|w| w.downcast::<crate::library::Library>().is_some())
+        }) {
+            println!("ARENA PASS");
+            cx.update(|cx| cx.quit());
+            return;
+        }
+    }
+    panic!("Arena archive save did not open Library");
 }

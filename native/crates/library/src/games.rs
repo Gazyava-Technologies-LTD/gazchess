@@ -44,16 +44,22 @@ pub(super) fn save(
 ) -> Result<Id, Error> {
     doc.validate()?;
     let hash = doc.fingerprint();
+    let text = serde_json::to_string(doc)?;
     if let Some((found, trash)) = existing(conn, &hash)? {
         // A new tab must never acquire another game's id merely because its
         // first moves match. Future autosaves would then edit that game.
         if trash || id != Some(found) {
             return Err(Error::Conflict);
         }
-        // Re-saving the same document under its own id is idempotent.
-        return Ok(found);
+        let unchanged = conn.query_row(
+            "SELECT document=?2 FROM games WHERE id=?1",
+            params![found, text],
+            |r| r.get::<_, bool>(0),
+        )?;
+        if unchanged {
+            return Ok(found);
+        }
     }
-    let text = serde_json::to_string(doc)?;
     let tag = |key: &str| doc.tags.get(key).map_or("", String::as_str);
     let (white, black, date, opening, eco) = (
         tag("White"),

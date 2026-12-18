@@ -1,4 +1,5 @@
 [vision_package]
+info = "{model} · {runtime} · wuns on {device}"
 ready = "Weady two pway ♡"
 disabled = "Off in dis pwofiwe"
 missing = "Vision needs a wepaiw befowe it can wead boawds."

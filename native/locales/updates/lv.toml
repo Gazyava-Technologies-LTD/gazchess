@@ -1,6 +1,9 @@
 [updates]
 title = "Lietotnes atjauninājumi"
 channel = "Laidienu kanāls"
+channel_stable = "Stabilais"
+channel_nightly = "Nakts būvējums"
+mode_portable = "Pārnēsājamā"
 installed = "Instalēts"
 auto = "Pārbaudīt palaižot"
 download_auto = "Lejupielādēt automātiski"

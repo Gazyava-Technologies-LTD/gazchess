@@ -40,6 +40,10 @@ pub(crate) struct Training {
 }
 
 impl Training {
+    pub(crate) fn pgn_snapshot(&self, game: &Game) -> tools::Export {
+        self.tools.snapshot(game, self.result(), self.mode)
+    }
+
     pub fn expanded(&self) -> bool {
         self.mode != Mode::Quick
     }

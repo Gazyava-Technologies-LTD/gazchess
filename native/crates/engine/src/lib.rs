@@ -7,7 +7,7 @@ mod uci;
 
 pub use benchmark::{Benchmark, Measurement, POSITIONS, REPEATS, Report, SUITE};
 pub use options::{Capabilities, Config, Strength, UciOption};
-pub use uci::{bundled_path, probe, probe_verified};
+pub use uci::{bundled_path, probe, probe_cancellable, probe_verified};
 
 #[cfg(test)]
 mod tests;
@@ -15,6 +15,7 @@ mod tests;
 use std::{
     sync::{Arc, Condvar, Mutex},
     thread,
+    time::Duration,
 };
 
 use shakmaty::{CastlingMode, Chess, fen::Fen};
@@ -83,6 +84,8 @@ enum Request {
 struct State {
     pending: Option<Request>,
     latest: Option<Analysis>,
+    // A discarded terminal reply permits reuse after an isready barrier.
+    resync: bool,
 }
 
 #[derive(Default)]
@@ -98,17 +101,27 @@ impl Mailbox {
             return;
         }
         state.pending = Some(request);
+        state.resync |= state
+            .latest
+            .as_ref()
+            .is_some_and(|a| a.done && a.error.is_none());
         state.latest = None;
         self.changed.notify_one();
     }
 
-    fn next(&self) -> Request {
-        self.changed
-            .wait_while(self.state.lock().unwrap(), |s| s.pending.is_none())
-            .unwrap()
-            .pending
-            .take()
-            .unwrap()
+    fn next(&self, engine_idle: bool) -> Option<(Request, bool)> {
+        let state = self.state.lock().unwrap();
+        let mut state = if engine_idle {
+            self.changed
+                .wait_timeout_while(state, Duration::from_millis(100), |s| s.pending.is_none())
+                .unwrap()
+                .0
+        } else {
+            self.changed
+                .wait_while(state, |s| s.pending.is_none())
+                .unwrap()
+        };
+        Some((state.pending.take()?, std::mem::take(&mut state.resync)))
     }
 
     // Only the worker removes a pending request, after retiring the old search.
@@ -117,6 +130,8 @@ impl Mailbox {
         let mut state = self.state.lock().unwrap();
         if state.pending.is_none() {
             state.latest = Some(analysis);
+        } else if analysis.done && analysis.error.is_none() {
+            state.resync = true;
         }
     }
 
@@ -211,12 +226,22 @@ fn position(fen: &str) -> Option<Chess> {
 }
 
 fn run(mailbox: &Mailbox, config: Config, strength: Strength) {
-    let mut engine = None;
+    let mut engine: Option<Session> = None;
+    let mut resync = false;
     loop {
-        let (id, fen, ms) = match mailbox.next() {
+        let request = mailbox.next(engine.is_some());
+        if engine.as_ref().is_some_and(Session::exited) {
+            engine = None;
+        }
+        let Some((request, replaced_result)) = request else {
+            continue;
+        };
+        resync |= replaced_result;
+        let (id, fen, ms) = match request {
             Request::Search { id, fen, ms } => (id, fen, ms),
             Request::Stop => {
                 engine = None;
+                resync = false;
                 continue;
             }
             Request::Quit => break,
@@ -234,6 +259,12 @@ fn run(mailbox: &Mailbox, config: Config, strength: Strength) {
             continue;
         };
         let cancelled = || mailbox.superseded();
+        if std::mem::take(&mut resync)
+            && let Some(child) = &engine
+            && child.resynchronize(&cancelled).is_err()
+        {
+            engine = None;
+        }
         if engine.is_none() {
             match Session::start_with_strength(&config, strength, &cancelled) {
                 Ok(child) => engine = Some(child),
@@ -253,8 +284,8 @@ fn run(mailbox: &Mailbox, config: Config, strength: Strength) {
         match search {
             Ok((analysis, _)) => mailbox.publish(analysis),
             Err(error) => {
-                // UCI has no request id. Discarding an interrupted session
-                // prevents a late or duplicate bestmove reaching a new request.
+                // Without a terminal bestmove, readyok can arrive while the
+                // old go is still running. Retire the entire session.
                 engine = None;
                 fail(&error);
             }

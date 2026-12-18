@@ -9,7 +9,11 @@ use gazchess_palette::{
     Role::{self, *},
     ThemeFile, builtin,
 };
-use std::{cell::RefCell, collections::BTreeSet, sync::Arc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::BTreeSet,
+    sync::Arc,
+};
 
 const WIDTH: f32 = 262.;
 const SQUARE: f32 = 28.;
@@ -35,6 +39,17 @@ enum Field {
     Name,
     Value,
     Alpha,
+}
+
+impl Field {
+    const ALL: [Self; 3] = [Self::Name, Self::Value, Self::Alpha];
+
+    fn focused<T: PartialEq>(fields: &[T; 3], focused: &T) -> Option<Self> {
+        fields
+            .iter()
+            .position(|field| field == focused)
+            .map(|i| Self::ALL[i])
+    }
 }
 
 struct Input {
@@ -93,14 +108,6 @@ impl Input {
         }
         self.selected = false;
     }
-
-    fn restore(&self, theme: &mut ThemeFile) {
-        if self.field == Field::Name {
-            theme.name.clone_from(&self.title);
-        } else {
-            theme.palette[self.role] = self.original;
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -146,10 +153,12 @@ impl Format {
 
 pub(super) struct ColorEditor {
     pub(super) theme: ThemeFile,
-    pub(super) pins: BTreeSet<Role>,
+    pins: BTreeSet<Role>,
+    revision: u64,
     role: Role,
     format: Format,
     input: Option<Input>,
+    input_focus: OnceCell<[FocusHandle; 3]>,
     sampling: bool,
     scene: &'static str,
     unresolved: bool,
@@ -157,13 +166,19 @@ pub(super) struct ColorEditor {
 }
 
 impl ColorEditor {
+    fn selected_role(&self, full: bool) -> Role {
+        if full { self.role } else { Accent }
+    }
+
     pub(super) fn new(theme: ThemeFile) -> Self {
         Self {
             theme,
             pins: BTreeSet::new(),
+            revision: 0,
             role: Accent,
             format: Format::Hex,
             input: None,
+            input_focus: OnceCell::new(),
             sampling: false,
             scene: "move",
             unresolved: false,
@@ -179,9 +194,91 @@ impl ColorEditor {
         if let Some(input) = self.input.take()
             && input.invalid
         {
-            input.restore(&mut self.theme);
+            self.restore_input(input);
         }
         self.sampling = false;
+    }
+
+    fn focus(&self, field: Field, cx: &App) -> &FocusHandle {
+        &self
+            .input_focus
+            .get_or_init(|| Field::ALL.map(|_| cx.focus_handle().tab_stop(true)))[field as usize]
+    }
+
+    fn focused_field(&self, w: &Window, cx: &App) -> Option<Field> {
+        Field::focused(self.input_focus.get()?, &w.focused(cx)?)
+    }
+
+    fn begin_field(&mut self, field: Field, role: Role) {
+        let color = self.theme.palette[role];
+        let text = match field {
+            Field::Name => self.theme.name.clone(),
+            Field::Value => self.format.display(color),
+            Field::Alpha => color.alpha().to_string(),
+        };
+        self.begin(field, role, text);
+    }
+
+    fn set_palette(&mut self, palette: Palette) {
+        if self.theme.palette != palette {
+            self.theme.palette = palette;
+            self.revision += 1;
+        }
+    }
+
+    fn set_color(&mut self, role: Role, color: Color) {
+        let mut palette = self.theme.palette;
+        palette[role] = color;
+        self.set_palette(palette);
+    }
+
+    fn restore_input(&mut self, input: Input) {
+        if input.field == Field::Name {
+            self.theme.name = input.title;
+        } else {
+            self.set_color(input.role, input.original);
+        }
+    }
+
+    fn toggle_pin(&mut self, role: Role) {
+        if !self.pins.remove(&role) {
+            self.pins.insert(role);
+        }
+        self.revision += 1;
+    }
+
+    pub(super) fn palette_request(&self) -> (Palette, BTreeSet<Role>, u64) {
+        (self.theme.palette, self.pins.clone(), self.revision)
+    }
+
+    pub(super) fn randomize(&mut self) {
+        self.set_palette(self.theme.palette.random(&self.pins));
+    }
+
+    pub(super) fn generate(&mut self) {
+        self.set_palette(
+            self.theme
+                .palette
+                .generate(self.theme.palette[Accent], &self.pins),
+        );
+    }
+
+    pub(super) fn apply_palette(&mut self, revision: u64, palette: Option<Palette>) -> bool {
+        if revision != self.revision {
+            return false;
+        }
+        if let Some(palette) = palette {
+            if self
+                .input
+                .as_ref()
+                .is_some_and(|input| input.field != Field::Name)
+            {
+                self.stop_edit();
+            }
+            self.set_palette(palette);
+            self.unresolved = false;
+        }
+        true
     }
 
     fn begin(&mut self, field: Field, role: Role, text: String) {
@@ -212,6 +309,7 @@ impl ColorEditor {
             };
             input.invalid = color.is_none();
             self.theme.palette[input.role] = color.unwrap_or(input.original);
+            self.revision += 1;
         }
         self.unresolved = false;
     }
@@ -219,7 +317,7 @@ impl ColorEditor {
     fn select(&mut self, role: Role, sample: Color, full: bool) {
         if self.sampling {
             let target = if full { self.role } else { Accent };
-            self.theme.palette[target] = sample;
+            self.set_color(target, sample);
         } else if full {
             self.role = role;
         }
@@ -230,11 +328,22 @@ impl ColorEditor {
     fn repair(&mut self) {
         let p = self.theme.palette.repaired(&self.pins);
         self.unresolved = !p.conflicts().is_empty();
-        self.theme.palette = p;
+        self.set_palette(p);
     }
 }
 
 impl Settings {
+    pub(super) fn edit_focused_color(&mut self, w: &Window, cx: &App) {
+        if let Some(editor) = &mut self.colors
+            && let Some(field) = editor.focused_field(w, cx)
+        {
+            editor.begin_field(
+                field,
+                editor.selected_role(current(cx).appearance.sommelier),
+            );
+        }
+    }
+
     pub(super) fn editor_key(
         &mut self,
         e: &KeyDownEvent,
@@ -250,14 +359,19 @@ impl Settings {
         let k = &e.keystroke;
         let key = k.key.to_lowercase();
         let ctrl = k.modifiers.control;
-        if key == "tab" || (ctrl && matches!(key.as_str(), "f" | "а")) || !self.search.is_focused(w)
+        if key == "tab" || (ctrl && matches!(key.as_str(), "f" | "а")) {
+            editor.stop_edit();
+            return false;
+        }
+        if let Some(input) = &editor.input
+            && editor.focused_field(w, cx) != Some(input.field)
         {
             editor.stop_edit();
             return false;
         }
         if key == "escape" {
             if let Some(input) = editor.input.take() {
-                input.restore(&mut editor.theme);
+                editor.restore_input(input);
             }
             editor.stop_edit();
         } else if let Some(input) = &mut editor.input {
@@ -284,22 +398,48 @@ impl Settings {
                 }
                 "backspace" | "delete" | "left" | "right" | "home" | "end" => {
                     input.key(&key);
-                    editor.refresh();
+                    if matches!(key.as_str(), "backspace" | "delete") {
+                        editor.refresh();
+                    }
                 }
                 _ if !ctrl && !k.modifiers.alt && !k.modifiers.platform => {
                     if key == "space" {
                         input.insert(" ");
+                        editor.refresh();
                     } else if let Some(chars) = &k.key_char {
                         input.insert(chars);
+                        editor.refresh();
                     }
-                    editor.refresh();
                 }
                 _ => {}
             }
+        } else {
+            return false;
         }
-        cx.stop_propagation();
-        cx.notify();
         true
+    }
+
+    pub(crate) fn smoke_color_tab(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let editor = self.colors.as_mut().ok_or("no color draft")?;
+        editor.focus(Field::Value, cx).focus(w, cx);
+        self.edit_focused_color(w, cx);
+        let mut tab = crate::smoke::key("tab", false);
+        for field in [Field::Alpha, Field::Value] {
+            self.key(&tab, w, cx);
+            let editor = self.colors.as_ref().unwrap();
+            if editor.focused_field(w, cx) != Some(field)
+                || editor.input.as_ref().map(|input| input.field) != Some(field)
+                || self.search.is_focused(w)
+            {
+                return Err(format!("color Tab did not focus and edit {field:?}"));
+            }
+            tab.keystroke.modifiers.shift = true;
+        }
+        Ok(())
     }
 }
 
@@ -309,19 +449,35 @@ fn control(
     cx: &mut Context<Settings>,
     action: impl Fn(&mut ColorEditor) + Copy + 'static,
 ) -> Stateful<Div> {
-    let t = theme(cx);
-    let invoke = move |s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>| {
+    let invoke = move |s: &mut Settings, _: &mut Window, cx: &mut Context<Settings>| {
         if let Some(editor) = &mut s.colors {
             editor.stop_edit();
             editor.unresolved = false;
             action(editor);
-            if editor.editing() {
-                s.search.focus(w, cx);
-            }
             cx.notify();
         }
     };
-    row()
+    field_button(id, active, cx)
+        .focusable()
+        .tab_stop(true)
+        .on_click(cx.listener(move |s, _, w, cx| invoke(s, w, cx)))
+        .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+            if matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+                if !e.is_held {
+                    invoke(s, w, cx);
+                }
+            }
+        }))
+}
+
+fn field_button(
+    id: impl Into<SharedString>,
+    active: bool,
+    cx: &Context<Settings>,
+) -> Stateful<Div> {
+    let t = theme(cx);
+    let button = row()
         .h(px(26.))
         .px(px(5.))
         .rounded(px(3.))
@@ -332,21 +488,11 @@ fn control(
         .bg(rgb(if active { t.selected } else { t.color(Button) }))
         .border_color(rgb(if active { t.accent } else { t.rule }))
         .id(id.into())
-        .focusable()
-        .tab_stop(true)
         .cursor_pointer()
         .hover(move |d| d.bg(rgb(t.color(Hover))).border_color(rgb(t.subtle)))
         .active(move |d| d.bg(rgb(t.color(Pressed))))
-        .focus_visible(move |d| d.border_color(rgb(t.color(Focus))).border_2())
-        .on_click(cx.listener(move |s, _, w, cx| invoke(s, w, cx)))
-        .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
-            if matches!(e.keystroke.key.as_str(), "enter" | "space") {
-                cx.stop_propagation();
-                if !e.is_held {
-                    invoke(s, w, cx);
-                }
-            }
-        }))
+        .focus_visible(move |d| d.border_color(rgb(t.color(Focus))).border_2());
+    reveal_on_tab(button, cx)
 }
 
 fn input_field(
@@ -372,31 +518,41 @@ fn input_field(
     };
     let selected = editing.is_some_and(|i| i.selected);
     let invalid = editing.is_some_and(|i| i.invalid);
-    control(
-        format!("input-{field:?}"),
-        editing.is_some(),
-        cx,
-        move |ed| {
-            let color = ed.theme.palette[role];
-            let value = match field {
-                Field::Name => ed.theme.name.clone(),
-                Field::Value => ed.format.display(color),
-                Field::Alpha => color.alpha().to_string(),
-            };
-            ed.begin(field, role, value);
-        },
-    )
-    .cursor_text()
-    .justify_start()
-    .when(invalid, |d| d.border_color(rgb(t.warning)))
-    .child(
-        div()
-            .truncate()
-            .min_w_0()
-            .when(field != Field::Name, |d| d.font_family(MONO))
-            .when(selected, |d| d.bg(rgb(t.accent)).text_color(rgb(t.editor)))
-            .child(display),
-    )
+    let focus = editor.focus(field, cx).clone();
+    let begin = move |s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>| {
+        if let Some(editor) = &mut s.colors {
+            editor.stop_edit();
+            editor.begin_field(field, role);
+            editor.focus(field, cx).focus(w, cx);
+            cx.notify();
+        }
+    };
+    field_button(format!("input-{field:?}"), editing.is_some(), cx)
+        .track_focus(&focus)
+        .tab_stop(true)
+        .on_click(cx.listener(move |s, _, w, cx| begin(s, w, cx)))
+        .on_key_down(cx.listener(move |s, e: &KeyDownEvent, w, cx| {
+            if !e.is_held
+                && matches!(e.keystroke.key.as_str(), "enter" | "space")
+                && s.colors
+                    .as_ref()
+                    .is_some_and(|editor| editor.input.is_none())
+            {
+                begin(s, w, cx);
+                cx.stop_propagation();
+            }
+        }))
+        .cursor_text()
+        .justify_start()
+        .when(invalid, |d| d.border_color(rgb(t.warning)))
+        .child(
+            div()
+                .truncate()
+                .min_w_0()
+                .when(field != Field::Name, |d| d.font_family(MONO))
+                .when(selected, |d| d.bg(rgb(t.accent)).text_color(rgb(t.editor)))
+                .child(display),
+        )
 }
 
 /// A preview target chooses a role, or copies its displayed color when the
@@ -577,6 +733,7 @@ fn preview(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
     }
     col()
         .w(px(244.))
+        .max_w(relative(1.))
         .flex_shrink_0()
         .rounded(px(4.))
         .overflow_hidden()
@@ -681,7 +838,7 @@ fn preview(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
 fn fields(editor: &ColorEditor, role: Role, cx: &mut Context<Settings>) -> Div {
     let t = theme(cx);
     let color = editor.theme.palette[role];
-    let mut formats = row().child(
+    let mut formats = row().flex_wrap().child(
         div()
             .size(px(23.))
             .rounded(px(3.))
@@ -711,7 +868,7 @@ fn fields(editor: &ColorEditor, role: Role, cx: &mut Context<Settings>) -> Div {
             ed.sampling = !sampling
         })
         .flex_1()
-        .child(message("sample")),
+        .child(div().min_w_0().truncate().child(message("sample"))),
     );
     let mut strip = row().gap_0().rounded(px(3.)).overflow_hidden();
     for i in 0..16 {
@@ -722,7 +879,7 @@ fn fields(editor: &ColorEditor, role: Role, cx: &mut Context<Settings>) -> Div {
         };
         strip = strip.child(
             control(format!("hue-{i}"), false, cx, move |ed| {
-                ed.theme.palette[role] = chip.with_alpha(color.alpha())
+                ed.set_color(role, chip.with_alpha(color.alpha()))
             })
             .rounded_none()
             .border_0()
@@ -755,20 +912,24 @@ fn fields(editor: &ColorEditor, role: Role, cx: &mut Context<Settings>) -> Div {
             row()
                 .child(
                     control("pin-color", pinned, cx, move |ed| {
-                        if !ed.pins.remove(&role) {
-                            ed.pins.insert(role);
-                        }
+                        ed.toggle_pin(role);
                     })
                     .flex_1()
-                    .child(message(if pinned { "pinned" } else { "pin" })),
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .child(message(if pinned { "pinned" } else { "pin" })),
+                    ),
                 )
                 .child(
                     control("reset-color", false, cx, move |ed| {
                         let base = builtin(&ed.theme.base).unwrap_or_default();
-                        ed.theme.palette[role] = base[role];
+                        ed.set_color(role, base[role]);
                     })
                     .flex_1()
-                    .child(message("reset")),
+                    .min_w_0()
+                    .child(div().truncate().child(message("reset"))),
                 ),
         )
 }
@@ -777,7 +938,7 @@ fn roles(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
     let group_id = group(editor.role);
     let mut picker = col().gap(px(4.));
     for pair in [Background, Light, White, Idle].chunks(2) {
-        let mut line = row();
+        let mut line = row().flex_wrap();
         for &role in pair {
             let category = group(role);
             line = line.child(
@@ -788,7 +949,13 @@ fn roles(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
                     move |ed| ed.role = role,
                 )
                 .w(px(128.))
-                .child(message(&format!("group.{category}"))),
+                .max_w(relative(1.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(message(&format!("group.{category}"))),
+                ),
             );
         }
         picker = picker.child(line);
@@ -799,7 +966,7 @@ fn roles(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
         .filter(|&r| group(r) == group_id)
         .collect();
     for pair in entries.chunks(2) {
-        let mut line = row();
+        let mut line = row().flex_wrap();
         for &role in pair {
             let color = editor.theme.palette[role];
             line = line.child(
@@ -810,6 +977,7 @@ fn roles(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
                     move |ed| ed.role = role,
                 )
                 .w(px(128.))
+                .max_w(relative(1.))
                 .h(px(23.))
                 .justify_start()
                 .gap(px(4.))
@@ -899,7 +1067,7 @@ impl Settings {
         };
         let t = theme(cx);
         let full = current(cx).appearance.sommelier;
-        let role = if full { editor.role } else { Accent };
+        let role = editor.selected_role(full);
         let mut scenes = row().gap(px(4.));
         for scene in SCENES {
             scenes = scenes.child(
@@ -916,6 +1084,7 @@ impl Settings {
         }
         let panel = col()
             .w(px(WIDTH))
+            .max_w(relative(1.))
             .gap(px(7.))
             .flex_shrink_0()
             .child(
@@ -928,6 +1097,7 @@ impl Settings {
             .when(full, |d| d.child(rule(t)).child(roles(editor, cx)));
         col()
             .w(px(518.))
+            .max_w(relative(1.))
             .gap(px(8.))
             .flex_shrink_0()
             .child(
@@ -961,6 +1131,7 @@ impl Settings {
             .child(
                 row()
                     .gap(px(12.))
+                    .flex_wrap()
                     .items_start()
                     .child(panel)
                     .child(preview(editor, cx)),
@@ -996,6 +1167,36 @@ mod tests {
         assert_eq!(Format::Hex.parse("abcdef", 111), Some(Color(0xabcdef6f)));
         assert_eq!(Format::Rgb.parse("12, 32, 256", 111), None);
         assert_eq!(Format::Hsv.parse("210, 35%, 75%", 78).unwrap().alpha(), 78);
+    }
+
+    #[test]
+    fn color_text_input_routes_hex_and_alpha_to_their_own_focus() {
+        let [name, hex, alpha] = ["name", "hex", "alpha"];
+        let fields = [name, hex, alpha];
+        assert_eq!(Field::focused(&fields, &hex), Some(Field::Value));
+        assert_eq!(Field::focused(&fields, &alpha), Some(Field::Alpha));
+        assert_eq!(Field::focused(&fields, &"search"), None);
+    }
+
+    #[test]
+    fn image_palette_is_discarded_after_manual_color_edits_or_pin_changes() {
+        let mut draft = editor();
+        let (mut generated, _, initial) = draft.palette_request();
+        generated[Role::Accent] = Color::rgb(0x123456);
+        draft.begin_field(Field::Value, Role::Accent);
+        draft.input.as_mut().unwrap().insert("abcdef");
+        draft.refresh();
+        assert!(!draft.apply_palette(initial, Some(generated)));
+        assert_eq!(draft.theme.palette[Role::Accent].rgb24(), 0xabcdef);
+        draft.stop_edit();
+
+        let (_, _, before_pin) = draft.palette_request();
+        draft.toggle_pin(Role::Accent);
+        assert!(!draft.apply_palette(before_pin, Some(generated)));
+        let (_, pins, current) = draft.palette_request();
+        assert!(pins.contains(&Role::Accent));
+        assert!(draft.apply_palette(current, Some(generated)));
+        assert_eq!(draft.theme.palette, generated);
     }
 
     #[test]

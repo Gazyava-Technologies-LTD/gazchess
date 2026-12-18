@@ -300,7 +300,7 @@ impl Workbench {
         let stamp = self.timeline.stamp;
         prompt(Plot::studio(self), png, cx, move |v, key| {
             if v.timeline.stamp == stamp {
-                v.message = tr(key).to_owned();
+                v.message = key.to_owned();
             }
         })
     }
@@ -341,7 +341,7 @@ impl Library {
             prompt(plot, png, cx, move |v, key| {
                 if v.entry.as_ref().map(|e| e.row.id) == id {
                     v.notice = None;
-                    v.status = tr(key).to_owned();
+                    v.status = key.to_owned();
                 }
             });
         }
@@ -419,18 +419,19 @@ fn prompt<T: 'static>(
             _ => Err(()),
         };
         let _ = view.update(cx, |v, cx| {
-            done(
-                v,
-                if result.is_ok() {
-                    "review.graph_saved"
-                } else {
-                    "review.graph_error"
-                },
-            );
+            done(v, export_status(result));
             cx.notify();
         });
     })
     .detach();
+}
+
+fn export_status(result: Result<(), ()>) -> &'static str {
+    if result.is_ok() {
+        "review.graph_saved"
+    } else {
+        "review.graph_error"
+    }
 }
 
 fn escape(s: &str) -> String {
@@ -587,7 +588,24 @@ impl Plot {
 
 #[cfg(test)]
 mod tests {
-    use super::{Datum, HEIGHT, Plot, Theme, WIDTH, hit, viewport, zoom};
+    use super::{Datum, HEIGHT, Plot, Theme, WIDTH, export_status, hit, viewport, zoom};
+
+    #[test]
+    fn export_results_keep_notice_keys_until_render() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        let saved = export_status(Ok(())).to_owned();
+        let failed = export_status(Err(())).to_owned();
+        assert_eq!(saved, "review.graph_saved");
+        assert_eq!(failed, "review.graph_error");
+        let show = |key| gazchess_i18n::messages::notice(key, false).text;
+        gazchess_i18n::set_language("en");
+        let english = [show(&saved), show(&failed)];
+        gazchess_i18n::set_language("ru");
+        assert_ne!(english[0], show(&saved));
+        assert_ne!(english[1], show(&failed));
+        gazchess_i18n::set_language(original);
+    }
     #[test]
     fn zoom_and_pointer_map_the_exact_ply_including_both_edges() {
         assert_eq!(viewport(93, 92, 0), 0..93);

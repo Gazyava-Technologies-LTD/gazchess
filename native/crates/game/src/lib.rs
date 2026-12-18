@@ -23,7 +23,7 @@ struct State {
 impl State {
     fn confirmed(&self) -> Chess {
         if self.unconfirmed_castles && self.chess.castles().castling_rights().any() {
-            let mut setup = self.chess.to_setup(EnPassantMode::Legal);
+            let mut setup = self.chess.to_setup(EnPassantMode::Always);
             setup.castling_rights = Bitboard::EMPTY;
             setup
                 .position(CastlingMode::Standard)

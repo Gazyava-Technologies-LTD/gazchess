@@ -179,6 +179,18 @@ pub(crate) fn press_key(view: View, cx: &mut AsyncApp, k: &str, control: bool) {
 
 fn fen_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), String> {
     let fen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2";
+    let reached = main
+        .update(cx, |v, w, cx| {
+            v.focus.focus(w, cx);
+            (0..32).any(|_| {
+                v.key(&key("tab", false), w, cx);
+                v.fen_opener.tab_stop && v.fen_opener.is_focused(w)
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    if !reached {
+        return Err("Tab never reached the FEN button".into());
+    }
     action(main, cx, Command::Fen);
     for c in fen.chars() {
         press_key(main, cx, &c.to_string(), false);
@@ -205,27 +217,69 @@ fn check_fen(main: View, cx: &mut AsyncApp, fen: &str) -> Result<(), String> {
     }
 }
 
-async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Result<(), String> {
-    use settings::{Control, Settings};
-    let (fen, area) = main.read_with(cx, |v, _| (v.game.fen(), v.area)).unwrap();
-    let before = trainer.read_with(cx, |v, _| v.game.fen()).unwrap();
-    press_key(main, cx, ",", true);
-    action(main, cx, Command::Settings);
+async fn wait_for_settings(cx: &mut AsyncApp) -> Result<WindowHandle<settings::Settings>, String> {
     let deadline = Instant::now() + Duration::from_secs(5);
-    let settings = loop {
-        if let Some(view) =
-            cx.update(|cx| cx.windows().iter().find_map(|h| h.downcast::<Settings>()))
-        {
-            break view;
+    loop {
+        if let Some(view) = cx.update(|cx| {
+            cx.windows()
+                .iter()
+                .find_map(|h| h.downcast::<settings::Settings>())
+        }) {
+            return Ok(view);
         }
         if Instant::now() > deadline {
-            return Err("settings did not open".into());
+            return Err("Ctrl+, did not open Settings".into());
         }
         cx.background_executor()
             .timer(Duration::from_millis(18))
             .await;
-    };
-    action(main, cx, Command::Settings);
+    }
+}
+
+async fn verify_settings_entry<C, H: PartialEq>(
+    cx: &mut C,
+    shortcut: impl AsyncFnOnce(&mut C) -> Result<H, String>,
+    activate: impl AsyncFnOnce(&mut C) -> Result<H, String>,
+) -> Result<H, String> {
+    let opened = shortcut(cx).await?;
+    if activate(cx).await? != opened {
+        return Err("Settings activation replaced the original window".into());
+    }
+    Ok(opened)
+}
+
+async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Result<(), String> {
+    use settings::{Control, Settings};
+    let (fen, area) = main.read_with(cx, |v, _| (v.game.fen(), v.area)).unwrap();
+    let before = trainer.read_with(cx, |v, _| v.game.fen()).unwrap();
+    let settings = verify_settings_entry(
+        cx,
+        async |cx: &mut AsyncApp| {
+            if cx.update(|cx| {
+                cx.windows()
+                    .iter()
+                    .any(|h| h.downcast::<Settings>().is_some())
+            }) {
+                return Err("Settings was already open before Ctrl+,".into());
+            }
+            press_key(main, cx, ",", true);
+            wait_for_settings(cx).await
+        },
+        async |cx: &mut AsyncApp| {
+            action(main, cx, Command::Settings);
+            cx.update(|cx| {
+                let mut windows = cx
+                    .windows()
+                    .into_iter()
+                    .filter_map(|h| h.downcast::<Settings>());
+                match (windows.next(), windows.next()) {
+                    (Some(view), None) => Ok(view),
+                    _ => Err("expected one Settings window after activation".into()),
+                }
+            })
+        },
+    )
+    .await?;
     let control =
         |cx: &mut AsyncApp, cmd| settings.update(cx, |s, w, cx| s.act(cmd, w, cx)).unwrap();
     for lang in ["ru", "uk", "be", "lv", "en-femboy", "en"] {
@@ -270,7 +324,25 @@ async fn settings_round_trip(main: View, trainer: View, cx: &mut AsyncApp) -> Re
     crate::alerts::smoke(cx).await?;
     control(cx, Control::Section("updates"));
     crate::updates::smoke(cx).await?;
+    settings::smoke_tab_scroll(settings, cx).await?;
     control(cx, Control::Section("appearance"));
+    settings
+        .update(cx, |s, _, cx| {
+            s.start_editor(cx);
+            cx.notify();
+        })
+        .map_err(|e| e.to_string())?;
+    cx.background_executor()
+        .timer(Duration::from_millis(100))
+        .await;
+    settings
+        .update(cx, |s, w, cx| {
+            s.smoke_color_tab(w, cx)?;
+            s.key(&key("escape", false), w, cx);
+            s.key(&key("escape", false), w, cx);
+            Ok::<(), String>(())
+        })
+        .map_err(|e| e.to_string())??;
     // Each preset updates both windows without changing the session, even
     // with an independent board palette, a custom arrow and a different set.
     let original = cx.update(|cx| preferences::current(cx).board.clone());
@@ -423,6 +495,102 @@ async fn engine_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), String> 
     wait(main, cx, |v| v.analysis.done && v.game.fen() == before).await
 }
 
+async fn stop_pending_picker(
+    main: View,
+    cx: &mut AsyncApp,
+    from_settings: bool,
+) -> Result<(), String> {
+    use std::sync::mpsc::TryRecvError;
+
+    let choice = main
+        .update(cx, |v, w, cx| {
+            if from_settings {
+                vision::poll(v, w, cx);
+            }
+            let monitor = platform::Monitor::for_window(w, cx);
+            let pixels = monitor.width() * monitor.height() * 4;
+            let choice = picker::open(monitor, vec![0; pixels], cx);
+            if !matches!(choice.try_recv(), Err(TryRecvError::Empty)) {
+                return Err("picker was never pending");
+            }
+            v.phase = Phase::Searching;
+            if from_settings {
+                vision::smoke_stop(cx);
+                vision::poll(v, w, cx);
+            } else {
+                v.command(Command::Stop, w, cx);
+            }
+            Ok(choice)
+        })
+        .map_err(|e| e.to_string())??;
+    wait(main, cx, |v| {
+        v.phase == Phase::Manual && v.capture.is_none() && v.picker.is_none()
+    })
+    .await?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if matches!(choice.try_recv(), Err(TryRecvError::Disconnected))
+            && cx.update(|cx| {
+                cx.windows()
+                    .iter()
+                    .all(|w| w.downcast::<picker::Picker>().is_none())
+            })
+        {
+            return Ok(());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(12))
+            .await;
+    }
+    Err("Stop left the picker running".into())
+}
+
+async fn assigned_engines_round_trip(cx: &mut AsyncApp) -> Result<(), String> {
+    let pending = cx.update(|cx| {
+        let opts = options(Layout::Trainer, cx.primary_display(), cx);
+        privacy::open(cx, opts, |w, cx| {
+            cx.new(|cx| Workbench::new(Layout::Trainer, preferences::theme(cx), w, cx))
+        })
+    });
+    let view = pending.await.map_err(|e| e.to_string())?;
+    let ids = ["smoke-inactive-engine", "smoke-active-engine"];
+    let assigned = view
+        .update(cx, |v, w, cx| {
+            v.set_engine_choice(
+                EngineChoice {
+                    engine: ids[0].into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+            v.change_tab(Command::NewTab, cx);
+            v.set_engine_choice(
+                EngineChoice {
+                    engine: ids[1].into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+            let assigned = ids.iter().all(|id| power::in_use(id, cx));
+            w.remove_window();
+            assigned
+        })
+        .map_err(|e| e.to_string())?;
+    if !assigned {
+        return Err("active or inactive tab engine was unprotected".into());
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if cx.update(|cx| ids.iter().all(|id| !power::in_use(id, cx))) {
+            return Ok(());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(12))
+            .await;
+    }
+    Err("closed window retained assigned engines".into())
+}
+
 async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), String> {
     log.record(&format!(
         "widget {:?}",
@@ -433,7 +601,16 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     wait(main, cx, |v| v.analysis.done).await?;
     log.record("analysis complete");
     fen_round_trip(main, cx)?;
-    log.record("FEN input, mate and undo");
+    log.record("FEN keyboard focus, input, mate and undo");
+    stop_pending_picker(main, cx, false).await?;
+    stop_pending_picker(main, cx, true).await?;
+    log.record("Widget and Settings Stop cancelled the pending region picker");
+    assigned_engines_round_trip(cx).await?;
+    log.record("active and inactive tab engines protected until window close");
+    workbench_round_trip(main, cx).await?;
+    log.record(
+        "seven layouts, palette, independent positions and analysis, undo/redo and Compact return",
+    );
     press_key(main, cx, "space", false);
     wait(main, cx, |v| v.paused && v.analysis.best.is_empty()).await?;
     press_key(main, cx, "space", false);
@@ -647,10 +824,6 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     .await?;
     engine_round_trip(main, cx).await?;
     log.record("UCI approval, MultiPV, switch, unlink, benchmark cancellation and completion");
-    workbench_round_trip(main, cx).await?;
-    log.record(
-        "seven layouts, palette, independent positions and analysis, undo/redo and Compact return",
-    );
     academy_round_trip(trainer, cx).await?;
     log.record("eight Academy modes, mate, PGN round trip, replay to match, underpromotion, branches and bot undo");
     crate::library::smoke::check(main, cx).await?;
@@ -808,8 +981,21 @@ async fn workbench_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), Strin
         !v.palette_open() && v.layout == Layout::Studio
     })
     .await?;
+    action(main, cx, Command::Settings);
+    let settings = wait_for_settings(cx).await?;
+    settings
+        .update(cx, |s, w, cx| {
+            s.act(settings::Control::Section("engine"), w, cx);
+            s.act(settings::Control::Time(2500), w, cx);
+            s.act(settings::Control::Close, w, cx);
+        })
+        .map_err(|e| e.to_string())?;
+    wait(main, cx, |v| v.ms == 2500).await?;
     action(main, cx, Command::Time(300));
     wait(main, cx, |v| v.ms == 300).await?;
+    if cx.update(|cx| preferences::current(cx).analysis_ms) != 300 {
+        return Err("widget Time did not update Settings".into());
+    }
     action(main, cx, Command::Pause);
     press_key(main, cx, "t", true);
     wait(main, cx, |v| {
@@ -835,6 +1021,19 @@ async fn workbench_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), Strin
         v.game.fen() == original && v.ms == 300 && v.paused && v.analysis.best.is_empty()
     })
     .await?;
+    if cx.update(|cx| preferences::current(cx).analysis_ms) != 900 {
+        return Err("switching tabs changed the global analysis time".into());
+    }
+    action(main, cx, Command::Settings);
+    let settings = wait_for_settings(cx).await?;
+    settings
+        .update(cx, |s, w, cx| {
+            s.act(settings::Control::Section("engine"), w, cx);
+            s.act(settings::Control::Time(900), w, cx);
+            s.act(settings::Control::Close, w, cx);
+        })
+        .map_err(|e| e.to_string())?;
+    wait(main, cx, |v| v.game.fen() == original && v.ms == 900).await?;
     action(main, cx, Command::Compact);
     action(main, cx, Command::Compact);
     wait(main, cx, |v| {
@@ -905,5 +1104,48 @@ pub async fn run(main: View, start: Instant, cx: &mut AsyncApp) {
         .unwrap_or(false)
     {
         action(main, cx, Command::Discard);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verify_settings_entry;
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+
+    #[test]
+    fn settings_activation_cannot_mask_a_failed_shortcut() {
+        let run = |shortcut, activation| {
+            let mut events = Vec::new();
+            let result = {
+                let mut check = pin!(verify_settings_entry(
+                    &mut events,
+                    async |events: &mut Vec<_>| {
+                        events.push("shortcut");
+                        shortcut
+                    },
+                    async |events: &mut Vec<_>| {
+                        events.push("activate");
+                        Ok(activation)
+                    },
+                ));
+                let Poll::Ready(result) =
+                    check.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+                else {
+                    panic!("immediately ready test inputs stalled");
+                };
+                result
+            };
+            (result, events)
+        };
+        assert_eq!(
+            run(Err("timeout".into()), 7),
+            (Err("timeout".into()), vec!["shortcut"])
+        );
+        assert_eq!(run(Ok(7), 7), (Ok(7), vec!["shortcut", "activate"]));
+        assert!(run(Ok(7), 8).0.is_err());
     }
 }

@@ -373,6 +373,69 @@ fn external_edit_error_repair_and_last_good_restart() {
 }
 
 #[test]
+fn startup_restores_a_displaced_file_after_an_interrupted_swap() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let store = open(root);
+    let paths = store.paths().clone();
+    drop(store);
+
+    let live = paths.config.join("settings.toml");
+    let displaced = paths.config.join("settings.toml.conflict-fixture");
+    let pending = paths.config.join(".gazchess-pending-settings.toml");
+    fs::write(&live, "[general]\nlanguage = 'lv'\n").unwrap();
+    let store = open(root);
+    assert_eq!(store.prefs().language, "lv");
+    drop(store);
+    let checkpoint = paths.state.join("last-good.toml");
+    let original = fs::read(&checkpoint).unwrap();
+    fs::write(&pending, "settings.toml.conflict-fixture").unwrap();
+    fs::rename(&live, &displaced).unwrap();
+
+    let store = open(root);
+    assert_eq!(store.error(), None);
+    assert_eq!(store.prefs().language, "lv");
+    assert_eq!(
+        fs::read_to_string(&live).unwrap(),
+        "[general]\nlanguage = 'lv'\n"
+    );
+    assert_eq!(fs::read(&checkpoint).unwrap(), original);
+    assert!(!pending.exists());
+    drop(store);
+
+    fs::write(&displaced, "[general]\nlanguage = 'ru'\n").unwrap();
+    fs::write(&pending, "settings.toml.conflict-fixture").unwrap();
+    let store = open(root);
+    assert_eq!(store.prefs().language, "lv");
+    assert_eq!(fs::read(&checkpoint).unwrap(), original);
+    assert!(!pending.exists());
+    assert!(displaced.exists());
+}
+
+#[test]
+fn committed_pair_survives_failed_journal_cleanup() {
+    let store = Store::isolated();
+    let mut disk = Disk::new(store.paths().clone());
+    let mut draft = disk.load(disk.read()).unwrap();
+    draft.language = "lv".into();
+    draft.bindings.insert("undo".into(), "F5".into());
+
+    crate::disk::FAIL_SWAP_CLEANUP.set(true);
+    let saved = disk.save(&draft, false);
+    let journal = store.config_dir().join(".gazchess-pending-keybinds.toml");
+    let pending = journal.is_file();
+    let files = disk.read();
+    crate::disk::FAIL_SWAP_CLEANUP.set(false);
+
+    saved.unwrap();
+    assert!(pending);
+    assert_eq!(disk.load(files).unwrap(), draft);
+    assert!(journal.is_file());
+    assert_eq!(disk.load(disk.read()).unwrap(), draft);
+    assert!(!journal.exists());
+}
+
+#[test]
 fn conflict_preserves_both_versions_until_reload() {
     let mut store = Store::isolated();
     let path = store.config_dir().join("settings.toml");
@@ -403,6 +466,60 @@ fn conflict_preserves_both_versions_until_reload() {
     wait(&mut store, |s| s.prefs().language == "lv");
     assert_eq!(store.prefs().analysis_ms, 900);
     assert_eq!(store.error(), None);
+}
+
+#[test]
+fn rollback_detects_late_external_edit_and_preserves_ui_draft() {
+    use crate::disk::BEFORE_WRITE;
+
+    for existing in [true, false] {
+        let store = Store::isolated();
+        let settings = store.config_dir().join("settings.toml");
+        if !existing {
+            fs::remove_file(&settings).unwrap();
+        }
+        let mut disk = Disk::new(store.paths().clone());
+        let mut draft = disk.load(disk.read()).unwrap();
+        draft.language = "lv".into();
+        draft.bindings.insert("undo".into(), "F5".into());
+        let external = "[general]\nlanguage = 'uk'\n";
+        BEFORE_WRITE.with_borrow_mut(|hook| {
+            *hook = Some(Box::new(move |path, rollback| {
+                if rollback {
+                    assert!(path.ends_with("settings.toml"));
+                    fs::write(path, external).unwrap();
+                } else if path.ends_with("keybinds.toml") {
+                    fs::remove_file(path).unwrap();
+                    fs::create_dir(path).unwrap();
+                }
+            }));
+        });
+        let error = disk.save(&draft, false).unwrap_err();
+        BEFORE_WRITE.with_borrow_mut(|hook| *hook = None);
+        assert!(error.contains("settings.toml: external edit"), "{error}");
+        assert_eq!(fs::read_to_string(settings).unwrap(), external);
+        let path = store.config_dir().join("ui-draft.toml");
+        disk.export(path.clone(), &draft).unwrap();
+        assert_eq!(Disk::import(&path, &Preferences::default()).unwrap(), draft);
+    }
+}
+
+#[test]
+fn profile_lock_excludes_other_handles_and_releases_on_drop() {
+    let store = Store::isolated();
+    let disk = Disk::new(store.paths().clone());
+    let other = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(store.config_dir().join(".gazchess-settings.lock"))
+        .unwrap();
+    let lock = disk.lock().unwrap();
+    assert!(matches!(
+        other.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(lock);
+    other.try_lock().unwrap();
 }
 
 #[test]

@@ -269,6 +269,17 @@ class ReleaseTests(unittest.TestCase):
         (self.root / first["name"]).write_bytes(b"tampered")
         self.cli("prepare", STABLE, error="Wrong SHA-256")
 
+    def test_unexpected_release_attachment_is_rejected(self):
+        release = self.release(STABLE, draft=True)
+        body = self.render(STABLE)
+        extra = "GazChess-v0.3.0-portable-macos-x86_64.zip"
+        release["assets"].append({"name": extra})
+        error = f"Unexpected attachment for {STABLE}: {extra}"
+        self.cli("prepare", STABLE, error=error)
+        self.cli("render", STABLE, error=error)
+        self.publish_fixture(STABLE, body)
+        self.cli("verify", STABLE, error=error)
+
     def test_temporary_draft_urls_are_never_published_or_accepted_as_public(self):
         assets = self.release(NIGHTLY, draft=True)["assets"]
         for item in assets:

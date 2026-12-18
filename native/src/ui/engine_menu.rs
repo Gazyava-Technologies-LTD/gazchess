@@ -156,11 +156,8 @@ impl Geometry {
 impl Workbench {
     pub(crate) fn toggle_engine_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.engine_menu.take().is_none() {
-            let id = &preferences::current(cx)
-                .engines
-                .choice(self.purpose())
-                .engine;
-            self.engine_menu = Some(EngineMenu::new(id, &power::entries(cx)));
+            let choice = self.engine_choice(cx);
+            self.engine_menu = Some(EngineMenu::new(&choice.engine, &power::entries(cx)));
         }
         self.focus.focus(window, cx);
         cx.notify();
@@ -172,7 +169,9 @@ impl Workbench {
         match &item {
             Item::Engine(id) => {
                 if power::entries(cx).iter().any(|e| &e.id == id && e.ready) {
-                    preferences::edit(cx, |p| p.engines.choice_mut(task).engine.clone_from(id));
+                    let mut choice = self.engine_choice(cx);
+                    choice.engine.clone_from(id);
+                    self.set_engine_choice(choice, cx);
                 } else {
                     section = Some(if id.starts_with("user-") {
                         "engine"
@@ -182,7 +181,7 @@ impl Workbench {
                 }
             }
             Item::Profile => {
-                let active = &preferences::current(cx).engines.choice(task).profile;
+                let active = self.engine_choice(cx).profile;
                 if let Some(menu) = &mut self.engine_menu {
                     menu.highlight(item);
                     menu.pane =
@@ -203,10 +202,9 @@ impl Workbench {
     }
 
     fn choose_profile(&mut self, index: usize, cx: &mut Context<Self>) {
-        let task = self.purpose();
-        preferences::edit(cx, |p| {
-            p.engines.choice_mut(task).profile = PROFILES[index].into()
-        });
+        let mut choice = self.engine_choice(cx);
+        choice.profile = PROFILES[index].into();
+        self.set_engine_choice(choice, cx);
         self.engine_menu = None;
         cx.notify();
     }
@@ -315,9 +313,9 @@ impl Workbench {
             .height
             .min((height - geometry.bottom - 6.).max(216.));
         let t = self.theme;
-        let choice = preferences::current(cx).engines.choice(self.purpose());
-        let profile = choice.profile.clone();
-        let active = choice.engine.clone();
+        let choice = self.engine_choice(cx);
+        let profile = choice.profile;
+        let active = choice.engine;
         let mut list = col()
             .id("engine-list")
             .track_scroll(&menu.scroll)

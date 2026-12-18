@@ -9,6 +9,7 @@ use crate::{
 use gazchess_i18n::{analysis_time, tr, tr_en};
 use gazchess_settings::{Preferences, Store};
 use gpui::{prelude::*, *};
+use std::{cell::Cell, rc::Rc};
 
 pub(crate) mod catalog;
 mod color;
@@ -90,6 +91,10 @@ fn title() -> String {
 }
 struct Opening(bool);
 impl Global for Opening {}
+
+pub(crate) struct AnalysisTime(pub u32);
+impl Global for AnalysisTime {}
+
 pub fn open(w: &Window, cx: &mut App) {
     open_impl(w, cx, None);
 }
@@ -102,6 +107,39 @@ pub(crate) fn open_at(
 ) {
     open_impl(w, cx, Some((section, task, add)));
 }
+
+fn settings_bounds(
+    requested: Size<Pixels>,
+    work: Bounds<Pixels>,
+    widget: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let size = size(
+        requested.width.min(work.size.width),
+        requested.height.min(work.size.height),
+    );
+    let gap = gpui::px(12.);
+    let left = widget.origin.x - gap - size.width;
+    let right = widget.right() + gap;
+    let last_x = (work.right() - size.width).max(work.origin.x);
+    let x = [left, right]
+        .into_iter()
+        .find(|x| (work.origin.x..=last_x).contains(x))
+        .unwrap_or_else(|| {
+            (work.origin.x + (work.size.width - size.width) / 2.).clamp(work.origin.x, last_x)
+        });
+    let last_y = (work.bottom() - size.height).max(work.origin.y);
+    let y = (work.origin.y + (work.size.height - size.height) / 2.).clamp(work.origin.y, last_y);
+    Bounds::new(point(x, y), size)
+}
+
+fn requested_size() -> Size<Pixels> {
+    size(px(720.), px(520.))
+}
+
+fn sidebar_width(viewport: Pixels) -> Pixels {
+    px(166.).min(viewport * (166. / 680.))
+}
+
 fn open_impl(w: &Window, cx: &mut App, at: Option<(&'static str, EngineTask, bool)>) {
     if cx.try_global::<Opening>().is_some_and(|s| s.0) {
         return;
@@ -120,19 +158,13 @@ fn open_impl(w: &Window, cx: &mut App, at: Option<(&'static str, EngineTask, boo
     }
     let display = w.display(cx);
     let id = display.as_ref().map(|d| d.id());
-    let sz = size(px(720.), px(520.));
-    let mut bounds = Bounds::centered(id, sz, cx);
-    if let Some(d) = display {
-        let screen = d.visible_bounds();
-        let other = w.bounds();
-        let left = other.origin.x - px(12.) - sz.width;
-        let right = other.right() + px(12.);
-        if left >= screen.origin.x {
-            bounds.origin.x = left;
-        } else if right + sz.width <= screen.right() {
-            bounds.origin.x = right;
-        }
-    }
+    let sz = requested_size();
+    let bounds = crate::sizing::display_work_area(w, cx)
+        .or_else(|| display.map(|d| d.visible_bounds()))
+        .map_or_else(
+            || Bounds::centered(id, sz, cx),
+            |work| settings_bounds(sz, work, w.bounds()),
+        );
     let opts = WindowOptions {
         display_id: id,
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -148,7 +180,7 @@ fn open_impl(w: &Window, cx: &mut App, at: Option<(&'static str, EngineTask, boo
     cx.set_global(Opening(true));
     let opened = crate::privacy::open(cx, opts, move |w, cx| {
         cx.new(|cx| {
-            let mut s = Settings::new(w, cx);
+            let mut s = Settings::new(w, cx, bounds.size);
             if let Some(location) = at {
                 s.go_to(location, cx);
             }
@@ -198,6 +230,20 @@ enum Pending {
         key: String,
     },
 }
+#[derive(Debug, PartialEq, Eq)]
+enum RecordedKey {
+    Cancel,
+    Bind(String),
+    Invalid,
+}
+
+fn recorded_key(key: &Keystroke) -> RecordedKey {
+    if key.key == "escape" && !key.modifiers.modified() {
+        RecordedKey::Cancel
+    } else {
+        preferences::binding(key).map_or(RecordedKey::Invalid, RecordedKey::Bind)
+    }
+}
 fn reset(p: &mut Preferences, section: &str) {
     let d = Preferences::default();
     match section {
@@ -243,6 +289,9 @@ fn conflict(p: &Preferences, action: &str, key: &str) -> Option<String> {
 
 pub(crate) struct Settings {
     search: FocusHandle,
+    pane_focus: FocusHandle,
+    scroll: ScrollHandle,
+    scroll_page: Option<(&'static str, bool, bool, bool)>,
     cleanup: Option<bool>,
     section: &'static str,
     query: String,
@@ -261,22 +310,48 @@ pub(crate) struct Settings {
     art_error: Option<String>,
     saving: Option<String>,
     about: Option<Entity<About>>,
+    window_size: Size<Pixels>,
+    resizing: bool,
 }
 impl Settings {
-    fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn fit_window(&mut self, w: &mut Window, cx: &App) {
+        let Some(work) = crate::sizing::display_work_area(w, cx) else {
+            return;
+        };
+        let target = settings_bounds(requested_size(), work, w.bounds()).size;
+        if self.window_size != target {
+            self.window_size = target;
+            self.resizing = self.resizing || w.viewport_size() != target;
+            if self.resizing {
+                w.resize(target);
+            } else {
+                crate::platform::keep_visible(w);
+            }
+        }
+    }
+
+    fn new(w: &mut Window, cx: &mut Context<Self>, window_size: Size<Pixels>) -> Self {
         let search = cx.focus_handle().tab_stop(true);
         search.focus(w, cx);
         cx.observe_global_in::<preferences::Active>(w, |s, w, cx| {
             w.set_window_title(&title());
-            let sz = size(px(720.), px(520.));
-            if w.viewport_size() != sz {
-                w.resize(sz);
-                crate::platform::keep_visible(w);
-            }
+            s.fit_window(w, cx);
             crate::theme::effects(w, &current(cx).appearance);
             s.pending = None;
             s.choose_match(cx);
             cx.notify();
+        })
+        .detach();
+        cx.observe_window_bounds(w, |s, w, cx| {
+            s.fit_window(w, cx);
+            let viewport = w.viewport_size();
+            if s.resizing
+                && (s.window_size.width - viewport.width).abs() <= gpui::px(1.)
+                && (s.window_size.height - viewport.height).abs() <= gpui::px(1.)
+            {
+                s.resizing = false;
+                crate::platform::keep_visible(w);
+            }
         })
         .detach();
         cx.on_release(|_, cx| {
@@ -291,6 +366,9 @@ impl Settings {
         .detach();
         Self {
             search,
+            pane_focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            scroll_page: None,
             section: "general",
             cleanup: None,
             query: String::new(),
@@ -309,6 +387,8 @@ impl Settings {
             art_error: None,
             saving: None,
             about: None,
+            window_size,
+            resizing: false,
         }
     }
 
@@ -377,7 +457,10 @@ impl Settings {
             Section(section) => self.select(section, cx),
             Language(lang) => edit(cx, |p| p.language = lang.into()),
             Theme(name) => edit(cx, |p| p.theme = name.into()),
-            Time(ms) => edit(cx, |p| p.analysis_ms = ms),
+            Time(ms) => {
+                edit(cx, |p| p.analysis_ms = ms);
+                cx.set_global(AnalysisTime(ms));
+            }
             Top(v) => edit(cx, |p| p.always_on_top = v),
             #[cfg(windows)]
             Exclude(v) => edit(cx, |p| p.exclude_from_capture = v),
@@ -454,25 +537,23 @@ impl Settings {
     }
 
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(action) = self.recording {
+            self.record_key(action, e, cx);
+        } else {
+            self.active_key(e, w, cx);
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn active_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.section == "appearance" && self.editor_key(e, w, cx) {
-            cx.stop_propagation();
             return;
         }
         let k = &e.keystroke;
         let key = k.key.as_str();
         let m = k.modifiers;
-        if let Some(action) = self.recording {
-            if !e.is_held {
-                if key == "escape" {
-                    self.recording = None;
-                    self.invalid = false;
-                } else if let Some(binding) = preferences::binding(k) {
-                    self.assign(action, binding, cx);
-                } else {
-                    self.invalid = true;
-                }
-            }
-        } else if key == "escape" && self.cleanup.is_some() {
+        if key == "escape" && self.cleanup.is_some() {
             self.cleanup = None;
             cx.notify();
         } else if key == "escape" && self.confirmation_action.is_some() {
@@ -484,6 +565,10 @@ impl Settings {
             } else {
                 w.focus_next(cx);
             }
+            if self.section == "appearance" {
+                self.edit_focused_color(w, cx);
+            }
+            w.dispatch_action(Box::new(RevealFocused), cx);
         } else if self.pending.is_some() || store(cx).preview().is_some() {
             if !e.is_held && key == "escape" {
                 self.act(Control::Cancel, w, cx);
@@ -530,10 +615,58 @@ impl Settings {
             );
             self.choose_match(cx);
         }
-        cx.stop_propagation();
-        cx.notify();
+    }
+
+    fn record_key(&mut self, action: &'static str, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        if !e.is_held {
+            match recorded_key(&e.keystroke) {
+                RecordedKey::Cancel => {
+                    self.recording = None;
+                    self.invalid = false;
+                }
+                RecordedKey::Bind(binding) => self.assign(action, binding, cx),
+                RecordedKey::Invalid => self.invalid = true,
+            }
+        }
     }
 }
+actions!(settings, [RevealFocused]);
+
+fn reveal_offset(viewport: Bounds<Pixels>, control: Bounds<Pixels>) -> Pixels {
+    if control.top() < viewport.top() || control.size.height > viewport.size.height {
+        viewport.top() - control.top()
+    } else {
+        (viewport.bottom() - control.bottom()).min(gpui::px(0.))
+    }
+}
+
+fn reveal_on_tab(control: Stateful<Div>, cx: &Context<Settings>) -> Stateful<Div> {
+    let geometry = Rc::new(Cell::new(None));
+    let measured = geometry.clone();
+    control
+        .child(
+            canvas(
+                move |bounds, _, _| measured.set(Some(bounds)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .on_action(cx.listener(move |s, _: &RevealFocused, w, cx| {
+            if s.pane_focus.contains_focused(w, cx)
+                && let Some(bounds) = geometry.get()
+            {
+                let delta = reveal_offset(s.scroll.bounds(), bounds);
+                if delta != gpui::px(0.) {
+                    let mut offset = s.scroll.offset();
+                    offset.y += delta;
+                    s.scroll.set_offset(offset);
+                    cx.notify();
+                }
+            }
+        }))
+}
+
 fn row() -> Div {
     div()
         .flex()
@@ -555,9 +688,26 @@ fn rule(t: Theme) -> Div {
     div().h(px(1.)).bg(rgb(t.rule)).flex_shrink_0()
 }
 
+fn button_id(action: Control, reset: bool) -> SharedString {
+    if reset {
+        format!("reset-{action:?}").into()
+    } else {
+        format!("{action:?}").into()
+    }
+}
+
 fn button(action: Control, active: bool, cx: &mut Context<Settings>) -> Stateful<Div> {
+    action_button(action, button_id(action, false), active, cx)
+}
+
+fn action_button(
+    action: Control,
+    id: SharedString,
+    active: bool,
+    cx: &mut Context<Settings>,
+) -> Stateful<Div> {
     let t = theme(cx);
-    row()
+    let control = row()
         .h(px(28.))
         .px(px(8.))
         .justify_center()
@@ -570,7 +720,7 @@ fn button(action: Control, active: bool, cx: &mut Context<Settings>) -> Stateful
             t.color(gazchess_palette::Role::Button)
         }))
         .border_color(rgb(if active { t.accent } else { t.rule }))
-        .id(SharedString::from(format!("{action:?}")))
+        .id(id)
         .focusable()
         .tab_stop(true)
         .cursor_pointer()
@@ -591,10 +741,11 @@ fn button(action: Control, active: bool, cx: &mut Context<Settings>) -> Stateful
                     s.act(action, w, cx);
                 }
             }
-        }))
+        }));
+    reveal_on_tab(control, cx)
 }
 fn reset_button(action: Control, cx: &mut Context<Settings>) -> Stateful<Div> {
-    button(action, false, cx)
+    action_button(action, button_id(action, true), false, cx)
         .text_size(px(11.5))
         .text_color(rgb(theme(cx).subtle))
         .child(label("setting_reset"))
@@ -602,8 +753,14 @@ fn reset_button(action: Control, cx: &mut Context<Settings>) -> Stateful<Div> {
 fn heading(text: &str, action: Control, cx: &mut Context<Settings>) -> Div {
     row()
         .h(px(32.))
-        .child(div().font_weight(FontWeight::MEDIUM).child(label(text)))
-        .child(space())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(label(text)),
+        )
         .child(reset_button(action, cx))
 }
 
@@ -690,7 +847,7 @@ impl Settings {
                     .chain(LANGS.iter().copied())
                     .collect::<Vec<_>>();
                 for pair in options.chunks(2) {
-                    let mut line = row();
+                    let mut line = row().flex_wrap();
                     for &(code, name) in pair {
                         let selected = code == p.language;
                         let suffix = if code == "auto" {
@@ -701,14 +858,14 @@ impl Settings {
                         line = line.child(
                             button(Control::Language(code), selected, cx)
                                 .w(px(224.))
+                                .max_w(relative(1.))
                                 .justify_start()
                                 .child(div().size(px(6.)).rounded_full().bg(rgb(if selected {
                                     t.accent
                                 } else {
                                     t.rule
                                 })))
-                                .child(name)
-                                .child(space())
+                                .child(div().flex_1().min_w_0().truncate().child(name))
                                 .child(small(t).font_family(MONO).child(suffix)),
                         );
                     }
@@ -783,6 +940,7 @@ impl Settings {
                     if show(key) {
                         d = d.child(
                             row()
+                                .flex_wrap()
                                 .child(label(key))
                                 .child(space())
                                 .child(button(change, value, cx).child(toggle(value)))
@@ -797,6 +955,7 @@ impl Settings {
                         d = d
                             .child(
                                 row()
+                                    .flex_wrap()
                                     .child(label("exclude_from_capture"))
                                     .child(space())
                                     .child(
@@ -805,7 +964,14 @@ impl Settings {
                                     )
                                     .child(reset_button(Control::Exclude(false), cx)),
                             )
-                            .child(small(t).child(label("capture_limits")));
+                            .child(small(t).child(label("capture_limits")))
+                            .when(crate::privacy::capture_failed(cx), |d| {
+                                d.child(
+                                    small(t)
+                                        .text_color(rgb(t.warning))
+                                        .child(label("capture_failed")),
+                                )
+                            });
                     }
                     #[cfg(target_os = "linux")]
                     {
@@ -815,7 +981,7 @@ impl Settings {
                 d = d.child(self.window_settings(cx)).child(desktop::tray(cx));
             }
             "engine" => {
-                let mut times = row();
+                let mut times = row().flex_wrap();
                 for ms in [300, 900, 2500] {
                     times = times.child(
                         button(Control::Time(ms), p.analysis_ms == ms, cx)
@@ -851,12 +1017,17 @@ impl Settings {
                         p.bindings[action].as_str()
                     };
                     let text = if key.is_empty() { "—" } else { key };
-                    let mut line = row().h(px(32.)).child(label(action)).child(space()).child(
-                        button(Control::Record(action), recording, cx)
-                            .min_w(px(84.))
-                            .font_family(MONO)
-                            .child(text.to_owned()),
-                    );
+                    let mut line = row()
+                        .min_h(px(32.))
+                        .flex_wrap()
+                        .child(label(action))
+                        .child(space())
+                        .child(
+                            button(Control::Record(action), recording, cx)
+                                .min_w(px(84.))
+                                .font_family(MONO)
+                                .child(text.to_owned()),
+                        );
                     if !recording {
                         line = line
                             .child(
@@ -908,6 +1079,7 @@ impl Settings {
             .p(px(16.))
             .child(
                 row()
+                    .flex_wrap()
                     .child(heading)
                     .child(space())
                     .child(if changes.is_empty() {
@@ -922,6 +1094,7 @@ impl Settings {
                     .id("changes")
                     .overflow_y_scroll()
                     .flex_1()
+                    .min_h_0()
                     .gap(px(6.))
                     .children(
                         changes
@@ -931,6 +1104,7 @@ impl Settings {
             )
             .child(
                 row()
+                    .flex_wrap()
                     .child(space())
                     .child(button(Control::Cancel, false, cx).child(label("no")))
                     .when(!changes.is_empty(), |r| {
@@ -945,6 +1119,7 @@ impl Render for Settings {
         crate::measure::settings(self.search.is_focused(w), w, cx);
         let catalog = cx.global_mut::<crate::theme_store::ThemeStore>();
         if let Some(theme) = catalog.preview.take() {
+            self.ticket += 1;
             self.colors = Some(color::ColorEditor::new(theme));
             self.saving = None;
         } else if !catalog.saving
@@ -982,13 +1157,19 @@ impl Render for Settings {
                             .pl(px(8.))
                             .h_full()
                             .flex_1()
+                            .min_w_0()
                             .window_control_area(WindowControlArea::Drag)
                             .when(cfg!(target_os = "linux"), |r| {
                                 r.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                             })
                             .child(title_crown(t.accent))
                             .child(div().font_family(MONO).child("GazChess"))
-                            .child(small(t).child(format!("/  {}", label("title")))),
+                            .child(
+                                small(t)
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(format!("/  {}", label("title"))),
+                            ),
                     )
                     .child(
                         button(Control::Close, false, cx)
@@ -1042,6 +1223,7 @@ impl Render for Settings {
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .truncate()
                         .text_color(rgb(if q.is_empty() { t.subtle } else { t.text }))
                         .child(if self.query.is_empty() {
@@ -1064,13 +1246,14 @@ impl Render for Settings {
         {
             root = root.child(
                 row()
+                    .flex_wrap()
                     .px(px(12.))
                     .py(px(6.))
                     .bg(rgb(t.panel))
                     .child(
                         col()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(160.).min(w.viewport_size().width * 0.5))
                             .child(div().text_color(rgb(t.warning)).child(label("failure")))
                             .child(
                                 small(t)
@@ -1087,7 +1270,7 @@ impl Render for Settings {
         let mut nav = col()
             .gap(px(4.))
             .p(px(8.))
-            .w(px(166.))
+            .w(sidebar_width(w.viewport_size().width))
             .flex_shrink_0()
             .bg(crate::theme::chrome(&a, t.panel, true))
             .border_r(px(a.border as f32))
@@ -1123,11 +1306,13 @@ impl Render for Settings {
                     .h(px(48.))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(15.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(label(self.section)),
                     )
-                    .child(space())
                     .when(
                         self.confirmation_action.is_none()
                             && !matches!(
@@ -1142,20 +1327,32 @@ impl Render for Settings {
                     ),
             );
         }
+        let scroll_page = (
+            self.section,
+            self.confirmation_action.is_some(),
+            self.colors.is_some(),
+            self.set_preview.is_some(),
+        );
+        if self.scroll_page != Some(scroll_page) {
+            self.scroll_page = Some(scroll_page);
+            self.scroll = ScrollHandle::new();
+        }
+        let pane_focus = self.pane_focus.clone();
         page = page.child(
             col()
+                // Include the pane in the focus path without making it a mouse target.
+                .on_children_prepainted(move |_, w, cx| w.set_focus_handle(&pane_focus, cx))
                 .flex_1()
+                .min_w_0()
                 .min_h_0()
                 .px(px(16.))
                 .py(px(12.))
                 .id(SharedString::from(format!(
                     "{}-{}-{}-{}",
-                    self.section,
-                    self.confirmation_action.is_some(),
-                    self.colors.is_some(),
-                    self.set_preview.is_some()
+                    scroll_page.0, scroll_page.1, scroll_page.2, scroll_page.3
                 )))
                 .overflow_y_scroll()
+                .track_scroll(&self.scroll)
                 .child(self.page(&q, cx)),
         );
         root.child(
@@ -1170,9 +1367,173 @@ impl Render for Settings {
     }
 }
 
+pub(crate) async fn smoke_tab_scroll(
+    view: WindowHandle<Settings>,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    view.update(cx, |s, w, cx| {
+        s.act(Control::Section("keybinds"), w, cx);
+        s.search.focus(w, cx);
+    })
+    .map_err(|e| e.to_string())?;
+    let timer = cx.background_executor().clone();
+    timer.timer(std::time::Duration::from_millis(32)).await;
+    for backward in [false, true] {
+        let mut tab = crate::smoke::key("tab", false);
+        tab.keystroke.modifiers.shift = backward;
+        let start = view
+            .read_with(cx, |s, _| s.scroll.offset().y)
+            .map_err(|e| e.to_string())?;
+        let mut moved = false;
+        for _ in 0..80 {
+            view.update(cx, |s, w, cx| s.key(&tab, w, cx))
+                .map_err(|e| e.to_string())?;
+            timer.timer(std::time::Duration::from_millis(16)).await;
+            let offset = view
+                .read_with(cx, |s, _| s.scroll.offset().y)
+                .map_err(|e| e.to_string())?;
+            if (backward && offset > start + px(32.)) || (!backward && offset < start - px(100.)) {
+                moved = true;
+                break;
+            }
+        }
+        if !moved {
+            return Err(format!(
+                "Settings keybindings did not scroll with Shift={backward}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Preferences, conflict, differences, includes, reset};
+    use super::{
+        Control, Preferences, RecordedKey, button_id, conflict, differences, includes,
+        recorded_key, reset, reveal_offset, settings_bounds, sidebar_width,
+    };
+    use gpui::{Bounds, Pixels, point, px, size};
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    fn assert_inside(bounds: Bounds<Pixels>, work: Bounds<Pixels>) {
+        assert!(bounds.size.width <= work.size.width && bounds.size.height <= work.size.height);
+        assert!(bounds.origin.x >= work.origin.x && bounds.origin.y >= work.origin.y);
+        assert!(bounds.right() <= work.right() && bounds.bottom() <= work.bottom());
+    }
+
+    #[test]
+    fn standard_settings_prefer_the_left_then_try_the_right() {
+        let work = rect(0., 0., 1920., 1080.);
+        let requested = size(px(720.), px(520.));
+        assert_eq!(
+            settings_bounds(requested, work, rect(900., 650., 280., 280.)),
+            rect(168., 280., 720., 520.)
+        );
+        assert_eq!(
+            settings_bounds(requested, work, rect(30., 0., 280., 280.)),
+            rect(322., 280., 720., 520.)
+        );
+    }
+
+    #[test]
+    fn laptop_settings_keep_default_size_and_center_for_off_screen_widgets() {
+        let work = rect(-1092., 32., 1092., 576.);
+        let requested = size(px(720.), px(520.));
+        for widget in [
+            rect(-690., 40., 280., 280.),
+            rect(-1900., 0., 280., 280.),
+            rect(410., 600., 280., 280.),
+        ] {
+            let bounds = settings_bounds(requested, work, widget);
+            assert_eq!(bounds, rect(-906., 60., 720., 520.));
+            assert_inside(bounds, work);
+        }
+    }
+
+    #[test]
+    fn high_dpi_settings_clamp_height_and_width_to_the_work_area() {
+        let requested = size(px(720.), px(520.));
+        for (width, height) in [(853.33, 452.), (853.33, 480.), (682.67, 480.), (640., 440.)] {
+            let work = rect(-120., 24., width, height);
+            for widget in [
+                rect(-120., 24., 280., 280.),
+                rect(width - 400., height - 220., 280., 280.),
+                rect(width * 2., -280., 280., 280.),
+            ] {
+                let bounds = settings_bounds(requested, work, widget);
+                assert_eq!(bounds.size, size(px(width.min(720.)), px(height)));
+                assert_eq!(bounds.origin.y, work.origin.y);
+                assert_inside(bounds, work);
+            }
+        }
+    }
+
+    #[test]
+    fn scaled_settings_fit_offset_and_degenerate_work_areas() {
+        for scale in [1.25, 1.5] {
+            let requested = size(px(720. * scale), px(520. * scale));
+            let widget = rect(-800., -300., 200., 200.);
+            let desktop = rect(0., 0., 1920., 1080.);
+            let bounds = settings_bounds(requested, desktop, widget);
+            assert_eq!(bounds.size, requested);
+            assert_inside(bounds, desktop);
+
+            for work in [
+                rect(120., -40., 853.33, 480.),
+                rect(120., -40., 0.25, 0.5),
+                rect(120., -40., 0., 0.),
+            ] {
+                let bounds = settings_bounds(requested, work, widget);
+                assert_eq!(bounds, work);
+                assert_inside(bounds, work);
+            }
+        }
+    }
+
+    #[test]
+    fn settings_sidebar_keeps_default_width_and_yields_space_on_smaller_windows() {
+        assert_eq!(sidebar_width(px(720.)), px(166.));
+        assert_eq!(sidebar_width(px(680.)), px(166.));
+        assert!(sidebar_width(px(640.)) < px(166.));
+        assert!(sidebar_width(px(440.)) < sidebar_width(px(640.)));
+        assert_eq!(sidebar_width(px(0.)), px(0.));
+    }
+
+    #[test]
+    fn setting_resets_have_distinct_ids_from_value_buttons() {
+        for action in [
+            Control::Language("auto"),
+            Control::Time(900),
+            Control::Top(true),
+            Control::Remember(true),
+        ] {
+            assert_ne!(button_id(action, false), button_id(action, true));
+        }
+    }
+
+    #[test]
+    fn recording_cancels_only_on_unmodified_escape() {
+        let mut key = crate::smoke::key("escape", false).keystroke;
+        assert_eq!(recorded_key(&key), RecordedKey::Cancel);
+        key.modifiers.shift = true;
+        assert_eq!(recorded_key(&key), RecordedKey::Bind("Shift+Escape".into()));
+        key.modifiers.shift = false;
+        key.modifiers.control = true;
+        assert_eq!(recorded_key(&key), RecordedKey::Bind("Ctrl+Escape".into()));
+    }
+
+    #[test]
+    fn tab_reveal_scrolls_only_as_far_as_the_control_requires() {
+        let bounds = |y, h| Bounds::new(point(px(0.), px(y)), size(px(100.), px(h)));
+        let viewport = bounds(20., 100.);
+        assert_eq!(reveal_offset(viewport, bounds(10., 20.)), px(10.));
+        assert_eq!(reveal_offset(viewport, bounds(110., 20.)), px(-10.));
+        assert_eq!(reveal_offset(viewport, bounds(40., 20.)), px(0.));
+        assert_eq!(reveal_offset(viewport, bounds(35., 110.)), px(-15.));
+    }
     #[test]
     fn search_indexes_command_names_and_language_endonyms() {
         assert!(includes("fen", "keybinds"));

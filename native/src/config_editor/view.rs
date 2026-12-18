@@ -7,6 +7,10 @@ use syntax::Token;
 const LINE: f32 = 20.;
 const GUTTER: f32 = 63.;
 
+fn window_title() -> &'static str {
+    msg("title")
+}
+
 fn row() -> Div {
     div()
         .flex()
@@ -276,7 +280,7 @@ impl Editor {
         let (color, text) = if self.busy() {
             (t.subtle, msg("busy").into())
         } else if let Some(message) = &self.message {
-            (t.text, message.clone())
+            (t.text, message.text())
         } else if let Some(Error::Invalid { line, reason }) = &self.problem {
             status = status.child(button("jump", msg("jump"), false, cx, |v, w, cx| {
                 v.jump_error();
@@ -364,6 +368,17 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        w.use_state(cx, |w, cx| {
+            let mut language = gazchess_i18n::language();
+            w.set_window_title(window_title());
+            cx.observe_global_in::<preferences::Active>(w, move |_, w, _| {
+                let next = gazchess_i18n::language();
+                if next != language {
+                    language = next;
+                    w.set_window_title(window_title());
+                }
+            })
+        });
         let t = preferences::theme(cx);
         let a = &preferences::current(cx).appearance;
         let (family, size, weight) = theme::font(0, 12.);
@@ -403,7 +418,7 @@ impl Render for Editor {
                             .child(
                                 div()
                                     .text_color(rgb(t.subtle))
-                                    .child(format!("/  {}", msg("title"))),
+                                    .child(format!("/  {}", window_title())),
                             ),
                     )
                     .child(
@@ -550,6 +565,20 @@ impl Render for Editor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn window_title_uses_current_editor_translation() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        gazchess_i18n::set_language("en");
+        let english = super::window_title();
+        gazchess_i18n::set_language("ru");
+        assert_eq!(
+            super::window_title(),
+            gazchess_i18n::tr("config_editor.title")
+        );
+        assert_ne!(super::window_title(), english);
+        gazchess_i18n::set_language(original);
+    }
     use super::{Theme, Token, highlights};
     #[test]
     fn clipped_selection_splits_tokens_at_unicode_boundaries() {

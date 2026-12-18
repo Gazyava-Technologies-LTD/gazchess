@@ -3,7 +3,11 @@
 //! events rather than allowing a queue of sounds to build up.
 use crate::{Game, preferences};
 use gpui::{App, Global};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+    mpsc::{Receiver, SyncSender, sync_channel},
+};
 
 const RATE: u32 = 22050;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,34 +37,102 @@ fn moved(g: &Game) -> Cue {
         Cue::Move
     }
 }
-struct Output(SyncSender<(Cue, u8, bool)>);
+struct Event {
+    cue: Cue,
+    gain: u8,
+    minimal: bool,
+    epoch: u64,
+}
+
+struct Output {
+    sender: SyncSender<Event>,
+    gate: Arc<Mute>,
+}
 impl Global for Output {}
+
+#[derive(Default)]
+struct Mute {
+    general: AtomicU64,
+    notice: AtomicU64,
+}
+
+impl Mute {
+    fn epoch(&self, cue: Cue) -> &AtomicU64 {
+        if cue == Cue::Notice {
+            &self.notice
+        } else {
+            &self.general
+        }
+    }
+
+    fn set(&self, all: bool, notices: bool) {
+        update_mute(&self.general, all);
+        update_mute(&self.notice, all || notices);
+    }
+}
+
 pub(crate) fn install(cx: &mut App) {
     let (tx, rx) = sync_channel(2);
+    let gate = Arc::new(Mute::default());
+    let worker_gate = Arc::clone(&gate);
     let _ = std::thread::Builder::new()
         .name("gazchess-audio".into())
-        .spawn(move || {
-            while let Ok((cue, gain, minimal)) = rx.recv() {
-                let samples = pcm(cue, gain, minimal);
-                play(&samples);
-            }
-        });
-    cx.set_global(Output(tx));
+        .spawn(move || run(rx, &worker_gate, play));
+    cx.set_global(Output { sender: tx, gate });
+    sync_mute(cx);
+    cx.observe_global::<preferences::Active>(|cx| sync_mute(cx))
+        .detach();
 }
-pub(crate) fn emit(cue: Cue, cx: &App) {
-    if !cx.has_global::<Output>() {
+
+pub(crate) fn sync_mute(cx: &App) {
+    let Some(output) = cx.try_global::<Output>() else {
         return;
-    }
+    };
     let p = &preferences::current(cx).experience;
-    if p.sound
+    output.gate.set(
+        !p.sound || p.volume.0 == 0 || crate::alerts::presenting(cx),
+        p.do_not_disturb,
+    );
+}
+
+fn update_mute(epoch: &AtomicU64, mute: bool) {
+    let old = epoch.load(Ordering::Relaxed);
+    if old & 1 != u64::from(mute) {
+        epoch.store(old.wrapping_add(1), Ordering::Release);
+    }
+}
+
+fn run(rx: Receiver<Event>, mute: &Mute, mut play: impl FnMut(&[i16])) {
+    while let Ok(event) = rx.recv() {
+        let epoch = mute.epoch(event.cue);
+        if event.epoch & 1 != 0 || epoch.load(Ordering::Acquire) != event.epoch {
+            continue;
+        }
+        let samples = pcm(event.cue, event.gain, event.minimal);
+        if epoch.load(Ordering::Acquire) == event.epoch {
+            play(&samples);
+        }
+    }
+}
+
+pub(crate) fn emit(cue: Cue, cx: &App) {
+    let Some(output) = cx.try_global::<Output>() else {
+        return;
+    };
+    let p = &preferences::current(cx).experience;
+    let epoch = output.gate.epoch(cue).load(Ordering::Acquire);
+    if epoch & 1 == 0
+        && p.sound
         && p.volume.0 > 0
         && !(cue == Cue::Notice && p.do_not_disturb)
         && !crate::alerts::presenting(cx)
     {
-        let _ = cx
-            .global::<Output>()
-            .0
-            .try_send((cue, p.volume.0, p.sound_pack == "minimal"));
+        let _ = output.sender.try_send(Event {
+            cue,
+            gain: p.volume.0,
+            minimal: p.sound_pack == "minimal",
+            epoch,
+        });
     }
 }
 pub(crate) fn movement(g: &Game, cx: &App) {
@@ -195,6 +267,52 @@ fn play(samples: &[i16]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn queued_sound_is_discarded_after_dnd_or_presentation() {
+        let timeout = Duration::from_secs(2);
+        for cue in [Cue::Notice, Cue::Move] {
+            let mute = Mute::default();
+            let (tx, rx) = sync_channel(2);
+            let (started, playing) = sync_channel(1);
+            let (resume, paused) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                let mute = &mute;
+                let worker = scope.spawn(move || {
+                    let mut played = 0;
+                    run(rx, mute, |_| {
+                        played += 1;
+                        if played == 1 {
+                            started.send(()).unwrap();
+                            paused.recv_timeout(timeout).unwrap();
+                        }
+                    });
+                    played
+                });
+                let send = || {
+                    tx.send(Event {
+                        cue,
+                        gain: 100,
+                        minimal: false,
+                        epoch: mute.epoch(cue).load(Ordering::Acquire),
+                    })
+                    .unwrap();
+                };
+                send();
+                playing.recv_timeout(timeout).unwrap();
+                send();
+                mute.set(cue == Cue::Move, cue == Cue::Notice);
+                send();
+                mute.set(false, false);
+                resume.send(()).unwrap();
+                send();
+                drop(tx);
+                assert_eq!(worker.join().unwrap(), 2);
+            });
+        }
+    }
+
     #[test]
     fn sound_packs_are_bounded_and_zero_gain_is_silent() {
         for cue in [

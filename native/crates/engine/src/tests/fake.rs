@@ -8,6 +8,21 @@ use std::{
 fn main() {
     let path = std::env::current_exe().unwrap();
     let mode = path.file_stem().unwrap().to_str().unwrap();
+    #[cfg(windows)]
+    if mode == "early-helper" {
+        if std::env::args_os().nth(1).is_some() {
+            sleep(Duration::from_secs(60));
+            return;
+        }
+        let helper = std::process::Command::new(&path)
+            .arg("helper")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::fs::write("helper-pid", helper.id().to_string()).unwrap();
+    }
     std::fs::write("pid", std::process::id().to_string()).unwrap();
     let mut typed = false;
     let mut multipv = 1;
@@ -16,6 +31,7 @@ fn main() {
     let mut second = false;
     let mut limit = false;
     let mut rating = false;
+    let mut stale = false;
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         match line.as_str() {
             "uci" => {
@@ -33,8 +49,16 @@ fn main() {
                 }
                 println!("uciok");
             }
-            "isready" if mode == "ready-crash" => return,
-            "isready" => println!("readyok"),
+            "isready" if mode == "ready-crash" || (mode == "late-duplicate-restart" && stale) => {
+                return;
+            }
+            "isready" => {
+                if stale {
+                    println!("bestmove e2e4");
+                    stale = false;
+                }
+                println!("readyok");
+            }
             "ucinewgame" => (),
             "setoption name Threads value 4" => typed = true,
             "setoption name Threads value 2" => (),
@@ -45,7 +69,9 @@ fn main() {
             s if s.starts_with("setoption name WeightsFile value ") => {
                 weights = s.ends_with("local weights.pb.gz")
             }
-            s if s.starts_with("position fen ") => second = s.contains(" b KQkq"),
+            s if s.starts_with("position fen ") => {
+                second = s.contains(" b KQkq") || s.ends_with(" 1 2");
+            }
             s if s.starts_with("go ") => {
                 if mode == "rating" && !rating {
                     return;
@@ -54,6 +80,7 @@ fn main() {
                     return;
                 }
                 if mode == "hang" {
+                    std::fs::write("search-started", []).unwrap();
                     sleep(Duration::from_secs(30));
                 }
                 if mode == "illegal" {
@@ -63,6 +90,20 @@ fn main() {
                 if mode == "late" && !second {
                     println!("info depth 10 pv e2e4");
                     sleep(Duration::from_millis(300));
+                }
+                if matches!(mode, "late-duplicate" | "late-duplicate-restart") {
+                    if second {
+                        if stale {
+                            println!("bestmove e2e4");
+                        }
+                        println!("info depth 9 score cp 20 pv d2d4 d7d5");
+                        println!("bestmove d2d4");
+                    } else {
+                        println!("info depth 8 score cp 10 pv e2e4 e7e5");
+                        println!("bestmove e2e4");
+                        stale = true;
+                    }
+                    continue;
                 }
                 if second {
                     println!("bestmove d8h4");
@@ -84,6 +125,9 @@ fn main() {
                 }
                 println!("info score cp 36 depth 8 pv e2e4 c7c5");
                 println!("bestmove e2e4");
+                if mode == "idle-exit" {
+                    return;
+                }
             }
             _ => return, // e.g. writing Hash or WDL without checking support
         }

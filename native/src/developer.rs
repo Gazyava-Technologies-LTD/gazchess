@@ -19,6 +19,7 @@ struct Metrics {
     bounds: bool,
     frames: VecDeque<Instant>,
     console: VecDeque<String>,
+    memory: Option<u64>,
 }
 impl Global for Metrics {}
 impl Metrics {
@@ -101,6 +102,15 @@ fn memory() -> Option<u64> {
     );
     Some(system.process(pid)?.memory())
 }
+
+fn sample_memory(metrics: Option<&mut Metrics>, read: impl FnOnce() -> Option<u64>) -> bool {
+    if let Some(metrics) = metrics {
+        metrics.memory = read();
+        true
+    } else {
+        false
+    }
+}
 fn translations(path: &Path, lang: &str) -> Result<Option<preview::Draft>, ()> {
     use std::{
         fs::File,
@@ -122,29 +132,36 @@ fn translations(path: &Path, lang: &str) -> Result<Option<preview::Draft>, ()> {
 }
 struct Developer {
     focus: FocusHandle,
-    memory: Option<u64>,
+    polling: Option<Task<()>>,
     reload: Option<bool>,
     preview: Option<String>,
     copied: bool,
     busy: bool,
 }
+struct Opening;
+impl Global for Opening {}
 fn msg(key: &str) -> &'static str {
     tr(&format!("experience.{key}"))
 }
+
+fn window_title() -> String {
+    format!("GazChess · {}", msg("dev"))
+}
+
 pub(crate) fn open(w: &Window, cx: &mut App) {
     if let Some(h) = cx.windows().iter().find_map(|h| h.downcast::<Developer>()) {
         let _ = h.update(cx, |_, w, _| w.activate_window());
         return;
     }
-    if cx.has_global::<Metrics>() {
+    if cx.has_global::<Opening>() {
         return;
     }
-    cx.set_global(Metrics::default());
+    cx.set_global(Opening);
     let display = w.display(cx).map(|d| d.id());
     let opts = WindowOptions {
         display_id: display,
         titlebar: Some(TitlebarOptions {
-            title: Some(format!("GazChess · {}", msg("dev")).into()),
+            title: Some(window_title().into()),
             ..Default::default()
         }),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -156,9 +173,21 @@ pub(crate) fn open(w: &Window, cx: &mut App) {
     };
     let task = crate::privacy::open(cx, opts, |w, cx| {
         cx.new(|cx| {
+            cx.set_global(Metrics::default());
             let focus = cx.focus_handle();
             focus.focus(w, cx);
-            cx.on_release(|_, cx| {
+            let mut language = gazchess_i18n::language();
+            cx.observe_global_in::<preferences::Active>(w, move |_, w, cx| {
+                let next = gazchess_i18n::language();
+                if next != language {
+                    language = next;
+                    w.set_window_title(&window_title());
+                    cx.notify();
+                }
+            })
+            .detach();
+            cx.on_release(|view: &mut Developer, cx| {
+                view.polling = None;
                 preview::clear();
                 if cx.has_global::<Metrics>() {
                     cx.remove_global::<Metrics>();
@@ -166,25 +195,28 @@ pub(crate) fn open(w: &Window, cx: &mut App) {
                 cx.refresh_windows();
             })
             .detach();
-            cx.spawn(async move |this, cx| {
+            let polling = cx.spawn_in(w, async move |this, cx| {
                 loop {
-                    let value = cx.background_executor().spawn(async { memory() }).await;
-                    if this
-                        .update(cx, |v: &mut Developer, cx| {
-                            v.memory = value;
+                    let sampled = this.update_in(cx, |_: &mut Developer, _, cx| {
+                        // Keep the process query in the same foreground turn as the window check.
+                        let metrics = cx
+                            .has_global::<Metrics>()
+                            .then(|| cx.global_mut::<Metrics>());
+                        let sampled = sample_memory(metrics, memory);
+                        if sampled {
                             cx.notify();
-                        })
-                        .is_err()
-                    {
+                        }
+                        sampled
+                    });
+                    if !matches!(sampled, Ok(true)) {
                         break;
                     }
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                 }
-            })
-            .detach();
+            });
             Developer {
                 focus,
-                memory: None,
+                polling: Some(polling),
                 reload: None,
                 preview: None,
                 copied: false,
@@ -193,15 +225,13 @@ pub(crate) fn open(w: &Window, cx: &mut App) {
         })
     });
     cx.spawn(async move |cx| {
-        if task.await.is_err() {
-            cx.update(|cx| {
-                if cx.has_global::<Metrics>() {
-                    cx.remove_global::<Metrics>();
-                }
-            });
-        } else {
-            cx.update(|cx| cx.refresh_windows());
-        }
+        let opened = task.await.is_ok();
+        cx.update(|cx| {
+            cx.remove_global::<Opening>();
+            if opened {
+                cx.refresh_windows();
+            }
+        });
     })
     .detach();
 }
@@ -221,7 +251,8 @@ impl Developer {
             .rate()
             .map(|(fps, ms)| format!("{fps:.1} FPS   ·   {}  {ms:.2} ms", msg("frames")))
             .unwrap_or_else(|| "— FPS".into());
-        let memory = self
+        let memory = cx
+            .global::<Metrics>()
             .memory
             .map(|v| format!("{:.1} MiB", v as f64 / 1048576.))
             .unwrap_or_else(|| "—".into());
@@ -462,7 +493,7 @@ pub(crate) async fn smoke(
                 if !m.bounds
                     || (visible && m.frames.is_empty())
                     || v.reload != Some(true)
-                    || v.memory.is_none()
+                    || m.memory.is_none()
                 {
                     return false;
                 }
@@ -481,7 +512,7 @@ pub(crate) async fn smoke(
         if Instant::now() > deadline {
             return Err(view.read_with(cx,|v,cx| {
                 let m=cx.global::<Metrics>();
-                format!("Developer timeout: visible={visible} bounds={} frames={} reload={:?} memory={:?}",m.bounds,m.frames.len(),v.reload,v.memory)
+                format!("Developer timeout: visible={visible} bounds={} frames={} reload={:?} memory={:?}",m.bounds,m.frames.len(),v.reload,m.memory)
             }).map_err(|e|e.to_string())?);
         }
         cx.background_executor()
@@ -492,7 +523,38 @@ pub(crate) async fn smoke(
 
 #[cfg(test)]
 mod tests {
-    use super::{Analysis, Duration, Instant, Metrics};
+    #[test]
+    fn window_title_keeps_brand_and_translates_developer_label() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        gazchess_i18n::set_language("en");
+        let english = super::window_title();
+        gazchess_i18n::set_language("ru");
+        assert_eq!(
+            super::window_title(),
+            format!("GazChess · {}", gazchess_i18n::tr("experience.dev"))
+        );
+        assert_ne!(super::window_title(), english);
+        gazchess_i18n::set_language(original);
+    }
+    use super::{Analysis, Duration, Instant, Metrics, sample_memory};
+
+    #[test]
+    fn memory_sampler_runs_only_while_metrics_are_installed() {
+        let calls = std::cell::Cell::new(0);
+        let read = || {
+            calls.set(calls.get() + 1);
+            Some(42)
+        };
+        assert!(!sample_memory(None, read));
+        assert_eq!(calls.get(), 0);
+        let mut metrics = Metrics::default();
+        assert!(sample_memory(Some(&mut metrics), read));
+        assert_eq!(metrics.memory, Some(42));
+        drop(metrics);
+        assert!(!sample_memory(None, read));
+        assert_eq!(calls.get(), 1);
+    }
     #[test]
     fn console_never_keeps_engine_text() {
         let a = Analysis {

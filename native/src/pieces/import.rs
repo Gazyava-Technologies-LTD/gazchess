@@ -17,7 +17,7 @@ const EDGE: u32 = 160;
 type Result<T> = std::result::Result<T, String>;
 type Files = Vec<(String, Vec<u8>)>;
 
-pub(super) fn is_link(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_link(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -63,29 +63,51 @@ fn add(files: &mut Files, name: &str, reader: impl Read) -> Result<()> {
 }
 
 fn folder(path: &Path) -> Result<Files> {
-    if is_link(&fs::symlink_metadata(path).map_err(read_error)?) {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Linux x86_64 O_NOFOLLOW | O_DIRECTORY | O_NONBLOCK.
+        options.custom_flags(0o400000 | 0o200000 | 0o4000);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open the directory itself and deny its replacement until all reads finish.
+        options.custom_flags(0x0220_0000).share_mode(3);
+    }
+    let directory = options.open(path).map_err(read_error)?;
+    let meta = directory.metadata().map_err(read_error)?;
+    if !meta.is_dir() || is_link(&meta) {
         return Err(tr("pieces.read").into());
     }
+    #[cfg(unix)]
+    let pinned = {
+        use std::os::fd::AsRawFd;
+        std::path::PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+    };
+    #[cfg(unix)]
+    let path = pinned.as_path();
     let mut files = Files::new();
     for entry in fs::read_dir(path).map_err(read_error)? {
         let entry = entry.map_err(read_error)?;
         let name = entry.file_name();
         let name = name.to_str().ok_or_else(|| tr("pieces.files"))?;
-        let meta = fs::symlink_metadata(entry.path()).map_err(read_error)?;
-        if !filename(name) || !meta.is_file() || is_link(&meta) {
+        if !filename(name) {
             return Err(tr("pieces.files").into());
         }
         add(
             &mut files,
             name,
-            fs::File::open(entry.path()).map_err(read_error)?,
+            crate::art::open_regular(&entry.path()).map_err(read_error)?,
         )?;
     }
     Ok(files)
 }
 
 fn archive(path: &Path) -> Result<Files> {
-    let data = bounded(fs::File::open(path).map_err(read_error)?, LIMIT)?;
+    let data = bounded(crate::art::open_regular(path).map_err(read_error)?, LIMIT)?;
     let bad = tr("pieces.archive");
     // The zip reader indexes by file name. Check the directory count before opening
     // to reject duplicate entries, giant directories and ZIP64 archives up front.
@@ -301,6 +323,9 @@ fn bitmap(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub(super) fn load(path: &Path, keep_source: bool) -> Result<Set> {
+    if !crate::art::local_file_path(path) {
+        return Err(tr("pieces.read").into());
+    }
     let meta = fs::symlink_metadata(path).map_err(read_error)?;
     if is_link(&meta) {
         return Err(tr("pieces.read").into());

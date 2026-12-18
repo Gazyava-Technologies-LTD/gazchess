@@ -10,7 +10,7 @@ use gazchess_components::{
     Error, Phase, Progress,
     vision::{self, Action, PACKAGE, Status},
 };
-use gazchess_i18n::tr;
+use gazchess_i18n::{tr, tr_format};
 use gazchess_vision::Runtime;
 use gpui::{prelude::*, *};
 use std::{
@@ -61,6 +61,21 @@ struct Manager {
 }
 
 impl Global for Manager {}
+
+impl Manager {
+    fn mutating(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| {
+            matches!(
+                job.action,
+                Some(Action::Install(_) | Action::Restore | Action::Disable)
+            )
+        })
+    }
+}
+
+pub(crate) fn busy(cx: &App) -> bool {
+    cx.try_global::<Manager>().is_some_and(Manager::mutating)
+}
 
 pub(crate) fn install(cx: &mut App) {
     let root = store(cx).paths().data.join("components");
@@ -232,6 +247,17 @@ fn progress_text(progress: Option<Progress>) -> String {
     }
 }
 
+fn vision_info() -> String {
+    tr_format(
+        "vision_package.info",
+        &[
+            ("model", "Fenshot 0.1.6"),
+            ("runtime", "ONNX Runtime 1.32.0"),
+            ("device", "CPU"),
+        ],
+    )
+}
+
 pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
     let t = theme(cx);
     let small = || div().text_size(px(11.5)).text_color(rgb(t.subtle));
@@ -258,7 +284,7 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
         )
         .child(
             row()
-                .child(small().child("Fenshot 0.1.6 · ONNX Runtime 1.32.0 · CPU"))
+                .child(small().child(vision_info()))
                 .child(div().flex_1())
                 .child(small().child(format!(
                     "{} {} · {} {}",
@@ -270,7 +296,7 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
         );
     if let Some(job) = &m.job {
         let mut line = row().child(progress_text(job.progress));
-        if job.action.is_some() {
+        if busy(cx) || matches!(job.action, Some(Action::Check)) {
             let cancel = job.cancel.clone();
             line = line.child(
                 choice("vision-package-stop", false, cx, move |_, _, _| {
@@ -291,6 +317,11 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
                 }))
                 .child(tr(key)),
         );
+    }
+    if let Some(error) = status.cleanup
+        && m.note != Some(error.key())
+    {
+        panel = panel.child(small().text_color(rgb(t.warning)).child(tr(error.key())));
     }
     let label = match status.runtime {
         Some(Runtime::Bundled) => format!("{} · {}", tr("vision_package.ready"), msg("bundled")),
@@ -387,4 +418,50 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
             .child(msg("source")),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, Job, Manager, vision_info};
+    use std::sync::{Arc, atomic::AtomicBool, mpsc};
+
+    #[test]
+    fn busy_tracks_profile_mutations_until_the_job_finishes() {
+        let mut manager = Manager::default();
+        assert!(!manager.mutating());
+        manager.confirmation = Some(Action::Install(None));
+        assert!(!manager.mutating());
+        for (action, busy) in [
+            (None, false),
+            (Some(Action::Check), false),
+            (Some(Action::Install(None)), true),
+            (Some(Action::Restore), true),
+            (Some(Action::Disable), true),
+        ] {
+            let (_tx, events) = mpsc::channel();
+            manager.job = Some(Job {
+                cancel: Arc::new(AtomicBool::new(false)),
+                events,
+                progress: None,
+                action,
+            });
+            assert_eq!(manager.mutating(), busy);
+            manager.job = None;
+            assert!(!manager.mutating());
+        }
+    }
+
+    #[test]
+    fn vision_info_preserves_runtime_names_and_versions_in_every_locale() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        for locale in gazchess_i18n::LANGUAGES {
+            gazchess_i18n::set_language(locale);
+            let info = vision_info();
+            for value in ["Fenshot 0.1.6", "ONNX Runtime 1.32.0", "CPU"] {
+                assert!(info.contains(value), "{locale}: {info}");
+            }
+        }
+        gazchess_i18n::set_language(original);
+    }
 }

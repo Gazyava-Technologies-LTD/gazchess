@@ -37,22 +37,28 @@ pub fn bundled_path() -> PathBuf {
 
 /// Runs an already approved executable synchronously. Call on a worker thread.
 pub fn probe(path: &Path) -> Result<Capabilities, String> {
-    inspect(path, None)
+    probe_cancellable(path, None, &|| false)
 }
 
 /// Verify an approved local binary using the same launch path as analysis.
 pub fn probe_verified(path: &Path, expected_sha256: &str) -> Result<Capabilities, String> {
-    inspect(path, Some(expected_sha256.to_owned()))
+    probe_cancellable(path, Some(expected_sha256), &|| false)
 }
 
-fn inspect(path: &Path, expected_sha256: Option<String>) -> Result<Capabilities, String> {
+/// Probes an approved executable on a worker thread, optionally verifying its SHA-256.
+/// Cancellation during the handshake terminates the process group before returning.
+pub fn probe_cancellable(
+    path: &Path,
+    expected_sha256: Option<&str>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Capabilities, String> {
     let config = Config {
         path: Some(path.to_owned()),
-        expected_sha256,
+        expected_sha256: expected_sha256.map(str::to_owned),
         ..Default::default()
     };
-    let engine = Session::open(&config, &|| false)?;
-    engine.ready("", &|| false)?;
+    let engine = Session::open(&config, cancel)?;
+    engine.ready("", cancel)?;
     Ok(engine.caps.clone())
 }
 
@@ -116,6 +122,10 @@ impl Drop for Session {
 }
 
 impl Session {
+    pub fn exited(&self) -> bool {
+        platform::exited(&self.child)
+    }
+
     fn open(config: &Config, cancel: &dyn Fn() -> bool) -> Result<Self, String> {
         let path = config
             .path
@@ -326,6 +336,10 @@ impl Session {
 
     pub fn new_game(&self, cancel: &dyn Fn() -> bool) -> Result<(), String> {
         self.ready("ucinewgame\n", cancel)
+    }
+
+    pub fn resynchronize(&self, cancel: &dyn Fn() -> bool) -> Result<(), String> {
+        self.ready("", cancel)
     }
 
     pub fn resources(&self) -> (Option<u64>, Option<u64>) {

@@ -177,6 +177,7 @@ pub(super) fn extract(
 pub struct Status {
     pub runtime: Option<Runtime>,
     pub restart: bool,
+    pub cleanup: Option<Error>,
     pub bytes: u64,
     pub bundled_ok: bool,
 }
@@ -189,7 +190,7 @@ impl Status {
 
 const DISABLED: &[u8] = b"disabled";
 
-fn selected(dir: &Path) -> Result<Runtime, Error> {
+fn selected(dir: &Path, pkg: &Package) -> Result<Runtime, Error> {
     let pointer = dir.join("active");
     if store::exists(&pointer)? {
         let meta = store::plain(&pointer)?;
@@ -202,8 +203,8 @@ fn selected(dir: &Path) -> Result<Runtime, Error> {
     }
     match store::active(dir)? {
         None => Ok(Runtime::Bundled),
-        Some((version, path)) if version == PACKAGE.version => {
-            Ok(Runtime::Profile(store::verify(&PACKAGE, &path)?.path))
+        Some((version, path)) if version == pkg.version => {
+            Ok(Runtime::Profile(store::verify(pkg, &path)?.path))
         }
         _ => Err(Error::Integrity),
     }
@@ -212,6 +213,10 @@ fn selected(dir: &Path) -> Result<Runtime, Error> {
 /// Read the profile selector, clean up previously mapped files if possible
 /// and validate the model and library without initializing the inference API.
 pub fn inspect(root: &Path) -> Result<Status, Error> {
+    inspect_package(root, &PACKAGE)
+}
+
+fn inspect_package(root: &Path, pkg: &Package) -> Result<Status, Error> {
     let bundled_ok = gazchess_vision::verify_runtime(&Runtime::Bundled);
     let mut bytes = VISION_MODEL.len() as u64;
     if let Ok(dll) = gazchess_vision::bundled_runtime() {
@@ -223,13 +228,13 @@ pub fn inspect(root: &Path) -> Result<Status, Error> {
         }
     }
     let mut runtime = Some(Runtime::Bundled);
-    let mut restart = false;
+    let mut cleanup = None;
     if store::exists(root)? {
         store::directory(root)?;
-        let dir = root.join(PACKAGE.id);
+        let dir = root.join(pkg.id);
         if store::exists(&dir)? {
-            let store = store::Store::lock(root, &PACKAGE)?;
-            runtime = selected(&dir).ok();
+            let store = store::Store::lock(root, pkg)?;
+            runtime = selected(&dir, pkg).ok();
             if let Some(selection) = &runtime {
                 let keep = match selection {
                     Runtime::Profile(path) => path.parent(),
@@ -237,9 +242,17 @@ pub fn inspect(root: &Path) -> Result<Status, Error> {
                 };
                 // Windows may keep the active DLL mapped until process exit.
                 // Retry deleting the retired profile release at next startup.
-                restart = store.prune(&PACKAGE, keep).is_err();
+                cleanup = store.prune(pkg, keep).err();
             }
-            bytes += store::usage(&dir)?;
+            match store::usage(&dir) {
+                Ok(used) => bytes += used,
+                Err(error) => {
+                    cleanup = cleanup.or(Some(error));
+                    if matches!(runtime, Some(Runtime::Profile(_))) {
+                        bytes += pkg.installed_bytes();
+                    }
+                }
+            }
         }
     }
     if runtime == Some(Runtime::Bundled) && !bundled_ok {
@@ -247,10 +260,10 @@ pub fn inspect(root: &Path) -> Result<Status, Error> {
     }
     let chosen = runtime.clone().unwrap_or(Runtime::Disabled);
     let changed = !gazchess_vision::select_runtime(chosen.clone());
-    restart |= changed && chosen != Runtime::Disabled;
     Ok(Status {
         runtime,
-        restart,
+        restart: changed && chosen != Runtime::Disabled,
+        cleanup,
         bytes,
         bundled_ok,
     })
@@ -365,7 +378,7 @@ pub fn perform(
         }
         Action::Check => {
             worker.emit(Phase::Probe, 0, 1)?;
-            match selected(&store.dir)? {
+            match selected(&store.dir, &PACKAGE)? {
                 Runtime::Bundled => isolated(None, cancel)?,
                 Runtime::Profile(path) => isolated(Some(&path), cancel)?,
                 Runtime::Disabled => return Err(Error::Incompatible),
@@ -380,6 +393,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stale_directory_does_not_hide_a_verified_runtime_or_block_repair() {
+        const FILE: FileSpec = FileSpec {
+            name: "test-runtime",
+            bytes: 5,
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        };
+        let pkg = Package {
+            entry: FILE.name,
+            files: &[FILE],
+            ..PACKAGE.clone()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let publish = || {
+            let store = store::Store::lock(root.path(), &pkg).unwrap();
+            let staged = tempfile::Builder::new()
+                .prefix("r-")
+                .rand_bytes(16)
+                .tempdir_in(&store.dir)
+                .unwrap();
+            let file = staged.path().join(FILE.name);
+            fs::write(&file, b"hello").unwrap();
+            store::verify(&pkg, staged.path()).unwrap();
+            store.publish(&pkg, staged).unwrap();
+            file
+        };
+        let first = publish();
+        let stale = root.path().join(pkg.id).join("r-0000000000000000");
+        fs::create_dir(&stale).unwrap();
+        fs::write(stale.join("stray"), b"keep").unwrap();
+        let assert_available = |path: PathBuf| {
+            let status = inspect_package(root.path(), &pkg).unwrap();
+            assert!(status.available());
+            assert!(!status.restart);
+            assert_eq!(status.cleanup, Some(Error::Io));
+            assert_eq!(status.runtime, Some(Runtime::Profile(path)));
+        };
+        assert_available(first.clone());
+        assert_available(first.clone());
+        let repaired = publish();
+        assert_available(repaired.clone());
+        assert_available(repaired);
+        assert!(!first.exists());
+        assert_eq!(fs::read(stale.join("stray")).unwrap(), b"keep");
+    }
+
+    #[test]
     fn damage_and_cancellation_leave_profile_selection_unchanged() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("components");
@@ -388,7 +447,7 @@ mod tests {
         fs::write(&archive, b"not a runtime").unwrap();
         perform(&root, &Action::Disable, &cancel, |_| {}).unwrap();
         let dir = root.join(PACKAGE.id);
-        assert_eq!(selected(&dir).unwrap(), Runtime::Disabled);
+        assert_eq!(selected(&dir, &PACKAGE).unwrap(), Runtime::Disabled);
         assert_eq!(
             perform(
                 &root,
@@ -398,15 +457,15 @@ mod tests {
             ),
             Err(Error::Integrity)
         );
-        assert_eq!(selected(&dir).unwrap(), Runtime::Disabled);
+        assert_eq!(selected(&dir, &PACKAGE).unwrap(), Runtime::Disabled);
         cancel.store(true, Ordering::Release);
         assert_eq!(
             perform(&root, &Action::Install(None), &cancel, |_| {}),
             Err(Error::Cancelled)
         );
-        assert_eq!(selected(&dir).unwrap(), Runtime::Disabled);
+        assert_eq!(selected(&dir, &PACKAGE).unwrap(), Runtime::Disabled);
         fs::write(dir.join("active"), "1.0.0\n../../outside").unwrap();
-        assert_eq!(selected(&dir), Err(Error::Integrity));
+        assert_eq!(selected(&dir, &PACKAGE), Err(Error::Integrity));
         assert_eq!(check(Some(&archive)), Err(Error::Integrity));
         assert_eq!(fs::read(&archive).unwrap(), b"not a runtime");
     }

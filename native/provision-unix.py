@@ -6,6 +6,7 @@ import platform
 import shutil
 import subprocess
 import tarfile
+import tempfile
 from pathlib import Path, PurePosixPath
 
 
@@ -57,19 +58,30 @@ def install_stockfish() -> None:
     path = archive("official-stockfish/Stockfish/releases/download/sf_19",
                    f"{STOCKFISH_BINARY}.tar.gz", STOCKFISH_SHA)
     dest = ROOT / "crates" / "engine" / "runtime"
-    # Keep the distribution's matching sources, scripts, GPL and documentation.
-    with tarfile.open(path, "r:gz") as bundle:
-        for member in bundle:
-            if member.isdir():
-                continue
-            rel = PurePosixPath(member.name).relative_to("stockfish")
-            if ".." in rel.parts:
-                raise ValueError(f"Invalid Stockfish path: {member.name}")
-            out = dest / ("stockfish" if str(rel) == STOCKFISH_BINARY else rel)
-            copy_member(bundle, member, out)
-    for required in ("stockfish", "Copying.txt", "AUTHORS", "src/Makefile", "scripts/net.sh"):
-        if not (dest / required).is_file():
-            raise FileNotFoundError(dest / required)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+        staged = Path(folder) / "runtime"
+        previous = Path(folder) / "previous"
+        with tarfile.open(path, "r:gz") as bundle:
+            for member in bundle:
+                if member.isdir():
+                    continue
+                rel = PurePosixPath(member.name).relative_to("stockfish")
+                if ".." in rel.parts:
+                    raise ValueError(f"Invalid Stockfish path: {member.name}")
+                out = staged / ("stockfish" if str(rel) == STOCKFISH_BINARY else rel)
+                copy_member(bundle, member, out)
+        for required in ("stockfish", "Copying.txt", "AUTHORS", "src/Makefile", "scripts/net.sh"):
+            if not (staged / required).is_file():
+                raise FileNotFoundError(staged / required)
+        if dest.exists():
+            dest.rename(previous)
+        try:
+            staged.rename(dest)
+        except OSError:
+            if previous.exists():
+                previous.rename(dest)
+            raise
 
 
 def install_onnx() -> None:

@@ -11,6 +11,7 @@ mod transfer;
 pub mod vision;
 pub use catalog::{catalog, package};
 pub use store::{check_updates, inventory, remove};
+pub use transfer::{open_bounded_zip, visit_release_tar};
 
 /// Default neural network supplied inside the engine package.
 #[derive(Clone, Copy, Debug)]
@@ -158,43 +159,54 @@ pub fn install(
     mut progress: impl FnMut(Progress),
 ) -> Result<Installed, Error> {
     let pkg = package(id).ok_or(Error::Unknown)?;
-    let mut worker = Worker {
-        cancel,
-        progress: &mut progress,
-    };
-    stage(root, pkg, source, &mut worker, |path| probe(pkg, path))
+    install_package(root, pkg, source, cancel, &mut progress)
 }
 
-fn probe(pkg: &Package, path: &Path) -> Result<(), Error> {
+fn install_package(
+    root: &Path,
+    pkg: &Package,
+    source: Source<'_>,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Installed, Error> {
+    let mut worker = Worker { cancel, progress };
+    stage(root, pkg, source, &mut worker, |path| {
+        probe(pkg, path, cancel)
+    })
+}
+
+fn probe(pkg: &Package, path: &Path, cancel: &AtomicBool) -> Result<(), Error> {
     let exe = pkg
         .payload()
         .find(|f| f.name == pkg.entry)
         .ok_or(Error::Integrity)?;
-    if pkg.id.starts_with("lc0-") {
+    let cancelled = || cancel.load(Ordering::Acquire);
+    let result = if pkg.id.starts_with("lc0-") {
         let config = gazchess_engine::Config {
             path: Some(path.into()),
             expected_sha256: Some(exe.sha256.into()),
             weights: Some(path.with_file_name(pkg.weights.ok_or(Error::Integrity)?.name)),
             ..Default::default()
         };
-        let player =
-            gazchess_engine::Player::start(&config, &|| false).map_err(|_| Error::Probe)?;
-        let result = player
-            .best(
-                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-                500,
-                &|| false,
-            )
-            .map_err(|_| Error::Probe)?;
-        return if result.best.is_empty() {
-            Err(Error::Probe)
-        } else {
-            Ok(())
-        };
+        gazchess_engine::Player::start(&config, &cancelled)
+            .and_then(|player| {
+                player.best(
+                    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    500,
+                    &cancelled,
+                )
+            })
+            .map(|result| !result.best.is_empty())
+    } else {
+        gazchess_engine::probe_cancellable(path, Some(exe.sha256), &cancelled).map(|_| true)
+    };
+    if cancelled() {
+        return Err(Error::Cancelled);
     }
-    gazchess_engine::probe_verified(path, exe.sha256)
-        .map(|_| ())
-        .map_err(|_| Error::Probe)
+    match result {
+        Ok(true) => Ok(()),
+        _ => Err(Error::Probe),
+    }
 }
 
 fn stage(
