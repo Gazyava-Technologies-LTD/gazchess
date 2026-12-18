@@ -224,6 +224,7 @@ fn number(task: EngineTask, kind: OptionKey, cx: &mut Context<Settings>) -> Opti
     };
     Some(
         row()
+            .flex_wrap()
             .child(title)
             .child(small(theme(cx)).child(format!("{min}–{max}")))
             .child(space())
@@ -336,6 +337,7 @@ impl Settings {
         };
         d.child(
             row()
+                .flex_wrap()
                 .child(control("abort", "cancel", cx, |s, _| {
                     s.confirmation_action = None
                 }))
@@ -448,7 +450,7 @@ impl Settings {
         {
             d = d.child(
                 row()
-                    .child(small(t).flex_1().truncate().child(title))
+                    .child(small(t).flex_1().min_w_0().truncate().child(title))
                     .child(control(format!("stop-{i}"), "cancel", cx, move |_, cx| {
                         power::cancel(cx, Some(i))
                     })),
@@ -516,6 +518,7 @@ impl Settings {
         let suggested = h.machine.suggestion(latest);
         d = d.child(
             row()
+                .flex_wrap()
                 .child(msg("profile"))
                 .child(space())
                 .child(small(t).child(format!("{} · {}", msg("recommended"), msg(suggested)))),
@@ -570,6 +573,7 @@ impl Settings {
         if plan.ready {
             d = d.child(
                 row()
+                    .flex_wrap()
                     .child(control("probe", "info", cx, |s, cx| {
                         let id = current(cx).engines.choice(s.task).engine.clone();
                         cx.global_mut::<power::Hub>().caps.remove(&id);
@@ -594,7 +598,13 @@ impl Settings {
                     };
                     d = d.child(
                         row()
-                            .child(small(t).flex_1().truncate().child(opt.name.clone()))
+                            .child(
+                                small(t)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(opt.name.clone()),
+                            )
                             .child(small(t).font_family(MONO).child(span)),
                     );
                 }
@@ -608,6 +618,7 @@ impl Settings {
                 .child(small(t).child(e.path.clone()))
                 .child(
                     row()
+                        .flex_wrap()
                         .child(job_button("forget", Action::Forget(e.clone()), cx))
                         .when(!trusted, |d| {
                             d.child(job_button("probe", Action::Add(e.path.into()), cx))
@@ -629,6 +640,7 @@ impl Settings {
             .flex_shrink_0()
             .child(
                 row()
+                    .flex_wrap()
                     .child(format!("{} · {}", msg("used"), bytes(used)))
                     .child(space())
                     .child(format!("{} · {}", msg("free"), bytes(available))),

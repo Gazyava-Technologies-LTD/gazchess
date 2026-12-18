@@ -419,14 +419,23 @@ fn results(rows: &[&Record], t: Theme, highlight: Option<usize>, cx: &Context<Se
         .when(comparable(rows), |d| {
             d.child(
                 row()
+                    .flex_wrap()
                     .rounded(px(4.))
                     .bg(rgb(t.panel))
                     .pr(px(6.))
-                    .child(chart(rows, t, highlight))
+                    .child(
+                        div()
+                            .id("series-chart")
+                            .w(px(328.))
+                            .max_w(relative(1.))
+                            .overflow_x_scroll()
+                            .child(chart(rows, t, highlight)),
+                    )
                     .child(
                         div()
                             .id("series-legend")
                             .flex_1()
+                            .flex_basis(px(130.))
                             .min_w_0()
                             .max_h(px(240.))
                             .overflow_y_scroll()
@@ -525,6 +534,7 @@ impl Settings {
             .flex_shrink_0()
             .child(
                 row()
+                    .flex_wrap()
                     .child(format!("{} · {count}", text("archive")))
                     .child(space())
                     .child(
@@ -590,6 +600,7 @@ impl Settings {
         panel.when(pages > 1, |d| {
             d.child(
                 row()
+                    .flex_wrap()
                     .justify_center()
                     .when(page > 0, |r| {
                         r.child(
@@ -724,6 +735,7 @@ impl Settings {
                 .child(tasks)
                 .child(
                     row()
+                        .flex_wrap()
                         .child(text("choose"))
                         .child(space())
                         .child(small(t).child(format!("{} · {preset}", msg("profile")))),

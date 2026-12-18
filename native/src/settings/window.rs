@@ -114,14 +114,17 @@ impl Settings {
                     .flex_wrap()
                     .child(text("snap_distance"))
                     .child(space())
-                    .child(step(-1, cx))
                     .child(
-                        div()
-                            .min_w(px(48.))
-                            .text_center()
-                            .child(format!("{distance} {}", text("unit"))),
+                        row()
+                            .child(step(-1, cx))
+                            .child(
+                                div()
+                                    .min_w(px(48.))
+                                    .text_center()
+                                    .child(format!("{distance} {}", text("unit"))),
+                            )
+                            .child(step(1, cx)),
                     )
-                    .child(step(1, cx))
                     .child(
                         choice("snap-reset", false, cx, |_, _, cx| {
                             edit(cx, |p| {
