@@ -49,7 +49,6 @@ impl Global for State {}
 enum Action {
     Start,
     Pick,
-    ChooseSource,
     Stop,
     Present,
     Accept(u64),
@@ -93,10 +92,7 @@ impl State {
         self.preview = None;
         self.diagnostics = None;
         self.status.clear();
-        if matches!(
-            self.request,
-            Some(Action::Start | Action::Pick | Action::ChooseSource)
-        ) {
+        if matches!(self.request, Some(Action::Start | Action::Pick)) {
             self.request = None;
         }
     }
@@ -140,7 +136,7 @@ impl State {
 }
 enum Output {
     Profiles(Vec<Profile>, Option<String>),
-    Sources(Vec<Source>),
+    Sources(Result<Vec<Source>, String>),
     Preview(Arc<RenderImage>),
     Image(Box<Draft>, Box<Diagnostics>),
     Model(Box<Training>),
@@ -350,7 +346,7 @@ pub(super) fn source_by_id(sources: &[Source], id: &str, window: bool) -> Option
 
 pub fn refresh_sources(cx: &mut App) {
     cx.global_mut::<State>().update_display = true;
-    job(cx, || platform::sources().map(Output::Sources));
+    job(cx, || Ok(Output::Sources(platform::sources())));
 }
 pub(crate) fn profile(cx: &App) -> Result<Option<Calibration>, String> {
     let id = &current(cx).capture.calibration;
@@ -382,8 +378,7 @@ pub fn start(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>
         settings::open_at(w, cx, section, gazchess_settings::Task::Session, false)
     };
     if state(cx).draft.is_some() {
-        cx.global_mut::<State>().status = "vision.review".into();
-        open("capture", cx);
+        start_lost(widget, cx, "vision.review".into());
         return;
     }
     if widget.phase != Phase::Manual {
@@ -402,22 +397,38 @@ pub fn start(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>
         open("capture", cx);
         return;
     }
+    start_screen_capture(widget, w, cx, pick, &p);
+}
+
+fn start_lost(widget: &mut Workbench, cx: &mut Context<Workbench>, reason: String) {
+    cx.global_mut::<State>().status = reason.clone();
+    if widget.phase != Phase::Lost || widget.message != reason {
+        widget.lost(reason);
+    }
+    cx.notify();
+    cx.refresh_windows();
+}
+
+fn start_screen_capture(
+    widget: &mut Workbench,
+    w: &mut Window,
+    cx: &mut Context<Workbench>,
+    pick: bool,
+    p: &CaptureSettings,
+) {
     if busy(cx) {
-        cx.global_mut::<State>().status = "vision_package.busy".into();
-        open("capture", cx);
+        start_lost(widget, cx, "vision_package.busy".into());
         return;
     }
     cx.global_mut::<State>().widget = Some(Monitor::for_window(w, cx));
     let Some(m) = selected(cx) else {
         refresh_sources(cx);
-        cx.global_mut::<State>().status = "vision.choose".into();
-        open("capture", cx);
+        start_lost(widget, cx, "vision.choose".into());
         return;
     };
     let m = m.for_widget(w);
     if m.is_window() && pick {
-        cx.global_mut::<State>().status = "vision.area_only".into();
-        open("capture", cx);
+        start_lost(widget, cx, "vision.area_only".into());
         return;
     }
     let mode = if pick {
@@ -433,22 +444,21 @@ pub fn start(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>
         Mode::Auto
     };
     if let Err(e) = profile(cx) {
-        cx.global_mut::<State>().status = e;
-        open("capture", cx);
+        start_lost(widget, cx, e);
         return;
     }
     widget.paused = false;
     widget.begin(m, mode, cx);
 }
 pub fn lost(cx: &mut App, failed: bool, reason: &str) {
+    if failed && reason == "sources.display_changed" {
+        refresh_sources(cx);
+    }
     let s = cx.global_mut::<State>();
     s.live = !failed;
     s.diagnostics = None;
     s.pending_reading = None;
     s.status = reason.to_string();
-    if failed && reason == "sources.display_changed" && s.request.is_none() {
-        s.request = Some(Action::ChooseSource);
-    }
     if failed {
         vision_package::refresh(cx);
     }
@@ -587,7 +597,12 @@ fn complete(cx: &mut App) {
                 edit(cx, |p| p.capture.calibration = id);
             }
         }
-        Ok(Output::Sources(items)) => s.sources = items,
+        Ok(Output::Sources(Ok(items))) => s.sources = items,
+        Ok(Output::Sources(Err(e))) => {
+            if s.job_epoch == s.epoch && s.status.is_empty() {
+                s.status = e;
+            }
+        }
         Ok(Output::Preview(image)) => s.preview = Some(image),
         Ok(Output::Image(draft, info)) if s.draft.is_none() => {
             if info.reading.backend == "FEN" {
@@ -662,11 +677,6 @@ pub fn poll(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>)
     };
     match action {
         Action::Start | Action::Pick => start(widget, w, cx, matches!(action, Action::Pick)),
-        Action::ChooseSource => {
-            refresh_sources(cx);
-            cx.global_mut::<State>().status = "vision.choose".into();
-            settings::open_at(w, cx, "capture", widget.purpose(), false);
-        }
         Action::Stop => {
             widget.stop_capture(cx);
             reset(cx);
@@ -737,6 +747,128 @@ pub fn poll(widget: &mut Workbench, w: &mut Window, cx: &mut Context<Workbench>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_change_requests_refresh_without_a_settings_action() {
+        crate::tests::run_headless_test(|cx| {
+            let store = gazchess_settings::Store::isolated();
+            let themes = crate::theme_store::ThemeStore::new(store.config_dir().join("themes"));
+            crate::preferences::install(store, themes, cx);
+            vision_package::install(cx);
+            cx.set_global(State {
+                live: true,
+                ..State::default()
+            });
+
+            lost(cx, true, "sources.display_changed");
+
+            let s = state(cx);
+            assert!(s.request.is_none());
+            assert!(s.update_display);
+            assert!(s.job.is_some());
+            assert!(!s.live);
+            assert_eq!(s.status, "sources.display_changed");
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn screen_capture_failures_stay_in_the_workbench() {
+        use crate::{Layout, preferences::Active};
+        use gpui::AppContext;
+        use std::{cell::Cell, rc::Rc};
+
+        let ran = Rc::new(Cell::new(false));
+        let checked = ran.clone();
+        crate::tests::run_headless_test(move |cx| {
+            let store = gazchess_settings::Store::isolated();
+            let themes = crate::theme_store::ThemeStore::new(store.config_dir().join("themes"));
+            crate::preferences::install(store, themes, cx);
+            vision_package::install(cx);
+            cx.set_global(crate::power::Hub::default());
+            cx.set_global(State::default());
+            cx.on_app_quit(|cx| {
+                assert!(
+                    cx.windows()
+                        .iter()
+                        .all(|h| h.downcast::<settings::Settings>().is_none())
+                );
+                async {}
+            })
+            .detach();
+            cx.open_window(gpui::WindowOptions::default(), move |w, cx| {
+                cx.new(|cx| {
+                    let mut widget =
+                        Workbench::new(Layout::Trainer, crate::preferences::theme(cx), w, cx);
+                    let region = Region {
+                        x: 0,
+                        y: 0,
+                        side: 640,
+                    };
+                    let reading = Reading {
+                        pieces: widget.game.pieces(),
+                        flipped: false,
+                        uncertain: true,
+                        marked: vec![],
+                        confidence: None,
+                        backend: "Fenshot",
+                    };
+                    cx.global_mut::<State>()
+                        .pin_draft(Draft::new(reading, false, true, None, 70));
+                    widget.phase = Phase::Live;
+                    widget.area = Some(region);
+                    for _ in 0..2 {
+                        start(&mut widget, w, cx, false);
+                        assert_lost(&widget, cx, "vision.review");
+                        assert_eq!(widget.area, Some(region));
+                        assert!(state(cx).draft.is_some());
+                    }
+                    cx.global_mut::<State>().draft = None;
+                    widget.stop();
+
+                    // Enter the screen path after the package gate without relying on ONNX.
+                    cx.global_mut::<Active>().0.capture.calibration = "missing-profile".into();
+                    let p = current(cx).capture.clone();
+                    start_screen_capture(&mut widget, w, cx, false, &p);
+                    assert_lost(&widget, cx, "vision.recheck");
+
+                    widget.stop();
+                    let capture = &mut cx.global_mut::<Active>().0.capture;
+                    capture.calibration.clear();
+                    capture.display = "disconnected-display".into();
+                    sync_source(cx);
+                    let p = current(cx).capture.clone();
+                    start_screen_capture(&mut widget, w, cx, false, &p);
+                    assert_lost(&widget, cx, "vision.choose");
+                    assert!(state(cx).update_display);
+                    assert!(state(cx).job.is_some());
+
+                    // Follow the same failure transition as the Workbench capture tick.
+                    let reason = "sources.display_changed";
+                    cx.global_mut::<State>().widget = None;
+                    lost(cx, true, reason);
+                    widget.lost(reason.into());
+                    assert!(state(cx).request.is_none());
+                    poll(&mut widget, w, cx);
+                    assert_lost(&widget, cx, reason);
+                    assert!(state(cx).request.is_none());
+                    assert!(state(cx).widget.is_some());
+                    assert!(!state(cx).update_display);
+                    checked.set(true);
+                    widget
+                })
+            })
+            .detach();
+        });
+        assert!(ran.get(), "the headless Workbench scenario did not run");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn assert_lost(widget: &Workbench, cx: &App, reason: &str) {
+        assert!(widget.phase == Phase::Lost, "{reason}");
+        assert_eq!(widget.message, reason);
+        assert_eq!(state(cx).status, reason);
+    }
 
     #[test]
     fn source_switch_invalidates_snapshot_even_after_switching_back() {
