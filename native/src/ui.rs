@@ -73,6 +73,24 @@ pub(crate) fn crown(n: f32, scale: f32) -> impl IntoElement {
     .size(px(n))
 }
 
+/// A single-tone version of the tilted GazChess crown for small title bars.
+/// Use vector geometry so the tips stay crisp at fractional UI scales.
+pub(crate) fn title_crown(accent: u32) -> impl IntoElement {
+    let source = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 24 24">
+        <g fill="#{accent:06x}" transform="rotate(10 12 12)">
+        <path d="M2.5 8 8 11 12 5 16 11 21.5 8 19 17Q12 16 5 17ZM5.3 18.5Q12 17.5 18.7 18.5L19 21Q12 20 5 21Z"/>
+        <circle cx="2.5" cy="6.6" r="1.7"/><circle cx="12" cy="3.6" r="1.9"/><circle cx="21.5" cy="6.6" r="1.7"/>
+        </g></svg>"##
+    );
+    img(Arc::new(Image::from_bytes(
+        ImageFormat::Svg,
+        source.into_bytes(),
+    )))
+    .size(px(14.))
+    .flex_shrink_0()
+}
+
 pub(crate) struct Hint(pub(crate) SharedString);
 impl Render for Hint {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -135,6 +153,16 @@ fn percentages(wdl: [u16; 3]) -> [u16; 3] {
 
 impl Workbench {
     fn button(&self, cmd: Cmd, tip: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.styled_button(cmd, tip, None, cx)
+    }
+
+    fn styled_button(
+        &self,
+        cmd: Cmd,
+        tip: &'static str,
+        colors: Option<(u32, u32)>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t = self.theme;
         if let Some(reason) = self.unavailable(cmd) {
             return row(28.)
@@ -157,8 +185,16 @@ impl Workbench {
             .cursor_pointer()
             .focusable()
             .tab_stop(true)
-            .hover(move |s| s.bg(rgb(t.color(Role::Hover))).text_color(rgb(t.text)))
-            .active(move |s| s.bg(rgb(t.color(Role::Pressed))))
+            .hover(move |s| match colors {
+                Some((hover, _)) => s.bg(rgb(hover)),
+                None if cmd == Cmd::Close => s.bg(rgb(0x813437)),
+                None => s.bg(rgb(t.color(Role::Hover))).text_color(rgb(t.text)),
+            })
+            .active(move |s| {
+                s.bg(rgb(
+                    colors.map_or(t.color(Role::Pressed), |(_, pressed)| pressed)
+                ))
+            })
             .focus_visible(move |s| s.border_2().border_color(rgb(t.color(Role::Focus))))
             .tooltip(move |_, cx| cx.new(|_| Hint(tip.clone())).into())
             .on_click(cx.listener(move |s, _, w, cx| s.command(cmd, w, cx)))
@@ -208,7 +244,7 @@ impl Workbench {
                     .when(cfg!(target_os = "linux"), |d| {
                         d.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                     })
-                    .child(crown(19., window.scale_factor()))
+                    .child(title_crown(t.accent))
                     .child(mono("GazChess", 12.).when(narrow, |d| {
                         d.text_size(theme::font(1, 12.).1.min(px(12.)))
                             .flex_shrink_0()
@@ -282,10 +318,7 @@ impl Workbench {
                     ))
             })
             .child(self.tool(Cmd::Minimize, "M3 8H13", tr("widget.minimize"), cx))
-            .child(
-                self.tool(Cmd::Close, "M3 3L13 13M13 3L3 13", tr("widget.close"), cx)
-                    .hover(|s| s.bg(rgb(0x813437))),
-            )
+            .child(self.tool(Cmd::Close, "M3 3L13 13M13 3L3 13", tr("widget.close"), cx))
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -927,13 +960,14 @@ impl Workbench {
                 0x1e2838, 0x344761, 0xc7d5e9, 0x23344d, 0x3d567a, 0x26354b, 0x192231,
             )
         };
-        self.button(
+        self.styled_button(
             cmd,
             if stop {
                 tr("capture.stop_tip")
             } else {
                 tr("capture.start_tip")
             },
+            Some((hover, press)),
             cx,
         )
         .h(px(32.))
@@ -946,8 +980,6 @@ impl Workbench {
         .border_1()
         .border_color(rgb(line))
         .text_color(rgb(fg))
-        .hover(move |s| s.bg(rgb(hover)))
-        .active(move |s| s.bg(rgb(press)))
         .child(
             label(title)
                 .text_size(px(if stacked { 12. } else { 14. }))

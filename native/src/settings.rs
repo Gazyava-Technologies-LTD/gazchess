@@ -4,7 +4,7 @@ use crate::{
     about::About,
     preferences::{self, ACTIONS, current, edit, operation, store, theme},
     theme::{MONO, Theme, scaled as px},
-    ui::crown,
+    ui::title_crown,
 };
 use gazchess_i18n::{analysis_time, tr, tr_en};
 use gazchess_settings::{Preferences, Store};
@@ -954,7 +954,7 @@ impl Render for Settings {
                             .when(cfg!(target_os = "linux"), |r| {
                                 r.on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move())
                             })
-                            .child(crown(19., w.scale_factor()))
+                            .child(title_crown(t.accent))
                             .child(div().font_family(MONO).child("GazChess"))
                             .child(small(t).child(format!("/  {}", label("title")))),
                     )
