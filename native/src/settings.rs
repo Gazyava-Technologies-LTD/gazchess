@@ -74,7 +74,7 @@ fn includes(query: &str, section: &str) -> bool {
         ],
         "appearance" => &["theme", "graphite", "carbon"],
         "engine" => &["time"],
-        "widget" => &["top", "remember"],
+        "widget" => &["top", "remember", "exclude_from_capture"],
         "keybinds" => ACTIONS,
         _ => &[],
     };
@@ -146,7 +146,7 @@ fn open_impl(w: &Window, cx: &mut App, at: Option<(&'static str, EngineTask, boo
         ..Default::default()
     };
     cx.set_global(Opening(true));
-    let opened = cx.open_window(opts, move |w, cx| {
+    let opened = crate::privacy::open(cx, opts, move |w, cx| {
         cx.new(|cx| {
             let mut s = Settings::new(w, cx);
             if let Some(location) = at {
@@ -173,6 +173,8 @@ pub(crate) enum Control {
     Theme(&'static str),
     Time(u32),
     Top(bool),
+    #[cfg(windows)]
+    Exclude(bool),
     Remember(bool),
     Reset,
     Apply,
@@ -211,6 +213,7 @@ fn reset(p: &mut Preferences, section: &str) {
         "capture" => p.capture = d.capture,
         "widget" => {
             p.always_on_top = d.always_on_top;
+            p.exclude_from_capture = false;
             p.experience.close_to_tray = false;
             p.experience.minimize_to_tray = false;
             p.remember_position = d.remember_position;
@@ -376,6 +379,8 @@ impl Settings {
             Theme(name) => edit(cx, |p| p.theme = name.into()),
             Time(ms) => edit(cx, |p| p.analysis_ms = ms),
             Top(v) => edit(cx, |p| p.always_on_top = v),
+            #[cfg(windows)]
+            Exclude(v) => edit(cx, |p| p.exclude_from_capture = v),
             Remember(v) => edit(cx, |p| p.remember_position = v),
             Reset => self.pending = Some(Pending::Reset(self.section)),
             Record(action) => {
@@ -641,6 +646,11 @@ fn differences(a: &Preferences, b: &Preferences) -> Vec<String> {
         &analysis_time(a.analysis_ms),
         &analysis_time(b.analysis_ms),
     );
+    field(
+        "exclude_from_capture",
+        toggle(a.exclude_from_capture),
+        toggle(b.exclude_from_capture),
+    );
     field("top", toggle(a.always_on_top), toggle(b.always_on_top));
     field(
         "remember",
@@ -778,6 +788,28 @@ impl Settings {
                                 .child(button(change, value, cx).child(toggle(value)))
                                 .child(reset_button(default, cx)),
                         );
+                    }
+                }
+                if show("exclude_from_capture") {
+                    #[cfg(windows)]
+                    {
+                        let enabled = p.exclude_from_capture;
+                        d = d
+                            .child(
+                                row()
+                                    .child(label("exclude_from_capture"))
+                                    .child(space())
+                                    .child(
+                                        button(Control::Exclude(!enabled), enabled, cx)
+                                            .child(toggle(enabled)),
+                                    )
+                                    .child(reset_button(Control::Exclude(false), cx)),
+                            )
+                            .child(small(t).child(label("capture_limits")));
+                    }
+                    #[cfg(target_os = "linux")]
+                    {
+                        d = d.child(small(t).child(label("capture_linux")));
                     }
                 }
                 d = d.child(self.window_settings(cx)).child(desktop::tray(cx));
@@ -1166,12 +1198,14 @@ mod tests {
         let mut p = Preferences {
             theme: "carbon".into(),
             always_on_top: false,
+            exclude_from_capture: true,
             ..Default::default()
         };
         p.bindings.insert("settings".into(), "Ctrl+P".into());
-        assert_eq!(differences(&d, &p).len(), 3);
+        assert_eq!(differences(&d, &p).len(), 4);
         reset(&mut p, "widget");
         assert!(p.always_on_top);
+        assert!(!p.exclude_from_capture);
         assert_eq!(p.theme, "carbon");
         assert_eq!(differences(&d, &p).len(), 2);
     }

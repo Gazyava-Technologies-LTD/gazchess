@@ -141,7 +141,7 @@ pub(crate) fn open(window: &Window, cx: &mut App) {
         ..Default::default()
     };
     cx.global_mut::<State>().opening = true;
-    let opened = cx.open_window(opts, |w, cx| cx.new(|cx| Editor::new(w, cx)));
+    let opened = crate::privacy::open(cx, opts, |w, cx| cx.new(|cx| Editor::new(w, cx)));
     cx.spawn(async move |cx| {
         if let Err(e) = opened.await {
             eprintln!("{}: {e}", tr("settings.failure"));

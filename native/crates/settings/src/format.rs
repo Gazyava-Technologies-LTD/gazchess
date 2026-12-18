@@ -118,6 +118,7 @@ macro_rules! settings_fields {
             $prefs,
             remember_position,
             always_on_top,
+            exclude_from_capture,
             remember_sizes,
             snap_edges,
             snap_distance

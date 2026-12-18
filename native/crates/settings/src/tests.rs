@@ -57,6 +57,8 @@ fn close_drains_edits_and_geometry_separately() {
     prefs.theme = "carbon".into();
     prefs.analysis_ms = 2500;
     prefs.always_on_top = false;
+    assert!(!prefs.exclude_from_capture);
+    prefs.exclude_from_capture = true;
     prefs
         .bindings
         .insert("settings".into(), "Ctrl+Alt+F9".into());

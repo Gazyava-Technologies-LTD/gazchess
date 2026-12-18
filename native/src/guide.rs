@@ -125,7 +125,7 @@ pub(crate) fn poll(w: &Window, cx: &mut App) {
         ..Default::default()
     };
     cx.global_mut::<State>().opening = true;
-    let task = cx.open_window(opts, move |w, cx| {
+    let task = crate::privacy::open(cx, opts, move |w, cx| {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(w, cx);

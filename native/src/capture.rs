@@ -112,6 +112,7 @@ fn watch(
         };
         last_frame = Instant::now();
         if matches!(mode, Mode::Preview) {
+            monitor.mask_widget(&mut data);
             let _ = tx.send(Event::Preview(monitor, data));
             break;
         }

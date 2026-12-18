@@ -691,6 +691,17 @@ fn mask(pixels: &mut [u8], w: usize, h: usize, region: RECT) {
     }
 }
 
+/// Only change the affinity of a top-level window owned by this process.
+pub(crate) fn capture_affinity(window: &Window, enabled: bool) -> windows::core::Result<()> {
+    let affinity = if enabled {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
+    // SAFETY: GPUI keeps the HWND alive for the duration of this UI callback.
+    unsafe { SetWindowDisplayAffinity(handle(window), affinity) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{RECT, mask, overlap, resize_hit};
