@@ -178,12 +178,10 @@ struct Document {
     flipped: bool,
     paused: bool,
     tentative: bool,
-    time: u32,
-    manual: EngineChoice,
-    session: EngineChoice,
+    analysis: TabAnalysis,
 }
 impl Document {
-    fn new(p: &Preferences) -> Self {
+    fn new(analysis: TabAnalysis) -> Self {
         Self {
             game: Game::default(),
             timeline: Timeline::default(),
@@ -191,23 +189,96 @@ impl Document {
             flipped: false,
             paused: false,
             tentative: false,
-            time: p.analysis_ms,
-            manual: p.engines.manual.clone(),
-            session: p.engines.session.clone(),
+            analysis,
         }
     }
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TabAnalysis {
+    pub time: u32,
+    pub manual: EngineChoice,
+    pub session: EngineChoice,
+}
+
+impl From<&Preferences> for TabAnalysis {
+    fn from(prefs: &Preferences) -> Self {
+        Self {
+            time: prefs.analysis_ms,
+            manual: prefs.engines.manual.clone(),
+            session: prefs.engines.session.clone(),
+        }
+    }
+}
+
 pub(crate) struct Tabs {
     // One slot per tab. The selected slot's data lives on Workbench.
     docs: Vec<Option<Document>>,
     pub active: usize,
+    analysis: Option<(TabAnalysis, TabAnalysis)>,
 }
 impl Default for Tabs {
     fn default() -> Self {
         Self {
             docs: vec![None],
             active: 0,
+            analysis: None,
         }
+    }
+}
+
+impl Tabs {
+    pub(crate) fn active_analysis(&self, prefs: &Preferences) -> TabAnalysis {
+        let mut current = TabAnalysis::from(prefs);
+        if let Some((active, defaults)) = &self.analysis {
+            // Explicit preferences changes apply to the active tab only.
+            if current.time == defaults.time {
+                current.time = active.time;
+            }
+            if current.manual == defaults.manual {
+                current.manual.clone_from(&active.manual);
+            }
+            if current.session == defaults.session {
+                current.session.clone_from(&active.session);
+            }
+        }
+        current
+    }
+
+    fn activate(
+        &mut self,
+        cmd: Command,
+        prefs: &Preferences,
+        take: impl FnOnce(TabAnalysis) -> Document,
+    ) -> Option<Document> {
+        let n = self.docs.len();
+        let old = self.active;
+        let defaults = TabAnalysis::from(prefs);
+        let target = match cmd {
+            Command::NewTab => {
+                self.docs.push(Some(Document::new(defaults.clone())));
+                n
+            }
+            Command::CloseTab if n > 1 => old.min(n - 2),
+            Command::NextTab => (old + 1) % n,
+            Command::PreviousTab => (old + n - 1) % n,
+            Command::Tab(i) if i < n => i,
+            _ => return None,
+        };
+        if cmd == Command::CloseTab {
+            self.docs.remove(old);
+        } else {
+            if old == target {
+                return None;
+            }
+            self.docs[old] = Some(take(self.active_analysis(prefs)));
+        }
+        let doc = self.docs[target]
+            .take()
+            .expect("inactive tab has a document");
+        self.active = target;
+        self.analysis = Some((doc.analysis.clone(), defaults));
+        Some(doc)
     }
 }
 
@@ -250,42 +321,20 @@ impl Workbench {
         if self.phase != Phase::Manual {
             return;
         }
-        let n = self.tab_count();
-        let old = self.tabs.active;
-        let prefs = preferences::current(cx).clone();
-        let target = match cmd {
-            Command::NewTab => {
-                self.tabs.docs.push(Some(Document::new(&prefs)));
-                n
-            }
-            Command::CloseTab if n > 1 => old.min(n - 2),
-            Command::NextTab => (old + 1) % n,
-            Command::PreviousTab => (old + n - 1) % n,
-            Command::Tab(i) if i < n => i,
-            _ => return,
-        };
-        if cmd == Command::CloseTab {
-            self.tabs.docs.remove(old);
-        } else {
-            if old == target {
-                return;
-            }
-            self.tabs.docs[old] = Some(Document {
+        let Some(doc) = self
+            .tabs
+            .activate(cmd, preferences::current(cx), |analysis| Document {
                 game: std::mem::take(&mut self.game),
                 timeline: std::mem::take(&mut self.timeline),
                 marks: std::mem::take(&mut self.marks),
                 flipped: self.flipped,
                 paused: self.paused,
                 tentative: self.tentative,
-                time: prefs.analysis_ms,
-                manual: prefs.engines.manual.clone(),
-                session: prefs.engines.session.clone(),
-            });
-        }
-        let doc = self.tabs.docs[target]
-            .take()
-            .expect("inactive tab has a document");
-        self.tabs.active = target;
+                analysis,
+            })
+        else {
+            return;
+        };
         self.game = doc.game;
         self.timeline = doc.timeline;
         self.marks = doc.marks;
@@ -296,31 +345,6 @@ impl Workbench {
         self.editor = None;
         self.message.clear();
         self.engine_menu = None;
-        if doc.time != prefs.analysis_ms
-            || doc.manual != prefs.engines.manual
-            || doc.session != prefs.engines.session
-        {
-            preferences::edit(cx, |p| {
-                p.analysis_ms = doc.time;
-                for (dest, src) in [
-                    (&mut p.engines.manual, doc.manual),
-                    (&mut p.engines.session, doc.session),
-                ] {
-                    if src.engine == "stockfish"
-                        || p.engines.external.iter().any(|e| e.id == src.engine)
-                        || gazchess_components::catalog()
-                            .iter()
-                            .any(|e| e.id == src.engine)
-                    {
-                        *dest = src;
-                    } else {
-                        *dest = EngineChoice::default();
-                    }
-                }
-            });
-            self.prefs = preferences::current(cx).clone();
-            self.sync_engine(cx);
-        }
         // Request IDs belong to the window and are never restored from a
         // tab. Even an already queued bestmove from the previous tab is stale.
         self.refresh();
@@ -351,6 +375,50 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_tabs_keeps_per_tab_analysis_and_global_preferences() {
+        let mut store = gazchess_settings::Store::isolated();
+        let config = store.config_dir().join("settings.toml");
+        let first = store.prefs().clone();
+        let mut tabs = Tabs::default();
+        tabs.activate(Command::NewTab, &first, Document::new)
+            .unwrap();
+        assert_eq!(tabs.active_analysis(&first), TabAnalysis::from(&first));
+
+        let mut second = first.clone();
+        second.analysis_ms = 2500;
+        second.engines.manual.engine = "lc0".into();
+        second.engines.manual.profile = "eco".into();
+        second.engines.session.engine = "berserk".into();
+        second.engines.session.profile = "deep".into();
+        store.change(second.clone());
+        let gazchess_settings::editor::Response::Opened(doc) = store
+            .open_document(gazchess_settings::editor::File::Settings)
+            .recv_timeout(std::time::Duration::from_secs(8))
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected an open settings document");
+        };
+        store.poll();
+        assert_eq!(store.error(), None);
+        let bytes = std::fs::read(&config).unwrap();
+        assert_eq!(doc.file().validate(doc.source()).unwrap(), second);
+
+        for (command, expected) in [(Command::PreviousTab, &first), (Command::NextTab, &second)] {
+            let defaults = store.prefs().clone();
+            tabs.activate(command, &defaults, Document::new).unwrap();
+            assert_eq!(defaults, second, "tab switch changed global defaults");
+            assert_eq!(
+                tabs.active_analysis(store.prefs()),
+                TabAnalysis::from(expected)
+            );
+            assert_eq!(store.prefs(), &second);
+            assert_eq!(std::fs::read(&config).unwrap(), bytes);
+        }
+    }
+
     #[test]
     fn history_undo_redo_and_branch_keep_only_associated_scores() {
         let mut game = Game::default();
