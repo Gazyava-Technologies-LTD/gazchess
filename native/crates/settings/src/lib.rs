@@ -288,14 +288,14 @@ fn run(mut disk: Disk, rx: Receiver<Request>, tx: Sender<Event>) {
     let mut edit = 0;
     // Revision counts external snapshots only. Sequential saves from this UI share a base.
     let mut revision = 0;
-    let mut unsaved = false;
+    let mut unsaved = None;
     let mut pending = None;
     loop {
         let request = rx.recv_timeout(next.saturating_duration_since(Instant::now()));
         let force = matches!(request, Ok(Request::Reload(_)));
         match request {
             Ok(Request::Editor(command)) => {
-                command.run(&mut disk, &tx, edit, &mut revision, unsaved)
+                command.run(&mut disk, &tx, edit, &mut revision, &mut unsaved)
             }
             Ok(Request::Save(id, base, prefs)) => {
                 edit = id;
@@ -304,9 +304,12 @@ fn run(mut disk: Disk, rx: Receiver<Request>, tx: Sender<Event>) {
                 } else {
                     disk.save(&prefs, false)
                 };
-                unsaved = result.is_err();
-                let result = result.and_then(|_| disk.checkpoint(&prefs));
-                let _ = tx.send(Event::Saved(id, result));
+                let checkpoint = result
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .and_then(|_| disk.checkpoint(&prefs));
+                unsaved = result.is_err().then_some(prefs);
+                let _ = tx.send(Event::Saved(id, checkpoint));
             }
             Ok(Request::Reload(id)) => edit = id,
             Ok(Request::Import(id, path, prefs)) => {
@@ -330,7 +333,7 @@ fn run(mut disk: Disk, rx: Receiver<Request>, tx: Sender<Event>) {
                 let _ = tx.send(Event::Position(disk.set_geometry(snapshot)));
             }
             // After a conflict keep the local changes available for export until explicit reload.
-            if !unsaved || force {
+            if unsaved.is_none() || force {
                 let files = disk.read();
                 if force || disk.changed(&files) {
                     // Some editors truncate or unlink a file before replacing its contents.
@@ -343,7 +346,7 @@ fn run(mut disk: Disk, rx: Receiver<Request>, tx: Sender<Event>) {
                     revision += 1;
                     let result = disk.load(files);
                     let checkpoint = if let Ok(prefs) = &result {
-                        unsaved = false;
+                        unsaved = None;
                         disk.checkpoint(prefs)
                     } else {
                         Ok(())

@@ -396,10 +396,18 @@ impl Editor {
                 self.load(doc, cx);
             }
             Ok(Response::Saved(doc)) => {
+                self.message = Some(match doc.ui_draft() {
+                    Some(path) => format!(
+                        "{} · {} · {}",
+                        msg("saved"),
+                        msg("exported"),
+                        path.display()
+                    ),
+                    None => msg("saved").into(),
+                });
                 self.document = Some(doc);
                 self.conflict = false;
                 self.problem = None;
-                self.message = Some(msg("saved").into());
                 preferences::poll(cx);
                 self.revision = store(cx).editor_revision();
                 clear_preview(cx);

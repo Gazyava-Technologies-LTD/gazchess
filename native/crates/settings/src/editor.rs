@@ -1,8 +1,8 @@
-//! Source editing shares the same FIFO worker, validator and atomic write
+//! Source editing shares the same FIFO worker, validator and checked write
 //! mechanism as the ordinary controls. No path supplied by a draft is executed.
 use crate::{
     Event, Preferences, Store,
-    disk::{self, Disk},
+    disk::{self, Disk, WriteError},
     format::{self, Kind, Source},
 };
 use std::{
@@ -68,6 +68,7 @@ pub struct Document {
     file: File,
     path: PathBuf,
     raw: Option<Arc<str>>,
+    ui_draft: Option<PathBuf>,
 }
 impl Document {
     pub fn file(&self) -> File {
@@ -81,6 +82,9 @@ impl Document {
     }
     pub fn same(&self, other: &Self) -> bool {
         self.path == other.path && self.raw == other.raw
+    }
+    pub fn ui_draft(&self) -> Option<&Path> {
+        self.ui_draft.as_deref()
     }
 }
 
@@ -136,27 +140,25 @@ impl Request {
         events: &Sender<Event>,
         edit: u64,
         revision: &mut u64,
-        unsaved: bool,
+        unsaved: &mut Option<Preferences>,
     ) {
         match self {
             Self::Open(file, reply) => {
                 let path = disk.paths.config.join(file.name());
-                let response = disk::read(&path).map_err(Error::Io).map(|text| {
+                let response = disk.read_document(&path).map_err(Error::Io).map(|text| {
                     Response::Opened(Document {
                         file,
                         path,
                         raw: text.map(Arc::from),
+                        ui_draft: None,
                     })
                 });
                 let _ = reply.send(response);
             }
             Self::Save(doc, text, reply) => {
-                let response = if unsaved {
-                    Err(Error::Conflict)
-                } else {
-                    save(disk, doc, text)
-                };
+                let response = save(disk, doc, text, unsaved.as_ref());
                 if response.is_ok() {
+                    *unsaved = None;
                     *revision += 1;
                     // Rebuild both halves together, even after a comment-only
                     // edit. A broken companion file can be repaired separately.
@@ -176,11 +178,17 @@ impl Request {
     }
 }
 
-fn save(disk: &Disk, mut doc: Document, text: String) -> Result<Response, Error> {
+fn save(
+    disk: &Disk,
+    mut doc: Document,
+    text: String,
+    unsaved: Option<&Preferences>,
+) -> Result<Response, Error> {
     doc.file.validate(&text)?;
     if doc.path != disk.paths.config.join(doc.file.name()) {
         return Err(Error::Conflict);
     }
+    let _lock = disk.lock().map_err(Error::Io)?;
     let verify = || {
         if disk::read(&doc.path).map_err(Error::Io)?.as_deref() != doc.raw.as_deref() {
             return Err(Error::Conflict);
@@ -188,22 +196,39 @@ fn save(disk: &Disk, mut doc: Document, text: String) -> Result<Response, Error>
         Ok(())
     };
     verify()?;
+    let broken = doc
+        .raw
+        .as_deref()
+        .is_some_and(|old| doc.file.validate(old).is_err());
+    if unsaved.is_some() && !broken {
+        return Err(Error::Conflict);
+    }
     let staged = disk::stage(&doc.path, &text).map_err(Error::Io)?;
     // Explicit repair is permitted. Preserve a damaged or legacy original
     // for recovery, including files with an unknown newer schema.
     if let Some(old) = doc.raw.as_deref()
-        && (Source::parse(&doc.path, old).is_ok_and(|s| s.legacy())
-            || doc.file.validate(old).is_err())
+        && (Source::parse(&doc.path, old).is_ok_and(|s| s.legacy()) || broken)
     {
         disk::backup(&doc.path, old).map_err(Error::Io)?;
     }
+    doc.ui_draft = unsaved
+        .map(|prefs| {
+            disk::backup(
+                &disk.paths.config.join("settings-ui-draft.toml"),
+                &format::exchange(prefs),
+            )
+        })
+        .transpose()
+        .map_err(Error::Io)?;
     verify()?;
-    if doc.raw.is_some() {
-        staged.persist(&doc.path)
-    } else {
-        staged.persist_noclobber(&doc.path)
-    }
-    .map_err(|e| Error::Io(format!("{}: {e}", doc.path.display())))?;
+    #[cfg(test)]
+    disk::before_write(&doc.path, false);
+    disk::write_checked(&doc.path, doc.raw.as_deref(), Some(staged)).map_err(
+        |error| match error {
+            WriteError::Conflict(_) => Error::Conflict,
+            WriteError::Io(reason) => Error::Io(reason),
+        },
+    )?;
     doc.raw = Some(text.into());
     Ok(Response::Saved(doc))
 }
@@ -341,5 +366,61 @@ mod tests {
             File::Settings.validate("schema_version=999"),
             Err(Error::Invalid { line: 1, .. })
         ));
+    }
+
+    #[test]
+    fn editor_detects_external_edit_at_replacement_and_keeps_the_draft() {
+        let store = Store::isolated();
+        let doc = open(&store, File::Settings);
+        let draft = "[general]\nlanguage = 'lv'\n";
+        let external = b"[general]\nlanguage = 'uk'\n";
+        disk::BEFORE_WRITE.with_borrow_mut(|hook| {
+            *hook = Some(Box::new(move |path, rollback| {
+                assert!(!rollback);
+                fs::write(path, external).unwrap();
+            }));
+        });
+        let result = save(
+            &Disk::new(store.paths().clone()),
+            doc.clone(),
+            draft.into(),
+            None,
+        );
+        disk::BEFORE_WRITE.with_borrow_mut(|hook| *hook = None);
+        assert!(matches!(result, Err(Error::Conflict)));
+        assert_eq!(fs::read(doc.path()).unwrap(), external);
+        let path = doc.path().with_file_name("editor-draft.toml");
+        wait(store.export_document(path.clone(), draft.into())).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), draft);
+    }
+
+    #[test]
+    fn broken_settings_can_be_repaired_after_a_ui_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(File::Settings.name());
+        fs::write(&path, "[broken").unwrap();
+        let paths = crate::Paths::unified(dir.path().into(), true);
+        let mut store = Store::start(Ok(paths), None);
+        let doc = open(&store, File::Settings);
+        store.change(Preferences {
+            language: "uk".into(),
+            bindings: [("undo".into(), "F5".into())].into_iter().collect(),
+            ..Default::default()
+        });
+        let expected = store.prefs().clone();
+        let repaired = "[general]\nlanguage = 'lv'\n";
+        let Response::Saved(saved) = wait(store.save_document(&doc, repaired.into())).unwrap()
+        else {
+            panic!()
+        };
+        assert!(store.poll());
+        assert_eq!(store.prefs().language, "lv");
+        assert_eq!(fs::read_to_string(&path).unwrap(), repaired);
+        assert_eq!(
+            fs::read_to_string(path.with_extension("toml.bak")).unwrap(),
+            "[broken"
+        );
+        let draft = Disk::import(saved.ui_draft().unwrap(), &Preferences::default()).unwrap();
+        assert_eq!(draft, expected);
     }
 }

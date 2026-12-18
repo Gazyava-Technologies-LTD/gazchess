@@ -1,4 +1,4 @@
-use gazchess_palette::{Color, Palette, Role, builtin};
+use gazchess_palette::{Palette, Role, builtin};
 use gazchess_settings::{Appearance, FontStyle};
 use gpui::{FontWeight, Pixels, SharedString, Window, WindowBackgroundAppearance, px};
 use std::cell::{Cell, RefCell};
@@ -139,7 +139,7 @@ impl Theme {
     }
     pub fn from_palette(palette: Palette, carbon: bool) -> Self {
         use Role::*;
-        let palette = palette.opaque(Color::rgb(0x282c33));
+        let palette = palette.opaque(Palette::DEFAULT_BACKDROP);
         let color = |k| palette[k].rgb24();
         Self {
             carbon,

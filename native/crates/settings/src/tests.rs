@@ -406,6 +406,60 @@ fn conflict_preserves_both_versions_until_reload() {
 }
 
 #[test]
+fn rollback_detects_late_external_edit_and_preserves_ui_draft() {
+    use crate::disk::BEFORE_WRITE;
+
+    for existing in [true, false] {
+        let store = Store::isolated();
+        let settings = store.config_dir().join("settings.toml");
+        if !existing {
+            fs::remove_file(&settings).unwrap();
+        }
+        let mut disk = Disk::new(store.paths().clone());
+        let mut draft = disk.load(disk.read()).unwrap();
+        draft.language = "lv".into();
+        draft.bindings.insert("undo".into(), "F5".into());
+        let external = "[general]\nlanguage = 'uk'\n";
+        BEFORE_WRITE.with_borrow_mut(|hook| {
+            *hook = Some(Box::new(move |path, rollback| {
+                if rollback {
+                    assert!(path.ends_with("settings.toml"));
+                    fs::write(path, external).unwrap();
+                } else if path.ends_with("keybinds.toml") {
+                    fs::remove_file(path).unwrap();
+                    fs::create_dir(path).unwrap();
+                }
+            }));
+        });
+        let error = disk.save(&draft, false).unwrap_err();
+        BEFORE_WRITE.with_borrow_mut(|hook| *hook = None);
+        assert!(error.contains("settings.toml: external edit"), "{error}");
+        assert_eq!(fs::read_to_string(settings).unwrap(), external);
+        let path = store.config_dir().join("ui-draft.toml");
+        disk.export(path.clone(), &draft).unwrap();
+        assert_eq!(Disk::import(&path, &Preferences::default()).unwrap(), draft);
+    }
+}
+
+#[test]
+fn profile_lock_excludes_other_handles_and_releases_on_drop() {
+    let store = Store::isolated();
+    let disk = Disk::new(store.paths().clone());
+    let other = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(store.config_dir().join(".gazchess-settings.lock"))
+        .unwrap();
+    let lock = disk.lock().unwrap();
+    assert!(matches!(
+        other.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(lock);
+    other.try_lock().unwrap();
+}
+
+#[test]
 fn delayed_ui_cannot_overwrite_an_external_snapshot_seen_by_the_worker() {
     let mut store = Store::isolated();
     let path = store.config_dir().join("settings.toml");
