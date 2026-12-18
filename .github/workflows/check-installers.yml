@@ -1,0 +1,144 @@
+name: Check published Standard installers
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Desktop]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    if: >-
+      github.repository == 'Gazyava-Technologies-LTD/gazchess' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      windows: ${{ steps.release.outputs.windows }}
+      linux: ${{ steps.release.outputs.linux }}
+    steps:
+      - name: Pin both installers to the same public Stable release
+        id: release
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          import hashlib, json, os, re, subprocess, urllib.request
+
+          repo = "Gazyava-Technologies-LTD/gazchess"
+          release = json.loads(subprocess.check_output([
+              "gh", "api", f"repos/{repo}/releases/latest", "-H", "Cache-Control: no-cache"
+          ]))
+          tag = release["tag_name"]
+          if release["draft"] or release["prerelease"] or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+              raise ValueError("Expected a published Stable release")
+          if os.environ.get("RELEASE_TAG") and os.environ["RELEASE_TAG"] != tag:
+              raise ValueError("The completed release is not Latest")
+          base = f"https://github.com/{repo}/releases/download/{tag}/"
+
+          def asset(name):
+              item, = (a for a in release["assets"] if a["name"] == name)
+              if (item["state"] != "uploaded" or item["browser_download_url"] != base + name
+                      or not re.fullmatch(r"sha256:[a-f0-9]{64}", item["digest"] or "")):
+                  raise ValueError(f"Invalid asset {name}")
+              return item["digest"][7:]
+
+          manifest = "SHA256SUMS.txt"
+          digest = asset(manifest)
+          with urllib.request.urlopen(base + manifest, timeout=30) as response:
+              data = response.read(65537)
+          if len(data) > 65536 or hashlib.sha256(data).hexdigest() != digest:
+              raise ValueError("Invalid checksum manifest")
+          lines = data.decode("ascii").splitlines()
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"version={tag[1:]}", file=out)
+              for system, ext in [("windows", "msi"), ("linux", "deb")]:
+                  name = f"GazChess-{tag}-standard-{system}-x86_64.{ext}"
+                  checksum = asset(name)
+                  if [line for line in lines if line.endswith(" " + name)] != [f"{checksum}  {name}"]:
+                      raise ValueError(f"Missing, duplicate or incorrect checksum for {name}")
+                  print(f"{system}={checksum}  {name}", file=out)
+
+  install:
+    needs: latest
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            system: windows
+          - runner: ubuntu-24.04
+            system: linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.latest.outputs.version }}
+    steps:
+      - name: Download the public installer and verify its digest
+        shell: bash
+        env:
+          CHECKSUM: ${{ needs.latest.outputs[matrix.system] }}
+        run: |
+          set -euo pipefail
+          name="${CHECKSUM#*  }"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$name" \
+            "https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v$VERSION/$name"
+          printf '%s\n' "$CHECKSUM" | sha256sum --check -
+          echo "INSTALLER=$name" >> "$GITHUB_ENV"
+
+      - name: Install MSI, check the Start menu and runtime, remove and verify profile
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path -LiteralPath $env:INSTALLER).Path
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\GazChess\GazChess.exe'
+          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'GazChess.lnk'
+          $config = 'settings.toml', 'keybinds.toml' | ForEach-Object { Join-Path $env:LOCALAPPDATA "GazChess\$_" }
+          function Invoke-CheckedProgram($file, $arguments) {
+            $process = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$file failed with exit code $($process.ExitCode)" }
+          }
+          Invoke-CheckedProgram msiexec.exe "/i `"$msi`" /qn /norestart"
+          try {
+            if (!(Test-Path -LiteralPath $link -PathType Leaf)) { throw "Missing Start menu shortcut" }
+            $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+            if ($shortcut.TargetPath -ne $exe) { throw "Incorrect shortcut target" }
+            Invoke-CheckedProgram $exe "--check-edition $env:VERSION Stable standard"
+            Invoke-CheckedProgram $exe '--check-runtime'
+            $before = (Get-FileHash -LiteralPath $config).Hash -join ','
+          } finally {
+            Invoke-CheckedProgram msiexec.exe "/x `"$msi`" /qn /norestart"
+          }
+          if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $link)) { throw "Incomplete removal" }
+          if (((Get-FileHash -LiteralPath $config).Hash -join ',') -ne $before) { throw "Profile changed" }
+
+      - name: Install DEB, check the desktop entry and runtime, remove and verify profile
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(dpkg-deb -f "$INSTALLER" Package)" == gazchess ]]
+          [[ "$(dpkg-deb -f "$INSTALLER" Version)" == "$VERSION" ]]
+          [[ "$(dpkg-deb -f "$INSTALLER" Architecture)" == amd64 ]]
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils "./$INSTALLER"
+          desktop=/usr/share/applications/gazchess.desktop
+          icon=/usr/share/icons/hicolor/256x256/apps/gazchess.png
+          desktop-file-validate "$desktop"
+          grep -Fxq 'Exec=/usr/bin/gazchess' "$desktop"
+          grep -Fxq 'Icon=gazchess' "$desktop"
+          [[ -s "$icon" && "$(readlink -f /usr/bin/gazchess)" == /usr/lib/gazchess/gazchess ]]
+          export XDG_CONFIG_HOME="$HOME/.config"
+          /usr/bin/gazchess --check-edition "$VERSION" Stable standard
+          /usr/bin/gazchess --check-runtime
+          sha256sum "$XDG_CONFIG_HOME/gazchess/"{settings,keybinds}.toml > profile.sha256
+          sudo apt-get remove -y gazchess
+          [[ ! -L /usr/bin/gazchess && ! -e /usr/lib/gazchess/gazchess && ! -e "$desktop" && ! -e "$icon" ]]
+          sha256sum --check profile.sha256
