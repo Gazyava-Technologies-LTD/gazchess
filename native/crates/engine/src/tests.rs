@@ -345,6 +345,146 @@ fn replacing_a_search_rejects_delayed_output_even_with_reused_id() {
     assert!(engine.poll().is_none());
 }
 
+#[test]
+fn superseding_an_unread_bestmove_drains_duplicate_before_the_next_go() {
+    check_replacement("late-duplicate", false);
+}
+
+#[test]
+fn superseding_an_unread_bestmove_restarts_if_the_ready_barrier_fails() {
+    check_replacement("late-duplicate-restart", true);
+}
+
+fn check_replacement(mode: &str, restarted: bool) {
+    let (dir, path) = fake(mode);
+    let engine = Engine::configured(Config {
+        path: Some(path),
+        ..Config::default()
+    });
+    engine.search(5, START.into(), 75);
+    let start = Instant::now();
+    loop {
+        let state = engine.mailbox.state.lock().unwrap();
+        if let Some(result) = &state.latest
+            && result.done
+        {
+            assert_eq!(result.error, None);
+            assert_eq!(result.best, "e2e4");
+            break;
+        }
+        drop(state);
+        assert!(start.elapsed() < Duration::from_secs(15));
+        thread::sleep(Duration::from_millis(5));
+    }
+    let pid = fs::read_to_string(dir.path().join("pid")).unwrap();
+    engine.search(5, START.replace("0 1", "1 2"), 75);
+    let done = poll_until(&engine, |a| a.done);
+    assert_eq!(done.error, None);
+    assert_eq!(done.best, "d2d4");
+    assert_eq!(done.lines[0].moves, ["d2d4", "d7d5"]);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("pid")).unwrap() != pid,
+        restarted
+    );
+    engine.stop();
+    wait_for_exit(dir.path());
+}
+
+#[test]
+fn idle_engine_exit_is_reaped_and_the_next_search_restarts() {
+    let (dir, path) = fake("idle-exit");
+    let engine = Engine::configured(Config {
+        path: Some(path),
+        ..Config::default()
+    });
+    engine.search(1, START.into(), 75);
+    assert_eq!(poll_until(&engine, |a| a.done).best, "e2e4");
+    let first = fs::read_to_string(dir.path().join("pid")).unwrap();
+    wait_for_exit(dir.path());
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        };
+        let start = Instant::now();
+        loop {
+            // SAFETY: query only the test process and release each test-owned handle.
+            unsafe {
+                let process =
+                    OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, first.parse().unwrap());
+                if process.is_null() {
+                    break;
+                }
+                CloseHandle(process);
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "process handle retained"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    engine.search(2, START.into(), 75);
+    let done = poll_until(&engine, |a| a.done);
+    assert_eq!(done.error, None);
+    assert_eq!(done.best, "e2e4");
+    assert_ne!(fs::read_to_string(dir.path().join("pid")).unwrap(), first);
+    wait_for_exit(dir.path());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_job_contains_helper_launched_before_uci_handshake() {
+    use std::{
+        os::windows::{io::AsRawHandle, process::ChildExt},
+        process::Stdio,
+    };
+    use windows_sys::Win32::System::Threading::{ResumeThread, SuspendThread};
+
+    let (dir, path) = fake("early-helper");
+    let mut command = Command::new(path);
+    crate::platform::prepare(&mut command);
+    let mut child = command
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // SAFETY: this is a borrowed handle to the test process's primary thread.
+    let previous = unsafe {
+        let thread = child.main_thread_handle().as_raw_handle();
+        let previous = SuspendThread(thread);
+        assert_ne!(previous, u32::MAX);
+        assert_ne!(ResumeThread(thread), u32::MAX);
+        previous
+    };
+    let group = crate::platform::Group::attach(&child).unwrap();
+    let helper_file = dir.path().join("helper-pid");
+    let start = Instant::now();
+    let helper = loop {
+        if let Ok(pid) = fs::read_to_string(&helper_file)
+            && let Ok(pid) = pid.parse::<u32>()
+        {
+            break pid;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert!(alive(child.id()));
+    assert!(alive(helper));
+    assert!(group.contains(child.id()).unwrap());
+    assert!(group.contains(helper).unwrap());
+    drop(group);
+    let start = Instant::now();
+    while alive(child.id()) || alive(helper) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+    child.wait().unwrap();
+    assert_eq!(previous, 1, "the engine ran before job assignment");
+}
+
 fn wait_report(benchmark: &Benchmark) -> Result<Report, String> {
     let start = Instant::now();
     loop {
@@ -367,11 +507,13 @@ fn benchmark_cancels_and_reaps_even_without_a_reply() {
         5000,
     );
     let start = Instant::now();
-    while !dir.path().join("pid").exists() {
-        assert!(start.elapsed() < Duration::from_secs(5));
+    while !dir.path().join("search-started").exists() {
+        if let Some(result) = benchmark.poll() {
+            panic!("benchmark ended before reaching the search: {result:?}");
+        }
+        assert!(start.elapsed() < Duration::from_secs(15));
         thread::sleep(Duration::from_millis(10));
     }
-    thread::sleep(Duration::from_millis(40));
     benchmark.cancel();
     assert_eq!(wait_report(&benchmark).unwrap_err(), "UCI cancelled");
     assert_eq!(benchmark.progress().0, 0);
@@ -446,5 +588,5 @@ fn closing_a_worker_takes_precedence_over_late_commands() {
         fen: START.into(),
         ms: 250,
     });
-    assert!(matches!(mailbox.next(), Request::Quit));
+    assert!(matches!(mailbox.next(false), Some((Request::Quit, _))));
 }

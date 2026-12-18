@@ -30,9 +30,8 @@ impl Game {
             return false;
         }
         let position = |g: &Self| {
-            g.history
-                .first()
-                .map_or_else(|| g.state.confirmed(), |(s, _)| s.confirmed())
+            let chess = g.history.first().map_or(&g.state, |(s, _)| s).confirmed();
+            Fen::from_position(&chess, EnPassantMode::Always)
         };
         position(self) == position(other)
             && self
@@ -104,14 +103,21 @@ impl Game {
     /// On any mismatch both the position and its history stay unchanged.
     pub fn record_placement(&mut self, pieces: [char; 64]) -> Option<String> {
         let target = read_board(pieces)?;
+        if self.outcome().is_some() {
+            return None;
+        }
+        self.record_board(&target)
+    }
+
+    pub(super) fn record_board(&mut self, target: &Board) -> Option<String> {
         let before = self.state.confirmed();
-        if self.outcome().is_some() || before.board() == &target {
+        if before.board() == target {
             return None;
         }
         let m = before.legal_moves().into_iter().find(|&m| {
             let mut after = before.clone();
             after.play_unchecked(m);
-            after.board() == &target
+            after.board() == target
         })?;
         Some(self.record_move(m))
     }
@@ -127,16 +133,18 @@ impl Game {
     /// Archive results distinguish automatic draws from the optional
     /// threefold-repetition and fifty-move claims used in local play.
     pub fn automatic_draw(&self) -> bool {
-        let chess = &self.state.chess;
+        self.automatic_draw_at(&self.state.chess, None)
+    }
+
+    pub(super) fn automatic_draw_at(&self, chess: &Chess, previous: Option<&Chess>) -> bool {
         chess.is_stalemate()
             || chess.is_insufficient_material()
             || (chess.halfmoves() >= 150 && !chess.is_checkmate())
-            || self
-                .history
-                .iter()
-                .rev()
+            || previous
+                .into_iter()
+                .chain(self.history.iter().rev().map(|(past, _)| &past.chess))
                 .take(chess.halfmoves() as usize)
-                .filter(|(past, _)| past.chess == *chess)
+                .filter(|past| *past == chess)
                 .nth(3)
                 .is_some()
     }
@@ -169,12 +177,19 @@ impl Game {
         let mut pgn = format!(
             "[Event \"?\"]\n[Site \"?\"]\n[Date \"????.??.??\"]\n[Round \"?\"]\n[White \"?\"]\n[Black \"?\"]\n[Result \"{result}\"]\n"
         );
-        let initial = self
-            .history
-            .first()
-            .map_or(&self.state, |(s, _)| s)
-            .confirmed();
-        let fen = Fen::from_position(&initial, EnPassantMode::Always);
+        let root = self.history.first().map_or(&self.state, |(s, _)| s);
+        let mut setup = root.confirmed().to_setup(EnPassantMode::Always);
+        if root.unconfirmed_castles {
+            // A committed castle proves that its rook's right survived from the scan.
+            for (_, m) in &self.history {
+                if let Move::Castle { rook, .. } = *m
+                    && root.chess.castles().castling_rights().contains(rook)
+                {
+                    setup.castling_rights.add(rook);
+                }
+            }
+        }
+        let fen = Fen::try_from_setup(setup).expect("standard chess setup is representable");
         if fen != Fen::from_position(&Chess::default(), EnPassantMode::Always) {
             pgn.push_str(&format!("[SetUp \"1\"]\n[FEN \"{fen}\"]\n"));
         }
