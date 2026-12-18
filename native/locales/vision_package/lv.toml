@@ -1,4 +1,5 @@
 [vision_package]
+info = "{model} · {runtime} · aprēķini ar {device}"
 ready = "Gatavs"
 disabled = "Šajā profilā atspējots"
 missing = "Vision trūkst vai ir bojāts. Atjauno to, lai nolasītu galdiņu."

@@ -1,4 +1,5 @@
 [vision_package]
+info = "{model} · {runtime} · вылічэнні на {device}"
 ready = "Гатова"
 disabled = "Адключана ў гэтым профілі"
 missing = "Vision адсутнічае або пашкоджаны. Аднаві яго для распазнавання дошкі."

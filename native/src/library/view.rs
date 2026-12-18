@@ -519,7 +519,7 @@ impl Render for Library {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_up(MouseButton::Left, cx.listener(|v, _, _, _| v.drag = None));
-        let note = self.notice.map(msg).unwrap_or(&self.status);
+        let note = footer_note(self.notice, &self.status);
         let footer = row()
             .h(px(25.))
             .bg(rgb(t.chrome))
@@ -571,5 +571,32 @@ impl Render for Library {
                 .child(content),
         )
         .child(footer)
+    }
+}
+
+fn footer_note<'a>(notice: Option<&str>, status: &'a str) -> &'a str {
+    notice.map(msg).unwrap_or_else(|| match status {
+        "review.graph_saved" | "review.graph_error" => tr(status),
+        _ => status,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{footer_note, msg, tr};
+
+    #[test]
+    fn footer_translates_stored_export_status_and_prioritizes_notices() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        for key in ["review.graph_saved", "review.graph_error"] {
+            gazchess_i18n::set_language("en");
+            let english = footer_note(None, key);
+            gazchess_i18n::set_language("lv");
+            assert_ne!(footer_note(None, key), english);
+            assert_eq!(footer_note(None, key), tr(key));
+            assert_eq!(footer_note(Some("invalid"), key), msg("invalid"));
+        }
+        gazchess_i18n::set_language(original);
     }
 }

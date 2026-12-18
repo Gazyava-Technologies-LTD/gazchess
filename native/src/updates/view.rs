@@ -12,6 +12,8 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+const CHANNELS: [(&str, &str); 2] = [("stable", "channel_stable"), ("nightly", "channel_nightly")];
+
 pub(crate) fn searchable(query: &str) -> bool {
     [
         "title",
@@ -23,10 +25,14 @@ pub(crate) fn searchable(query: &str) -> bool {
         "rollback",
         "nightly",
         "install",
+        "mode_portable",
     ]
     .into_iter()
     .any(|key| msg(key).to_lowercase().contains(query))
-        || "stable nightly portable sha-256".contains(query)
+        || CHANNELS
+            .iter()
+            .any(|(value, key)| value.contains(query) || msg(key).to_lowercase().contains(query))
+        || "portable sha-256".contains(query)
 }
 
 fn row() -> Div {
@@ -116,11 +122,11 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
             .child(div().flex_1())
             .child(muted(msg("installed")))
             .child(installed.title())
-            .when(portable, |d| d.child("Portable")),
+            .when(portable, |d| d.child(msg("mode_portable"))),
     );
     if !confirming {
         let mut channel = row().child(msg("channel"));
-        for (id, value) in [("Stable", "stable"), ("Nightly", "nightly")] {
+        for (value, key) in CHANNELS {
             channel = channel.child(
                 choice(
                     format!("update-{value}"),
@@ -130,7 +136,7 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
                         edit(cx, |p| p.experience.channel = value.into());
                     },
                 )
-                .child(id),
+                .child(msg(key)),
             );
         }
         if progress.is_none() {
@@ -215,4 +221,24 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
             .child(title);
     }
     body.child(controls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CHANNELS;
+    use gazchess_i18n::{LANGUAGES, translations};
+
+    #[test]
+    fn channel_values_stay_canonical_but_use_localized_display_labels() {
+        assert_eq!(CHANNELS.map(|(value, _)| value), ["stable", "nightly"]);
+        for key in CHANNELS
+            .map(|(_, key)| key)
+            .into_iter()
+            .chain(["mode_portable"])
+        {
+            let labels = translations(&format!("updates.{key}"));
+            assert_eq!(labels.len(), LANGUAGES.len());
+            assert_ne!(labels[0], labels[1]);
+        }
+    }
 }

@@ -75,6 +75,7 @@ pub fn notice(message: &str, capture: bool) -> Notice {
     if message.starts_with("sources.")
         || message.starts_with("vision.")
         || message.starts_with("library.")
+        || matches!(message, "review.graph_saved" | "review.graph_error")
     {
         return Notice::plain(tr(message));
     }

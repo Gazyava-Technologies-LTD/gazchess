@@ -1,6 +1,9 @@
 [updates]
 title = "Application updates"
 channel = "Release channel"
+channel_stable = "Stable"
+channel_nightly = "Nightly"
+mode_portable = "Portable"
 installed = "Installed"
 auto = "Check on startup"
 download_auto = "Download automatically"

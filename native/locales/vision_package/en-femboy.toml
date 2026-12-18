@@ -1,4 +1,5 @@
 [vision_package]
+info = "{model} · {runtime} · runs on {device}"
 ready = "Ready to play ♡"
 disabled = "Off in this profile"
 missing = "Vision needs a repair before it can read boards."

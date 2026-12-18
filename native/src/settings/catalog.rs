@@ -137,6 +137,13 @@ fn themes(board: bool, cx: &mut Context<Settings>) -> Div {
     list
 }
 
+fn art_error_text(error: &str) -> &str {
+    match error {
+        "display.image_error" | "pieces.install" => tr(error),
+        _ => error,
+    }
+}
+
 impl Settings {
     fn choose_file(&mut self, source: Source, cx: &mut Context<Self>) {
         let dir = source == Source::Directory;
@@ -223,7 +230,7 @@ impl Settings {
                             if let Some(colors) = result {
                                 editor.theme.palette = colors;
                             } else {
-                                s.art_error = Some(tr("display.image_error").into());
+                                s.art_error = Some("display.image_error".into());
                             }
                             cx.notify();
                         }
@@ -276,7 +283,10 @@ impl Settings {
                 .unwrap_or_default()
                 .as_micros();
             let id = format!("user-{unique:x}");
-            installed.install(&root, &id).map(|_| id)
+            installed
+                .install(&root, &id)
+                .map(|_| id)
+                .map_err(|_| "pieces.install")
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -293,7 +303,7 @@ impl Settings {
                             edit(cx, |p| p.board.pieces = id);
                             art::load(cx);
                         }
-                        Err(e) => s.art_error = Some(e),
+                        Err(key) => s.art_error = Some(key.into()),
                     }
                     cx.notify();
                 }
@@ -379,7 +389,7 @@ impl Settings {
             d = d.child(
                 div()
                     .text_color(rgb(t.color(Role::Warning)))
-                    .child(error.clone()),
+                    .child(art_error_text(error).to_owned()),
             );
         }
         d
@@ -603,5 +613,27 @@ impl Settings {
             .when(!found, |d| d.child(small(t).child(label("missing_pieces"))))
             .child(rule(t))
             .child(self.board_options(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{art_error_text, tr};
+
+    #[test]
+    fn image_and_install_errors_follow_language_and_preserve_diagnostics() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        let stored = ["display.image_error", "pieces.install"].map(str::to_owned);
+        gazchess_i18n::set_language("en");
+        let english = stored.each_ref().map(|error| art_error_text(error));
+        gazchess_i18n::set_language("lv");
+        for (error, previous) in stored.iter().zip(english) {
+            assert_ne!(art_error_text(error), previous);
+            assert_eq!(art_error_text(error), tr(error));
+        }
+        let diagnostic = r"C:\art\{file}.svg · invalid SVG";
+        assert_eq!(art_error_text(diagnostic), diagnostic);
+        gazchess_i18n::set_language(original);
     }
 }

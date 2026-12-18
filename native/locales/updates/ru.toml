@@ -1,6 +1,9 @@
 [updates]
 title = "Обновления приложения"
 channel = "Канал обновлений"
+channel_stable = "Стабильный"
+channel_nightly = "Ночная сборка"
+mode_portable = "Портативная"
 installed = "Установлено"
 auto = "Проверять при запуске"
 download_auto = "Скачивать автоматически"

@@ -1,6 +1,9 @@
 [updates]
 title = "Оновлення застосунку"
 channel = "Канал оновлень"
+channel_stable = "Стабільний"
+channel_nightly = "Нічна збірка"
+mode_portable = "Портативна"
 installed = "Встановлено"
 auto = "Перевіряти під час запуску"
 download_auto = "Завантажувати автоматично"
