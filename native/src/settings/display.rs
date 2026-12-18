@@ -284,6 +284,7 @@ fn press(
     let click = action.clone();
     let control = row()
         .h(px(26.))
+        .max_w(relative(1.))
         .px(px(7.))
         .rounded(px(3.))
         .border(px(current(cx).appearance.border as f32))
@@ -302,7 +303,7 @@ fn press(
         .hover(move |b| b.bg(rgb(t.color(Role::Hover))).border_color(rgb(t.subtle)))
         .active(move |b| b.bg(rgb(t.color(Role::Pressed))))
         .focus_visible(move |b| b.border_2().border_color(rgb(t.color(Role::Focus))))
-        .child(div().truncate().child(title.into()))
+        .child(div().min_w_0().truncate().child(title.into()))
         .on_click(cx.listener(move |s, _, _, cx| {
             s.file_error = None;
             click(s, cx);
@@ -468,7 +469,7 @@ impl<'a, 'b> Controls<'a, 'b> {
         field: impl Fn(&mut Preferences) -> &mut String + Copy + 'static,
     ) -> Div {
         let value = field(&mut self.current).clone();
-        let mut choices = row().flex_wrap().gap(px(4.));
+        let mut choices = row().flex_wrap().min_w_0().max_w(relative(1.)).gap(px(4.));
         for &option in options {
             choices = choices.child(press(
                 format!("{}.{}.{}", self.scope, key, option),
@@ -478,7 +479,7 @@ impl<'a, 'b> Controls<'a, 'b> {
                 move |_, cx| edit(cx, |p| *field(p) = option.into()),
             ));
         }
-        let header = row().child(text(key)).child(space());
+        let header = row().flex_wrap().child(text(key)).child(space());
         if options.len() > 4 {
             col()
                 .flex_shrink_0()
@@ -486,10 +487,7 @@ impl<'a, 'b> Controls<'a, 'b> {
                 .child(header.child(self.reset(key, field)))
                 .child(choices)
         } else {
-            header
-                .flex_wrap()
-                .child(choices)
-                .child(self.reset(key, field))
+            header.child(choices).child(self.reset(key, field))
         }
     }
 
@@ -569,6 +567,7 @@ impl<'a, 'b> Controls<'a, 'b> {
                 let pages = names.len().div_ceil(PAGE_SIZE).max(1);
                 let page = picker.page.min(pages - 1);
                 let mut nav = row()
+                    .flex_wrap()
                     .child(press(
                         format!("{}.system", self.scope),
                         text("system"),

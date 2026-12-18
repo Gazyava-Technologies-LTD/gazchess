@@ -63,6 +63,7 @@ fn chip(
 }
 fn switch(key: &str, action: OptionKey, enabled: bool, cx: &mut Context<Settings>) -> Div {
     row()
+        .flex_wrap()
         .justify_between()
         .child(msg(key))
         .child(chip(action, toggle(enabled), enabled, cx))
@@ -109,6 +110,7 @@ pub(super) fn general(selection: Option<bool>, cx: &mut Context<Settings>) -> Di
         .child(rule(t))
         .child(
             row()
+                .flex_wrap()
                 .child(msg("audio"))
                 .child(space())
                 .child(chip(Pack(false), "Classic", !minimal, cx))
@@ -117,6 +119,7 @@ pub(super) fn general(selection: Option<bool>, cx: &mut Context<Settings>) -> Di
         )
         .child(
             row()
+                .flex_wrap()
                 .child(msg("volume"))
                 .child(space())
                 .child(chip(Gain(-5), "−", false, cx))
@@ -136,6 +139,7 @@ pub(super) fn general(selection: Option<bool>, cx: &mut Context<Settings>) -> Di
         .child(div().font_weight(FontWeight::MEDIUM).child(msg("privacy")))
         .child(
             row()
+                .flex_wrap()
                 .child(tr("library.autosave"))
                 .child(space())
                 .child(chip(Autosave, toggle(autosave), autosave, cx)),

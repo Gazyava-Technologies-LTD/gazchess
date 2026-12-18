@@ -733,6 +733,7 @@ fn preview(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
     }
     col()
         .w(px(244.))
+        .max_w(relative(1.))
         .flex_shrink_0()
         .rounded(px(4.))
         .overflow_hidden()
@@ -837,7 +838,7 @@ fn preview(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
 fn fields(editor: &ColorEditor, role: Role, cx: &mut Context<Settings>) -> Div {
     let t = theme(cx);
     let color = editor.theme.palette[role];
-    let mut formats = row().child(
+    let mut formats = row().flex_wrap().child(
         div()
             .size(px(23.))
             .rounded(px(3.))
@@ -867,7 +868,7 @@ fn fields(editor: &ColorEditor, role: Role, cx: &mut Context<Settings>) -> Div {
             ed.sampling = !sampling
         })
         .flex_1()
-        .child(message("sample")),
+        .child(div().min_w_0().truncate().child(message("sample"))),
     );
     let mut strip = row().gap_0().rounded(px(3.)).overflow_hidden();
     for i in 0..16 {
@@ -914,7 +915,12 @@ fn fields(editor: &ColorEditor, role: Role, cx: &mut Context<Settings>) -> Div {
                         ed.toggle_pin(role);
                     })
                     .flex_1()
-                    .child(message(if pinned { "pinned" } else { "pin" })),
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .child(message(if pinned { "pinned" } else { "pin" })),
+                    ),
                 )
                 .child(
                     control("reset-color", false, cx, move |ed| {
@@ -922,7 +928,8 @@ fn fields(editor: &ColorEditor, role: Role, cx: &mut Context<Settings>) -> Div {
                         ed.set_color(role, base[role]);
                     })
                     .flex_1()
-                    .child(message("reset")),
+                    .min_w_0()
+                    .child(div().truncate().child(message("reset"))),
                 ),
         )
 }
@@ -931,7 +938,7 @@ fn roles(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
     let group_id = group(editor.role);
     let mut picker = col().gap(px(4.));
     for pair in [Background, Light, White, Idle].chunks(2) {
-        let mut line = row();
+        let mut line = row().flex_wrap();
         for &role in pair {
             let category = group(role);
             line = line.child(
@@ -942,7 +949,13 @@ fn roles(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
                     move |ed| ed.role = role,
                 )
                 .w(px(128.))
-                .child(message(&format!("group.{category}"))),
+                .max_w(relative(1.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(message(&format!("group.{category}"))),
+                ),
             );
         }
         picker = picker.child(line);
@@ -953,7 +966,7 @@ fn roles(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
         .filter(|&r| group(r) == group_id)
         .collect();
     for pair in entries.chunks(2) {
-        let mut line = row();
+        let mut line = row().flex_wrap();
         for &role in pair {
             let color = editor.theme.palette[role];
             line = line.child(
@@ -964,6 +977,7 @@ fn roles(editor: &ColorEditor, cx: &mut Context<Settings>) -> Div {
                     move |ed| ed.role = role,
                 )
                 .w(px(128.))
+                .max_w(relative(1.))
                 .h(px(23.))
                 .justify_start()
                 .gap(px(4.))
@@ -1070,6 +1084,7 @@ impl Settings {
         }
         let panel = col()
             .w(px(WIDTH))
+            .max_w(relative(1.))
             .gap(px(7.))
             .flex_shrink_0()
             .child(
@@ -1082,6 +1097,7 @@ impl Settings {
             .when(full, |d| d.child(rule(t)).child(roles(editor, cx)));
         col()
             .w(px(518.))
+            .max_w(relative(1.))
             .gap(px(8.))
             .flex_shrink_0()
             .child(
@@ -1115,6 +1131,7 @@ impl Settings {
             .child(
                 row()
                     .gap(px(12.))
+                    .flex_wrap()
                     .items_start()
                     .child(panel)
                     .child(preview(editor, cx)),
