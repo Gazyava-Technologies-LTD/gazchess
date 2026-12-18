@@ -22,6 +22,7 @@ pub(super) type WriteHook = Box<dyn FnMut(&Path, bool)>;
 #[cfg(test)]
 std::thread_local! {
     pub(super) static BEFORE_WRITE: std::cell::RefCell<Option<WriteHook>> = Default::default();
+    pub(super) static FAIL_SWAP_CLEANUP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -111,8 +112,20 @@ fn pending_swap(path: &Path) -> PathBuf {
     path.with_file_name(format!(".gazchess-pending-{name}"))
 }
 
+fn clear_pending_swap(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if path.ends_with(".gazchess-pending-keybinds.toml") && FAIL_SWAP_CLEANUP.get() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    fs::remove_file(path)
+}
+
 fn recover_swap(path: &Path) -> Result<(), String> {
     let pending = pending_swap(path);
+    if path.symlink_metadata().is_ok() {
+        let _ = clear_pending_swap(&pending);
+        return Ok(());
+    }
     let Some(name) = read(&pending)? else {
         return Ok(());
     };
@@ -142,7 +155,10 @@ fn recover_swap(path: &Path) -> Result<(), String> {
             }
             Err(err) => return Err(err),
         }
-        fs::remove_file(&pending)
+        match clear_pending_swap(&pending) {
+            Err(_) if path.symlink_metadata().is_ok() => Ok(()),
+            result => result,
+        }
     };
     recover().map_err(|e| format!("{}: {e}", pending.display()))
 }
@@ -209,7 +225,11 @@ pub(super) fn write_checked(
         return rolled_back;
     }
     let conflict = !unchanged() || (removing && path.symlink_metadata().is_ok());
-    if let Err(e) = fs::remove_file(&pending) {
+    // A committed write wins over the journal. A removal still needs the
+    // journal cleared so recovery cannot restore the displaced file.
+    if let Err(e) = clear_pending_swap(&pending)
+        && removing
+    {
         displaced.disable_cleanup(true);
         return Err(WriteError::io(&pending, e));
     }

@@ -292,3 +292,36 @@ fn scan_keeps_blank_lines_inside_variations() {
     .unwrap();
     assert_eq!(games, [(1, parse(first)), (2, parse(second))]);
 }
+
+#[test]
+fn scan_keeps_inline_percent_comments_inside_variations() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("percent.pgn");
+    for comment in [
+        " % * comment\n",
+        "\u{2003}% *) comment\r* still a comment\n",
+        "$1% * comment\n",
+    ] {
+        let text = format!("1. e4 (\n\n1. d4{comment}d5) e5 *");
+        fs::write(&path, &text).unwrap();
+        let mut games = Vec::new();
+        scan(&path, &AtomicBool::new(false), |_, game| games.push(game)).unwrap();
+        assert_eq!(games, [Ok(parse(&text).unwrap())]);
+    }
+}
+
+#[test]
+fn scan_recovers_many_unclosed_variations_without_repeated_lookahead() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unclosed.pgn");
+    let broken = 9_000;
+    let text = format!("{}1. c4 (\n\n1. d4 d5) e5 *", "1. e4 (\n\n".repeat(broken));
+    fs::write(&path, &text).unwrap();
+    scan::SCANNED_VARIATION_BYTES.set(0);
+    let mut games = Vec::new();
+    scan(&path, &AtomicBool::new(false), |_, game| games.push(game)).unwrap();
+    assert_eq!(games.len(), broken + 1);
+    assert!(games[..broken].iter().all(Result::is_err));
+    assert!(games[broken].is_ok());
+    assert!(scan::SCANNED_VARIATION_BYTES.get() <= 2 * text.len());
+}

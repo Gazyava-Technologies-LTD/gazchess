@@ -164,11 +164,8 @@ fn perform(
             };
             local_engine_path(&canonical)?;
             revoke(trust, &canonical)?;
-            match std::fs::remove_file(legacy_file(trust, &e)) {
-                Ok(()) => {}
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => return Err(err.to_string()),
-            }
+            // The revocation record blocks legacy fallback even if cleanup fails.
+            let _ = std::fs::remove_file(legacy_file(trust, &e));
             return Ok(Change::Forget(e, canonical));
         }
         Action::Probe(e) => {
@@ -500,6 +497,15 @@ mod tests {
 
     #[test]
     fn forget_revokes_legacy_approval_and_removes_deleted_engine_from_settings() {
+        forget_legacy_approval(false);
+    }
+
+    #[test]
+    fn forget_clears_cached_trust_when_legacy_cleanup_fails() {
+        forget_legacy_approval(true);
+    }
+
+    fn forget_legacy_approval(block_cleanup: bool) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("engine");
         let file = root.join("uci");
@@ -516,6 +522,10 @@ mod tests {
         let legacy = legacy_file(&trust, &external);
         std::fs::write(&legacy, &external.sha256).unwrap();
         assert!(known(&trust, &file, &external));
+        if block_cleanup {
+            std::fs::remove_file(&legacy).unwrap();
+            std::fs::create_dir(&legacy).unwrap();
+        }
         std::fs::remove_file(&file).unwrap();
         std::fs::remove_dir(&root).unwrap();
 
@@ -529,7 +539,15 @@ mod tests {
             let (tx, rx) = mpsc::channel();
             let stop = Arc::new(AtomicBool::new(false));
             let result = perform(action.clone(), dir.path(), &trust, None, &stop, &tx);
+            let caps = Capabilities::default();
             cx.set_global(Hub {
+                approvals: vec![Approval {
+                    external: external.clone(),
+                    canonical: file.clone(),
+                    size: 7,
+                    capabilities: caps.clone(),
+                }],
+                caps: [(external.id.clone(), caps)].into(),
                 running: Some(Running {
                     action,
                     progress: None,
@@ -539,13 +557,20 @@ mod tests {
                 ..Hub::default()
             });
             finish(result, cx);
+            assert!(hub(cx).approvals.is_empty());
+            assert!(hub(cx).caps.is_empty());
             assert!(
                 current(cx).engines.external.is_empty(),
                 "{:?}",
                 hub(cx).feedback
             );
             assert!(!known(&trust, &file, &external));
-            assert!(!legacy.exists());
+            assert_eq!(legacy.exists(), block_cleanup);
+            if block_cleanup {
+                std::fs::remove_dir(&legacy).unwrap();
+                std::fs::write(&legacy, &external.sha256).unwrap();
+                assert!(!known(&trust, &file, &external));
+            }
             let store = crate::preferences::store(cx);
             let gazchess_settings::editor::Response::Opened(doc) = store
                 .open_document(gazchess_settings::editor::File::Settings)

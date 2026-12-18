@@ -3,6 +3,7 @@
 use super::{Document, Error, MAX_BYTES, MAX_FILE_BYTES, MAX_GAMES, parse::parse_one};
 use Error::*;
 use std::{
+    collections::HashMap,
     fs,
     io::Read,
     path::Path,
@@ -10,6 +11,11 @@ use std::{
 };
 
 const MAX_TOTAL_MOVES: usize = 500_000;
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static SCANNED_VARIATION_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn check(cancel: &AtomicBool) -> Result<(), Error> {
     if cancel.load(Ordering::Acquire) {
         Err(Cancelled)
@@ -81,12 +87,17 @@ pub fn scan(
     };
 
     let mut mode = Boundary::default();
+    let mut lookahead = VariationLookahead::default();
     let mut pos = 0;
     for line in bytes.split_inclusive(|&b| b == b'\n' || b == b'\r') {
         check(cancel)?;
-        let trimmed = line.trim_ascii_start();
+        let trimmed = trim_space(line);
         let base = pos + line.len() - trimmed.len();
         pos += line.len();
+        if mode.escape {
+            mode.escape = !line.ends_with(b"\n");
+            continue;
+        }
         if trimmed.is_empty() {
             // The LF part of CRLF alone does not separate two PGN games.
             if !(line == b"\n" && pos >= 2 && bytes[pos - 2] == b'\r') {
@@ -95,6 +106,7 @@ pub fn scan(
             continue;
         }
         if !mode.comment && trimmed.starts_with(b"%") {
+            mode.escape = !line.ends_with(b"\n");
             continue;
         }
         let header = trimmed.starts_with(b"[");
@@ -117,8 +129,9 @@ pub fn scan(
             && !trimmed.starts_with(b"1...")
         {
             if mode.variation > 0 && base >= mode.variation_end {
-                mode.variation_end =
-                    variation_end(bytes, base, mode.variation, cancel)?.unwrap_or(0);
+                mode.variation_end = lookahead
+                    .find(bytes, base, mode.variation_start, mode.variation, cancel)?
+                    .unwrap_or(0);
             }
             if mode.variation == 0 || mode.variation_end == 0 {
                 send(base)?;
@@ -142,6 +155,10 @@ pub fn scan(
             if b == b';' {
                 break;
             }
+            if b == b'%' {
+                mode.escape = !line.ends_with(b"\n");
+                break;
+            }
             if b == b'{' {
                 mode.comment = true;
                 let offset = base + i + 1;
@@ -151,8 +168,10 @@ pub fn scan(
                 i += 1;
                 continue;
             }
-            if b.is_ascii_whitespace() {
-                i += 1;
+            let rest = &trimmed[i..];
+            let after_space = trim_space(rest);
+            if after_space.len() != rest.len() {
+                i += rest.len() - after_space.len();
                 continue;
             }
             if mode.complete {
@@ -166,19 +185,17 @@ pub fn scan(
             }
             mode.body = true;
             let begin = i;
-            i += 1;
+            i += token_len(rest, cancel)?;
             match b {
-                b'(' => mode.variation += 1,
+                b'(' => {
+                    if mode.variation == 0 {
+                        mode.variation_start = base + begin;
+                        mode.variation_end = 0;
+                    }
+                    mode.variation += 1;
+                }
                 b')' => mode.variation = mode.variation.saturating_sub(1),
                 _ => {}
-            }
-            if !b"()*".contains(&b) {
-                while i < trimmed.len()
-                    && !trimmed[i].is_ascii_whitespace()
-                    && !b"(){}*;".contains(&trimmed[i])
-                {
-                    i += 1;
-                }
             }
             mode.complete = mode.variation == 0
                 && matches!(
@@ -190,48 +207,163 @@ pub fn scan(
     send(bytes.len())
 }
 
-fn variation_end(
-    bytes: &[u8],
-    start: usize,
-    mut depth: usize,
-    cancel: &AtomicBool,
-) -> Result<Option<usize>, Error> {
-    let end = bytes.len().min(start + MAX_BYTES);
-    let mut comment = false;
-    let mut offset = start;
-    for line in bytes[start..end].split_inclusive(|&b| b == b'\n' || b == b'\r') {
-        check(cancel)?;
-        let trimmed = line.trim_ascii_start();
-        if !comment && trimmed.starts_with(b"[") {
-            return Ok(None);
+#[derive(Default)]
+struct VariationLookahead {
+    from: usize,
+    scanned_to: usize,
+    // Missing entries within the scanned range represent unclosed openings.
+    closed: HashMap<u32, u32>,
+}
+
+impl VariationLookahead {
+    fn find(
+        &mut self,
+        bytes: &[u8],
+        start: usize,
+        opening: usize,
+        mut depth: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Option<usize>, Error> {
+        let end = start + MAX_BYTES;
+        if (self.from..self.scanned_to).contains(&opening) {
+            return Ok(self
+                .closed
+                .get(&(opening as u32))
+                .map(|&i| i as usize)
+                .filter(|&i| i < end));
         }
-        if comment || !trimmed.starts_with(b"%") {
-            for (i, &b) in line.iter().enumerate() {
-                if i.is_multiple_of(32768) {
-                    check(cancel)?;
+        self.from = start;
+        self.scanned_to = start;
+        self.closed.clear();
+        let mut nested = Vec::new();
+        let mut comment = false;
+        let mut escape = false;
+        let mut candidate = start;
+        // A later game may start closer to the same closing parenthesis.
+        for line in bytes[start..].split_inclusive(|&b| b == b'\n' || b == b'\r') {
+            check(cancel)?;
+            #[cfg(test)]
+            SCANNED_VARIATION_BYTES.set(SCANNED_VARIATION_BYTES.get() + line.len());
+            let offset = self.scanned_to;
+            self.scanned_to += line.len();
+            if escape {
+                escape = !line.ends_with(b"\n");
+                continue;
+            }
+            if !comment {
+                let trimmed = trim_space(line);
+                if trimmed.starts_with(b"[") {
+                    self.scanned_to = offset;
+                    break;
                 }
+                if trimmed.starts_with(b"1.") && !trimmed.starts_with(b"1...") {
+                    candidate = offset + line.len() - trimmed.len();
+                }
+            }
+            let mut i = 0;
+            while i < line.len() {
+                check(cancel)?;
+                let b = line[i];
                 if comment {
                     comment = b != b'}';
+                    i += 1;
+                    continue;
+                }
+                let rest = &line[i..];
+                let after_space = trim_space(rest);
+                if after_space.len() != rest.len() {
+                    i += rest.len() - after_space.len();
                     continue;
                 }
                 match b {
                     b';' => break,
+                    b'%' => {
+                        escape = !line.ends_with(b"\n");
+                        break;
+                    }
                     b'{' => comment = true,
-                    b'(' => depth += 1,
+                    b'(' => nested.push((offset + i) as u32),
                     b')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return Ok(Some(offset + i));
+                        if let Some(open) = nested.pop() {
+                            if (open as usize) < candidate {
+                                self.closed.insert(open, (offset + i) as u32);
+                            }
+                        } else {
+                            depth -= 1;
+                            if depth == 0 {
+                                self.scanned_to = offset + i + 1;
+                                return Ok((offset + i < end).then_some(offset + i));
+                            }
                         }
                     }
-                    b'*' => return Ok(None),
+                    b'*' => {
+                        self.scanned_to = offset + i;
+                        return Ok(None);
+                    }
                     _ => {}
                 }
+                i += token_len(rest, cancel)?;
             }
         }
-        offset += line.len();
+        Ok(None)
     }
-    Ok(None)
+}
+
+fn first_char(bytes: &[u8]) -> (usize, char) {
+    let b = bytes[0];
+    if b.is_ascii() {
+        return (1, char::from(b));
+    }
+    let width = b.leading_ones() as usize;
+    if (2..=4).contains(&width)
+        && let Some(ch) = bytes
+            .get(..width)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|s| s.chars().next())
+    {
+        return (width, ch);
+    }
+    (1, '\u{fffd}')
+}
+
+fn trim_space(mut bytes: &[u8]) -> &[u8] {
+    while !bytes.is_empty() {
+        let (width, ch) = first_char(bytes);
+        if !ch.is_whitespace() {
+            break;
+        }
+        bytes = &bytes[width..];
+    }
+    bytes
+}
+
+fn token_len(bytes: &[u8], cancel: &AtomicBool) -> Result<usize, Error> {
+    let delimiter = |ch: char| ch.is_whitespace() || "{}();$!?*‼⁇⁈⁉".contains(ch);
+    let (mut i, first) = first_char(bytes);
+    let nag = first == '$';
+    if !nag && delimiter(first) {
+        return Ok(i);
+    }
+    let ends_token = |ch: char| {
+        if nag {
+            !ch.is_ascii_digit()
+        } else {
+            delimiter(ch)
+        }
+    };
+    let mut next_check = 32768;
+    while i < bytes.len() {
+        if i >= next_check {
+            check(cancel)?;
+            next_check += 32768;
+        }
+        let (width, ch) = first_char(&bytes[i..]);
+        if ends_token(ch) {
+            break;
+        }
+        i += width;
+    }
+    Ok(i)
 }
 
 // Tags can share a line with other tags or with moves. Quoted ']' and
@@ -259,7 +391,9 @@ struct Boundary {
     header: bool,
     body: bool,
     comment: bool,
+    escape: bool,
     variation: usize,
+    variation_start: usize,
     variation_end: usize,
     closes: bool,
     complete: bool,

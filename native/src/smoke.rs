@@ -493,11 +493,18 @@ async fn engine_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), String> 
     wait(main, cx, |v| v.analysis.done && v.game.fen() == before).await
 }
 
-async fn stop_pending_picker(main: View, cx: &mut AsyncApp) -> Result<(), String> {
+async fn stop_pending_picker(
+    main: View,
+    cx: &mut AsyncApp,
+    from_settings: bool,
+) -> Result<(), String> {
     use std::sync::mpsc::TryRecvError;
 
     let choice = main
         .update(cx, |v, w, cx| {
+            if from_settings {
+                vision::poll(v, w, cx);
+            }
             let monitor = platform::Monitor::for_window(w, cx);
             let pixels = monitor.width() * monitor.height() * 4;
             let choice = picker::open(monitor, vec![0; pixels], cx);
@@ -505,7 +512,12 @@ async fn stop_pending_picker(main: View, cx: &mut AsyncApp) -> Result<(), String
                 return Err("picker was never pending");
             }
             v.phase = Phase::Searching;
-            v.command(Command::Stop, w, cx);
+            if from_settings {
+                vision::smoke_stop(cx);
+                vision::poll(v, w, cx);
+            } else {
+                v.command(Command::Stop, w, cx);
+            }
             Ok(choice)
         })
         .map_err(|e| e.to_string())??;
@@ -588,8 +600,9 @@ async fn exercise(main: View, log: &mut Log, cx: &mut AsyncApp) -> Result<(), St
     log.record("analysis complete");
     fen_round_trip(main, cx)?;
     log.record("FEN keyboard focus, input, mate and undo");
-    stop_pending_picker(main, cx).await?;
-    log.record("Stop cancelled the pending region picker");
+    stop_pending_picker(main, cx, false).await?;
+    stop_pending_picker(main, cx, true).await?;
+    log.record("Widget and Settings Stop cancelled the pending region picker");
     assigned_engines_round_trip(cx).await?;
     log.record("active and inactive tab engines protected until window close");
     workbench_round_trip(main, cx).await?;
@@ -984,6 +997,16 @@ async fn workbench_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), Strin
     if cx.update(|cx| preferences::current(cx).analysis_ms) != 900 {
         return Err("switching tabs changed the global analysis time".into());
     }
+    action(main, cx, Command::Settings);
+    let settings = wait_for_settings(cx).await?;
+    settings
+        .update(cx, |s, w, cx| {
+            s.act(settings::Control::Section("engine"), w, cx);
+            s.act(settings::Control::Time(900), w, cx);
+            s.act(settings::Control::Close, w, cx);
+        })
+        .map_err(|e| e.to_string())?;
+    wait(main, cx, |v| v.game.fen() == original && v.ms == 900).await?;
     action(main, cx, Command::Compact);
     action(main, cx, Command::Compact);
     wait(main, cx, |v| {

@@ -345,6 +345,13 @@ impl Workbench {
         }
         cx.observe_global_in::<preferences::Active>(window, Self::apply_settings)
             .detach();
+        cx.observe_global::<settings::AnalysisTime>(|this, cx| {
+            let ms = cx.global::<settings::AnalysisTime>().0;
+            this.analysis_overrides().time = Some(ms);
+            this.sync_engine(cx);
+            cx.notify();
+        })
+        .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut this = Self {
