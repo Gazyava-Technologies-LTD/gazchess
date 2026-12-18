@@ -10,7 +10,7 @@ use gazchess_components::{
     Error, Phase, Progress,
     vision::{self, Action, PACKAGE, Status},
 };
-use gazchess_i18n::tr;
+use gazchess_i18n::{tr, tr_format};
 use gazchess_vision::Runtime;
 use gpui::{prelude::*, *};
 use std::{
@@ -232,6 +232,17 @@ fn progress_text(progress: Option<Progress>) -> String {
     }
 }
 
+fn vision_info() -> String {
+    tr_format(
+        "vision_package.info",
+        &[
+            ("model", "Fenshot 0.1.6"),
+            ("runtime", "ONNX Runtime 1.32.0"),
+            ("device", "CPU"),
+        ],
+    )
+}
+
 pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
     let t = theme(cx);
     let small = || div().text_size(px(11.5)).text_color(rgb(t.subtle));
@@ -258,7 +269,7 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
         )
         .child(
             row()
-                .child(small().child("Fenshot 0.1.6 · ONNX Runtime 1.32.0 · CPU"))
+                .child(small().child(vision_info()))
                 .child(div().flex_1())
                 .child(small().child(format!(
                     "{} {} · {} {}",
@@ -387,4 +398,23 @@ pub(crate) fn panel(cx: &mut Context<Settings>) -> Div {
             .child(msg("source")),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vision_info;
+
+    #[test]
+    fn vision_info_preserves_runtime_names_and_versions_in_every_locale() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        for locale in gazchess_i18n::LANGUAGES {
+            gazchess_i18n::set_language(locale);
+            let info = vision_info();
+            for value in ["Fenshot 0.1.6", "ONNX Runtime 1.32.0", "CPU"] {
+                assert!(info.contains(value), "{locale}: {info}");
+            }
+        }
+        gazchess_i18n::set_language(original);
+    }
 }

@@ -1,4 +1,5 @@
 [vision_package]
+info = "{model} · {runtime} · расчёт на {device}"
 ready = "Готово"
 disabled = "Отключено в этом профиле"
 missing = "Vision отсутствует или повреждён. Для чтения доски восстанови компонент."

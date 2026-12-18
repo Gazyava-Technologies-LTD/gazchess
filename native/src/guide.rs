@@ -448,6 +448,7 @@ impl Guide {
     fn changelog(&self, cx: &mut Context<Self>) -> Div {
         let t = preferences::theme(cx);
         let mut d = col();
+        let [academy, workbench, vision] = feature_changes();
         for (version, key, description) in [
             ("1.1.0", "changed", msg("palette_update").into()),
             ("1.0.0", "changed", msg("narrow").into()),
@@ -472,21 +473,9 @@ impl Guide {
                 ),
             ),
             ("0.9.0", "fixed", msg("stored").into()),
-            (
-                "0.8.0",
-                "new",
-                format!("{} · Coach · Replay", tr("widget.training")),
-            ),
-            (
-                "0.7.0",
-                "new",
-                format!("Studio · {}", tr("settings.command_palette")),
-            ),
-            (
-                "0.6.0",
-                "changed",
-                format!("{} · Vision Benchmark", tr("settings.capture")),
-            ),
+            ("0.8.0", "new", academy),
+            ("0.7.0", "new", workbench),
+            ("0.6.0", "changed", vision),
             (
                 "0.5.0",
                 "new",
@@ -536,6 +525,27 @@ impl Guide {
             .child(button("mvp",format!("{} v0.2.1",msg("release")),false,cx,|_,_,cx|cx.open_url("https://github.com/Gazyava-Technologies-LTD/gazchess/releases/tag/v0.2.1"))))
     }
 }
+fn feature_changes() -> [String; 3] {
+    [
+        format!(
+            "{} · {} · {}",
+            tr("widget.training"),
+            tr("coach.coach"),
+            tr("academy.replay")
+        ),
+        format!(
+            "{} · {}",
+            tr("settings.layout_studio"),
+            tr("settings.command_palette")
+        ),
+        format!(
+            "{} · {}",
+            tr("settings.capture"),
+            tr("vision_benchmark.title")
+        ),
+    ]
+}
+
 impl Render for Guide {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = preferences::theme(cx);
@@ -666,6 +676,29 @@ pub(crate) async fn smoke(page: Page, cx: &mut AsyncApp) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{Page, VERSION, initial};
+    #[test]
+    fn whats_new_uses_localized_feature_names() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        for language in ["ru", "lv"] {
+            gazchess_i18n::set_language(language);
+            let entries = super::feature_changes();
+            for (index, key) in [
+                (0, "coach.coach"),
+                (0, "academy.replay"),
+                (1, "settings.layout_studio"),
+                (2, "vision_benchmark.title"),
+            ] {
+                let localized = super::tr(key);
+                assert_ne!(localized, gazchess_i18n::tr_en(key));
+                assert!(
+                    entries[index].split(" · ").any(|part| part == localized),
+                    "{language} {key}"
+                );
+            }
+        }
+        gazchess_i18n::set_language(original);
+    }
     #[test]
     fn tour_uses_the_same_session_controls_as_the_widget() {
         let _guard = crate::LOCALE_TEST.lock().unwrap();

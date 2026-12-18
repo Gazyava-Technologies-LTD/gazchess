@@ -131,6 +131,11 @@ struct Developer {
 fn msg(key: &str) -> &'static str {
     tr(&format!("experience.{key}"))
 }
+
+fn window_title() -> String {
+    format!("GazChess · {}", msg("dev"))
+}
+
 pub(crate) fn open(w: &Window, cx: &mut App) {
     if let Some(h) = cx.windows().iter().find_map(|h| h.downcast::<Developer>()) {
         let _ = h.update(cx, |_, w, _| w.activate_window());
@@ -144,7 +149,7 @@ pub(crate) fn open(w: &Window, cx: &mut App) {
     let opts = WindowOptions {
         display_id: display,
         titlebar: Some(TitlebarOptions {
-            title: Some(format!("GazChess · {}", msg("dev")).into()),
+            title: Some(window_title().into()),
             ..Default::default()
         }),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -158,6 +163,16 @@ pub(crate) fn open(w: &Window, cx: &mut App) {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(w, cx);
+            let mut language = gazchess_i18n::language();
+            cx.observe_global_in::<preferences::Active>(w, move |_, w, cx| {
+                let next = gazchess_i18n::language();
+                if next != language {
+                    language = next;
+                    w.set_window_title(&window_title());
+                    cx.notify();
+                }
+            })
+            .detach();
             cx.on_release(|_, cx| {
                 preview::clear();
                 if cx.has_global::<Metrics>() {
@@ -492,6 +507,20 @@ pub(crate) async fn smoke(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn window_title_keeps_brand_and_translates_developer_label() {
+        let _guard = crate::LOCALE_TEST.lock().unwrap();
+        let original = gazchess_i18n::language();
+        gazchess_i18n::set_language("en");
+        let english = super::window_title();
+        gazchess_i18n::set_language("ru");
+        assert_eq!(
+            super::window_title(),
+            format!("GazChess · {}", gazchess_i18n::tr("experience.dev"))
+        );
+        assert_ne!(super::window_title(), english);
+        gazchess_i18n::set_language(original);
+    }
     use super::{Analysis, Duration, Instant, Metrics};
     #[test]
     fn console_never_keeps_engine_text() {

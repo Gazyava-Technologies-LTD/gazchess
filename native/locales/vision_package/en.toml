@@ -1,4 +1,5 @@
 [vision_package]
+info = "{model} · {runtime} · {device}"
 ready = "Ready"
 disabled = "Disabled in this profile"
 missing = "Vision is missing or damaged. Restore it to read boards."
