@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 
 const FILES: [(&str, Kind); 2] = [
     ("settings.toml", Kind::Settings),
@@ -16,6 +16,22 @@ const FILES: [(&str, Kind); 2] = [
 ];
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const TOO_LARGE: &str = "TOML exceeds 4 MiB";
+
+#[cfg(test)]
+pub(super) type WriteHook = Box<dyn FnMut(&Path, bool)>;
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static BEFORE_WRITE: std::cell::RefCell<Option<WriteHook>> = Default::default();
+}
+
+#[cfg(test)]
+pub(super) fn before_write(path: &Path, rollback: bool) {
+    BEFORE_WRITE.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(path, rollback);
+        }
+    });
+}
 
 pub(super) fn read(path: &Path) -> Result<Option<String>, String> {
     let read = || -> io::Result<Option<String>> {
@@ -64,7 +80,83 @@ fn replace(path: &Path, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn backup(path: &Path, text: &str) -> Result<(), String> {
+pub(super) enum WriteError {
+    Conflict(Option<PathBuf>),
+    Io(String),
+}
+
+impl WriteError {
+    fn io(path: &Path, error: impl std::fmt::Display) -> Self {
+        Self::Io(format!("{}: {error}", path.display()))
+    }
+
+    fn message(self, path: &Path) -> String {
+        match self {
+            Self::Conflict(Some(recovery)) => {
+                format!("{}: external edit ({})", path.display(), recovery.display())
+            }
+            Self::Conflict(None) => format!("{}: external edit", path.display()),
+            Self::Io(reason) => reason,
+        }
+    }
+}
+
+fn preserve(mut displaced: TempPath) -> WriteError {
+    displaced.disable_cleanup(true);
+    WriteError::Conflict(Some(displaced.to_path_buf()))
+}
+
+pub(super) fn write_checked(
+    path: &Path,
+    expected: Option<&str>,
+    staged: Option<NamedTempFile>,
+) -> Result<(), WriteError> {
+    let removing = staged.is_none();
+    let install = || match staged {
+        Some(tmp) => tmp.persist_noclobber(path).map(|_| ()).map_err(|e| {
+            if e.error.kind() == io::ErrorKind::AlreadyExists || path.symlink_metadata().is_ok() {
+                WriteError::Conflict(None)
+            } else {
+                WriteError::io(path, e)
+            }
+        }),
+        None => Ok(()),
+    };
+    let Some(expected) = expected else {
+        return install();
+    };
+
+    // Move the actual target aside so even a last-moment external replacement
+    // can be checked and restored without overwriting a subsequent edit.
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let displaced = tempfile::Builder::new()
+        .prefix(&format!("{name}.conflict-"))
+        .tempfile_in(path.parent().unwrap_or(Path::new(".")))
+        .map_err(|e| WriteError::io(path, e))?
+        .into_temp_path();
+    fs::rename(path, &displaced).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => WriteError::Conflict(None),
+        _ => WriteError::io(path, e),
+    })?;
+    let unchanged = || read(&displaced).is_ok_and(|text| text.as_deref() == Some(expected));
+    let result = if unchanged() {
+        install()
+    } else {
+        Err(WriteError::Conflict(None))
+    };
+    if let Err(error) = result {
+        return match displaced.persist_noclobber(path) {
+            Ok(()) => Err(error),
+            Err(e) => Err(preserve(e.path)),
+        };
+    }
+    if !unchanged() || (removing && path.symlink_metadata().is_ok()) {
+        return Err(preserve(displaced));
+    }
+    Ok(())
+}
+
+pub(super) fn backup(path: &Path, text: &str) -> Result<PathBuf, String> {
     let tmp = stage(path, text)?;
     for suffix in 0.. {
         let ext = if suffix == 0 {
@@ -79,7 +171,7 @@ pub(super) fn backup(path: &Path, text: &str) -> Result<(), String> {
         {
             tmp.persist_noclobber(&backup)
                 .map_err(|e| format!("{}: {e}", backup.display()))?;
-            return Ok(());
+            return Ok(backup);
         }
     }
     unreachable!()
@@ -102,13 +194,55 @@ impl Disk {
         }
     }
 
-    pub fn read(&self) -> Snapshot {
+    fn read_files(&self) -> Snapshot {
         let [a, b] = FILES.map(|(name, _)| read(&self.paths.config.join(name)));
         Ok([a?, b?])
     }
 
+    pub fn read(&self) -> Snapshot {
+        let _lock = self.read_lock()?;
+        self.read_files()
+    }
+
+    pub fn read_document(&self, path: &Path) -> Result<Option<String>, String> {
+        let _lock = self.read_lock()?;
+        read(path)
+    }
+
     pub fn changed(&self, files: &Snapshot) -> bool {
         self.files != *files
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        self.paths.config.join(".gazchess-settings.lock")
+    }
+
+    fn read_lock(&self) -> Result<Option<fs::File>, String> {
+        let path = self.lock_path();
+        let lock = || -> io::Result<Option<fs::File>> {
+            let file = match fs::File::open(&path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                result => result?,
+            };
+            file.lock_shared()?;
+            Ok(Some(file))
+        };
+        lock().map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    pub fn lock(&self) -> Result<fs::File, String> {
+        let path = self.lock_path();
+        let lock = || -> io::Result<fs::File> {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)?;
+            file.lock()?;
+            Ok(file)
+        };
+        lock().map_err(|e| format!("{}: {e}", path.display()))
     }
 
     fn decode(&self) -> Result<Preferences, String> {
@@ -153,7 +287,7 @@ impl Disk {
     }
 
     fn verify(&self) -> Result<(), String> {
-        let now = self.read()?;
+        let now = self.read_files()?;
         let before = self.files.as_ref().map_err(Clone::clone)?;
         for (i, (name, _)) in FILES.iter().enumerate() {
             if now[i] != before[i] {
@@ -169,6 +303,7 @@ impl Disk {
     pub fn save(&mut self, prefs: &Preferences, initialize: bool) -> Result<(), String> {
         // Never start from a corrupt or unsupported source, including on first launch.
         let mut previous = self.decode()?;
+        let _lock = self.lock()?;
         // Key bindings are the only separate document. Comparing the complete
         // settings snapshot also accounts for newly introduced sections.
         let keys_unchanged = previous.bindings == prefs.bindings;
@@ -195,32 +330,32 @@ impl Disk {
             }
             let text = source.render(kind, prefs);
             let tmp = stage(&path, &text)?;
-            writes.push((i, path, tmp, text, old.is_some()));
+            writes.push((i, path, tmp, text));
         }
         // Stage both files before replacing either. Re-read after the potentially slow sync.
         let mut committed: Option<(usize, PathBuf, Option<String>)> = None;
-        for (i, path, tmp, text, existing) in writes {
+        for (i, path, tmp, text) in writes {
             let result = self.verify().and_then(|_| {
-                let result = if existing {
-                    tmp.persist(&path)
-                } else {
-                    tmp.persist_noclobber(&path)
-                };
-                result.map_err(|e| format!("{}: {e}", path.display()))
+                #[cfg(test)]
+                before_write(&path, false);
+                let expected = self.files.as_ref().map_err(Clone::clone)?[i].as_deref();
+                write_checked(&path, expected, Some(tmp)).map_err(|e| e.message(&path))
             });
             let files = self.files.as_mut().map_err(|e| e.clone())?;
             if let Err(e) = result {
                 if let Some((index, prior_path, previous)) = committed {
-                    // Roll back our first replacement only while its content is still ours.
-                    if read(&prior_path)? == files[index] {
-                        if let Some(ref old) = previous {
-                            replace(&prior_path, old)?;
-                        } else {
-                            fs::remove_file(&prior_path)
-                                .map_err(|e| format!("{}: {e}", prior_path.display()))?;
-                        }
-                        files[index] = previous;
+                    if read(&prior_path)? != files[index] {
+                        return Err(WriteError::Conflict(None).message(&prior_path));
                     }
+                    let staged = previous
+                        .as_deref()
+                        .map(|old| stage(&prior_path, old))
+                        .transpose()?;
+                    #[cfg(test)]
+                    before_write(&prior_path, true);
+                    write_checked(&prior_path, files[index].as_deref(), staged)
+                        .map_err(|e| e.message(&prior_path))?;
+                    files[index] = previous;
                 }
                 return Err(e);
             }
