@@ -131,7 +131,7 @@ pub fn monitor() -> String {
     }
     line
 }
-pub fn imported(path: &Path) -> Vec<Opening> {
+pub fn imported(path: &Path) -> Result<Vec<Opening>, gazchess_pgn::Error> {
     let mut book = vec![];
     if path
         .extension()
@@ -149,7 +149,7 @@ pub fn imported(path: &Path) -> Vec<Opening> {
             }
         }
     } else {
-        let _ = gazchess_pgn::scan(path, &AtomicBool::new(false), |i, r| {
+        gazchess_pgn::scan(path, &AtomicBool::new(false), |i, r| {
             if let Ok(doc) = r {
                 let line = doc.mainline();
                 if let Some(&node) = line.get(16).or(line.last())
@@ -164,9 +164,24 @@ pub fn imported(path: &Path) -> Vec<Opening> {
                     book.push(o)
                 }
             }
-        });
+        })?;
     }
-    book
+    Ok(book)
+}
+
+#[cfg(test)]
+#[test]
+fn pgn_import_reports_a_file_limit_even_after_valid_openings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("openings.pgn");
+    std::fs::write(&path, "1. e4 *\n").unwrap();
+    assert_eq!(imported(&path).unwrap().len(), 1);
+    std::fs::write(
+        &path,
+        format!("1. e4 *\n{}", "invalid *\n".repeat(gazchess_pgn::MAX_GAMES)),
+    )
+    .unwrap();
+    assert_eq!(imported(&path).unwrap_err(), gazchess_pgn::Error::Large);
 }
 pub fn download(root: &Path) -> Option<Vec<Opening>> {
     use sha2::{Digest, Sha256};

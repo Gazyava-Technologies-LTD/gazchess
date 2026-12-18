@@ -4,14 +4,14 @@ use gazchess_engine::{Config, Player};
 use rusqlite::{Connection, params};
 use std::{
     collections::BTreeSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Sender},
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone)]
@@ -48,23 +48,33 @@ pub struct Run {
     pub tx: Sender<Event>,
 }
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-fn db(path: &std::path::Path) -> Result<Connection> {
+fn db(path: &Path) -> Result<Connection> {
     std::fs::create_dir_all(path)?;
     let c = Connection::open(path.join("arena.sqlite3"))?;
+    c.busy_timeout(Duration::from_secs(2))?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS tours(id INTEGER PRIMARY KEY, setup TEXT NOT NULL, done INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS games(tour INTEGER,idx INTEGER, summary TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY(tour,idx));")?;
     Ok(c)
 }
-pub fn document(path: &std::path::Path, tour: i64, idx: usize) -> Option<gazchess_pgn::Document> {
-    let s: String = db(path)
-        .ok()?
-        .query_row(
+pub fn document(
+    path: &Path,
+    tour: i64,
+    idx: usize,
+) -> std::result::Result<gazchess_pgn::Document, String> {
+    let read = || -> Result<_> {
+        let c = Connection::open_with_flags(
+            path.join("arena.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        c.busy_timeout(Duration::from_secs(2))?;
+        let s: String = c.query_row(
             "SELECT doc FROM games WHERE tour=? AND idx=?",
             params![tour, idx as i64],
             |r| r.get(0),
-        )
-        .ok()?;
-    serde_json::from_str(&s).ok()
+        )?;
+        Ok(serde_json::from_str(&s)?)
+    };
+    read().map_err(|e| e.to_string())
 }
 fn save(c: &mut Connection, played: &Played, g: &Game) -> Result<()> {
     let mut doc = gazchess_pgn::Document::from_game(g, Some(&played.result));
@@ -94,15 +104,15 @@ fn save(c: &mut Connection, played: &Played, g: &Game) -> Result<()> {
     Ok(())
 }
 impl Run {
-    pub fn spawn(self, req: Request) {
+    pub fn spawn(self, req: Request) -> thread::JoinHandle<()> {
         thread::spawn(move || {
-            if let Err(e) = self.run(req) {
-                self.stop.store(true, Ordering::Release);
-                let _ = self.tx.send(Event::Failed(e.to_string()));
-            }
-        });
+            let event = self
+                .run(req)
+                .unwrap_or_else(|e| Event::Failed(e.to_string()));
+            let _ = self.tx.send(event);
+        })
     }
-    fn run(&self, req: Request) -> Result<()> {
+    fn run(&self, req: Request) -> Result<Event> {
         use rusqlite::OptionalExtension;
         let mut c = db(&self.path)?;
         let pending: Option<(i64, String)> = c
@@ -123,13 +133,11 @@ impl Run {
                     Some((id, s)) => Some((id, serde_json::from_str(&s)?)),
                     None => None,
                 };
-                self.tx.send(Event::Loaded(history, pending))?;
-                return Ok(());
+                return Ok(Event::Loaded(history, pending));
             }
             Request::Finish(id) => {
                 c.execute("UPDATE tours SET done=1 WHERE id=?", [id])?;
-                self.tx.send(Event::Done)?;
-                return Ok(());
+                return Ok(Event::Done);
             }
             Request::Start(t) => {
                 if pending.is_some() {
@@ -162,6 +170,23 @@ impl Run {
             .prepare("SELECT idx FROM games WHERE tour=?")?
             .query_map([id], |r| r.get::<_, i64>(0).map(|i| i as usize))?
             .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+        thread::scope(|scope| {
+            let result = self.matches(scope, &mut c, id, &t, &mut done);
+            if result.is_err() {
+                self.stop.store(true, Ordering::Release);
+            }
+            result
+        })
+    }
+
+    fn matches<'scope>(
+        &self,
+        scope: &'scope thread::Scope<'scope, '_>,
+        c: &mut Connection,
+        id: i64,
+        t: &Tour,
+        done: &mut BTreeSet<usize>,
+    ) -> Result<Event> {
         let mut blocked = BTreeSet::new();
         let mut active = BTreeSet::new();
         let (send, recv) = mpsc::channel();
@@ -196,7 +221,7 @@ impl Run {
                 let opening = t.openings[o].clone();
                 let clock = t.clock;
                 active.insert(idx);
-                thread::spawn(move || {
+                thread::Builder::new().spawn_scoped(scope, move || {
                     let cancelled = || stop.load(Ordering::Acquire);
                     let play = || {
                         play_game(
@@ -209,27 +234,24 @@ impl Run {
                             &cancelled,
                         )
                     };
-                    let mut res = play();
-                    if let Err((side, _)) = &res
-                        && !cancelled()
-                        && !seats[*side].gpu
-                    {
-                        res = play();
-                    }
+                    let res =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match play() {
+                            Err((side, _)) if !cancelled() && !seats[side].gpu => play(),
+                            result => result,
+                        }))
+                        .unwrap_or_else(|_| Err((0, "Arena · Player".into())));
                     let _ = send.send((idx, res));
-                });
+                })?;
             }
             if active.is_empty() {
                 break;
             }
             let (idx, res) = recv.recv()?;
             active.remove(&idx);
-            if self.stop.load(Ordering::Acquire) {
-                continue;
-            }
             let (a, b, o) = t.pair(idx);
             let (g, result, error) = match res {
                 Ok((g, r)) => (g, r, None),
+                Err(_) if self.stop.load(Ordering::Acquire) => continue,
                 Err((side, err)) => {
                     let failed = [a, b][side];
                     if t.seats[failed].gpu {
@@ -251,17 +273,16 @@ impl Run {
                 opening: t.openings[o].name.clone(),
                 error,
             };
-            save(&mut c, &played, &g)?;
+            save(c, &played, &g)?;
             done.insert(idx);
             self.tx.send(Event::Saved(Box::new(played)))?;
         }
         if done.len() == t.total() {
             c.execute("UPDATE tours SET done=1 WHERE id=?", [id])?;
-            self.tx.send(Event::Done)?
+            Ok(Event::Done)
         } else {
-            self.tx.send(Event::Paused)?
+            Ok(Event::Paused)
         }
-        Ok(())
     }
 }
 fn play_game(
@@ -341,6 +362,152 @@ fn play_game(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, process::Command};
+
+    #[test]
+    fn shutdown_reaps_a_searching_player_and_resume_keeps_one_row_per_game() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("player.rs");
+        let executable = source.with_extension(std::env::consts::EXE_EXTENSION);
+        fs::write(&source, r#"
+use std::{io::{self, BufRead}, process::Command, time::Duration};
+fn main() {
+    if std::env::args().nth(1).is_some() {
+        std::thread::sleep(Duration::from_secs(30));
+        return;
+    }
+    for line in io::stdin().lock().lines().map_while(Result::ok) {
+        if line == "uci" { println!("uciok"); }
+        if line == "isready" { println!("readyok"); }
+        if line.starts_with("go ") {
+            if std::path::Path::new("stall").exists() && std::path::Path::new("first").exists() {
+                let helper = Command::new(std::env::current_exe().unwrap()).arg("helper").spawn().unwrap();
+                std::fs::write("processes", format!("{} {}", std::process::id(), helper.id())).unwrap();
+                std::thread::sleep(Duration::from_secs(30));
+            }
+            std::fs::write("first", []).unwrap();
+            println!("bestmove d8h4");
+        }
+    }
+}
+"#).unwrap();
+        assert!(
+            Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+                .arg(&source)
+                .arg("-o")
+                .arg(&executable)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::write(root.path().join("stall"), []).unwrap();
+        let entry = Entry {
+            id: "fixture".into(),
+            name: "UCI".into(),
+            version: "1".into(),
+            hardware: "CPU".into(),
+            path: Some(executable),
+            sha: None,
+            weights: None,
+            size: 0,
+            ready: true,
+        };
+        let tour = Tour {
+            seats: vec![Seat::from(&entry, 1, 16), Seat::from(&entry, 1, 32)],
+            clock: [10, 0],
+            scientific: false,
+            games: 2,
+            lanes: 1,
+            openings: vec![Opening::line("mate", "f3 e5 g4").unwrap()],
+        };
+        let (tx, rx) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let run = || Run {
+            path: root.path().into(),
+            entries: vec![entry.clone()],
+            stop: stop.clone(),
+            tx: tx.clone(),
+        };
+        let worker = run().spawn(Request::Start(tour));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let processes: Vec<u32> = loop {
+            if let Ok(pids) = fs::read_to_string(root.path().join("processes")) {
+                let pids: Vec<_> = pids
+                    .split_whitespace()
+                    .map(|pid| pid.parse().unwrap())
+                    .collect();
+                if pids.len() == 2 {
+                    break pids;
+                }
+            }
+            assert!(Instant::now() < deadline, "second UCI search did not start");
+            thread::sleep(Duration::from_millis(5));
+        };
+        stop.store(true, Ordering::Release);
+        loop {
+            match rx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Event::Paused => break,
+                Event::Failed(error) => panic!("{error}"),
+                _ => continue,
+            }
+        }
+        worker.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while processes.iter().copied().any(process_alive) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(processes.into_iter().all(|pid| !process_alive(pid)));
+
+        assert!(
+            matches!(run().run(Request::Load).unwrap(), Event::Loaded(rows, Some((1, _))) if rows.len() == 1)
+        );
+        fs::remove_file(root.path().join("stall")).unwrap();
+        stop.store(false, Ordering::Release);
+        assert!(matches!(
+            run().run(Request::Resume(1)).unwrap(),
+            Event::Done
+        ));
+        assert!(
+            matches!(run().run(Request::Load).unwrap(), Event::Loaded(rows, None)
+            if rows.iter().map(|row| row.idx).eq([0, 1]) && rows.iter().all(|row| row.result == "0-1"))
+        );
+        let integrity: String = db(root.path())
+            .unwrap()
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+    }
+
+    fn process_alive(pid: u32) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rsplit_once(") ")
+                    .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+            })
+        }
+        #[cfg(windows)]
+        {
+            use windows::Win32::{
+                Foundation::{CloseHandle, STILL_ACTIVE},
+                System::Threading::{
+                    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+                },
+            };
+            // SAFETY: the handle is queried and closed in the same scope.
+            unsafe {
+                let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                    return false;
+                };
+                let mut code = 0;
+                let result = GetExitCodeProcess(handle, &mut code);
+                CloseHandle(handle).unwrap();
+                result.unwrap();
+                code == STILL_ACTIVE.0 as u32
+            }
+        }
+    }
+
     #[test]
     fn real_cpu_pair_and_resume() {
         let root = tempfile::tempdir().unwrap();
@@ -392,15 +559,13 @@ mod tests {
         run.run(Request::Start(tour)).unwrap();
         run.stop.store(false, Ordering::Release);
         run.run(Request::Resume(1)).unwrap();
-        run.run(Request::Load).unwrap();
-        let Some(Event::Loaded(rows, Some((1, _)))) = rx.try_iter().last() else {
+        let Event::Loaded(rows, Some((1, _))) = run.run(Request::Load).unwrap() else {
             panic!()
         };
         assert_eq!(rows.len(), 6);
         run.entries[1] = gpu;
         run.run(Request::Resume(1)).unwrap();
-        run.run(Request::Load).unwrap();
-        let Some(Event::Loaded(rows, None)) = rx.try_iter().last() else {
+        let Event::Loaded(rows, None) = run.run(Request::Load).unwrap() else {
             panic!()
         };
         assert_eq!(rows.len(), 12);
@@ -416,8 +581,7 @@ mod tests {
             openings: book(),
         }))
         .unwrap();
-        run.run(Request::Load).unwrap();
-        let Some(Event::Loaded(rows, None)) = rx.try_iter().last() else {
+        let Event::Loaded(rows, None) = run.run(Request::Load).unwrap() else {
             panic!()
         };
         assert_eq!(rows.len(), 14);
@@ -427,5 +591,6 @@ mod tests {
                 .all(|g| g.error.is_some() && g.points().is_none())
         );
         assert!(standings(rows.iter().filter(|g| !g.scientific)).is_empty());
+        assert!(rx.try_iter().any(|e| matches!(e, Event::Saved(_))));
     }
 }

@@ -174,7 +174,7 @@ pub fn scan(
                 i += rest.len() - after_space.len();
                 continue;
             }
-            if mode.complete {
+            if mode.complete || (mode.variation_result && b != b')') {
                 send(base + i)?;
                 mode = Boundary::default();
             }
@@ -197,11 +197,12 @@ pub fn scan(
                 b')' => mode.variation = mode.variation.saturating_sub(1),
                 _ => {}
             }
-            mode.complete = mode.variation == 0
-                && matches!(
-                    &trimmed[begin..i],
-                    b"*" | b"1-0" | b"0-1" | b"1/2-1/2" | b"\xc2\xbd-\xc2\xbd"
-                );
+            let result = matches!(
+                &trimmed[begin..i],
+                b"*" | b"1-0" | b"0-1" | b"1/2-1/2" | b"\xc2\xbd-\xc2\xbd"
+            );
+            mode.complete = result && mode.variation == 0;
+            mode.variation_result = result && mode.variation > 0;
         }
     }
     send(bytes.len())
@@ -395,6 +396,7 @@ struct Boundary {
     variation: usize,
     variation_start: usize,
     variation_end: usize,
+    variation_result: bool,
     closes: bool,
     complete: bool,
     blank: bool,

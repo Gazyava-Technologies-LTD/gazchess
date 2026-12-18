@@ -279,6 +279,38 @@ fn scan_recovers_tagless_games_after_an_unclosed_variation() {
 }
 
 #[test]
+fn scan_recovers_after_a_result_in_an_unclosed_variation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unclosed-result.pgn");
+    for newline in ["\n", "\r\n"] {
+        for result in ["*", "1-0", "0-1", "1/2-1/2"] {
+            let next = "1. c4 e5 *";
+            fs::write(
+                &path,
+                format!("1. e4 (1. d4 {result}{newline}% ) comment{newline}{next}"),
+            )
+            .unwrap();
+            let mut games = Vec::new();
+            scan(&path, &AtomicBool::new(false), |_, game| games.push(game)).unwrap();
+            assert_eq!(games, [Err(Invalid), parse(next)]);
+        }
+    }
+}
+
+#[test]
+fn scan_keeps_nested_multiline_variations_and_percent_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nested.pgn");
+    let first = "1. e4 (1. d4 (1. c4 e5) d5\n% *) comment\n\n2. c4) e5 *";
+    let second = "1. Nf3 *";
+    fs::write(&path, format!("{first}\n{second}")).unwrap();
+    let mut games = Vec::new();
+    scan(&path, &AtomicBool::new(false), |_, game| games.push(game)).unwrap();
+    assert!(parse(first).is_ok());
+    assert_eq!(games, [parse(first), parse(second)]);
+}
+
+#[test]
 fn scan_keeps_blank_lines_inside_variations() {
     let first = "1. e4 (\n\n1. d4 d5)\n1... e5 *";
     let second = "1. c4 *";
