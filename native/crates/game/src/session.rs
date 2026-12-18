@@ -92,19 +92,30 @@ fn candidates<'a>(chess: &'a Chess, target: &'a Board) -> impl Iterator<Item = (
     })
 }
 
-fn transition(chess: &Chess, target: &Board) -> Option<(Move, Option<Move>)> {
+fn transition(
+    game: &Game,
+    chess: &Chess,
+    target: &Board,
+) -> Result<Option<(Move, Option<Move>)>, ()> {
+    if game.automatic_draw_at(chess, None) {
+        return Ok(None);
+    }
     // Prefer a single move. A fast reply may hide the intermediate frame.
     if let Some((m, _)) = candidates(chess, target).find(|(_, next)| next.board() == target) {
-        return Some((m, None));
+        return Ok(Some((m, None)));
     }
+    let mut matched = None;
     for (m, after) in candidates(chess, target) {
-        if let Some((reply, _)) =
-            candidates(&after, target).find(|(_, next)| next.board() == target)
-        {
-            return Some((m, Some(reply)));
+        if game.automatic_draw_at(&after, Some(chess)) {
+            continue;
+        }
+        for (reply, _) in candidates(&after, target).filter(|(_, next)| next.board() == target) {
+            if matched.replace((m, Some(reply))).is_some() {
+                return Err(());
+            }
         }
     }
-    None
+    Ok(matched)
 }
 
 impl Game {
@@ -116,7 +127,7 @@ impl Game {
         if *self.state.chess.board() == target {
             return Some(self.state.uncertain);
         }
-        if self.record_placement(pieces).is_some() {
+        if !self.automatic_draw() && self.record_board(&target).is_some() {
             return Some(false);
         }
         if self.state.uncertain
@@ -124,7 +135,7 @@ impl Game {
         {
             let mut other = self.clone();
             other.state.chess = swapped;
-            if other.record_placement(pieces).is_some() {
+            if !other.automatic_draw() && other.record_board(&target).is_some() {
                 *self = other;
                 return Some(false);
             }
@@ -178,14 +189,17 @@ impl Game {
             return true;
         }
         let mut start = self.state.chess.clone();
-        let mut moves = transition(&start, board);
-        if moves.is_none()
+        let mut moves = transition(self, &start, board);
+        if matches!(moves, Ok(None))
             && self.state.uncertain
             && let Ok(swapped) = start.clone().swap_turn()
         {
             start = swapped;
-            moves = transition(&start, board);
+            moves = transition(self, &start, board);
         }
+        let Ok(moves) = moves else {
+            return false;
+        };
         if let Some((first, reply)) = moves {
             self.state.chess = start;
             // A takeback should return to the turn we observed, even if the
@@ -206,7 +220,7 @@ impl Game {
         }
         // A legal knight shuffle can also restore the initial placement.
         // Only reset when neither a continuation nor a takeback explains it.
-        if *board == Board::new() {
+        if *board == Board::new() && !self.automatic_draw() && !self.state.chess.is_checkmate() {
             *self = Self::default();
             return true;
         }

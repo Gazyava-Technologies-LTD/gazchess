@@ -421,3 +421,93 @@ fn archive_preserves_the_original_double_push_square() {
     assert!(game.pgn_fen().contains(" e3 "));
     assert!(!game.fen().contains(" e3 "));
 }
+#[test]
+fn live_observation_continues_past_fifty_moves_until_seventy_five() {
+    let mut live = game("7k/8/8/8/8/8/8/KR6 w - - 100 51");
+    let mut archive = live.clone();
+    assert!(live.outcome().is_some());
+    archive.record_pgn("b1b2").unwrap();
+    assert_eq!(live.observe(archive.pieces(), &[], false), Some(false));
+    assert_eq!(live.fen(), archive.fen());
+
+    let mut live = game("7k/8/8/8/8/8/8/KR6 w - - 149 75");
+    let mut archive = live.clone();
+    archive.record_pgn("b1b2").unwrap();
+    assert!(live.sync(archive.pieces()));
+    assert!(live.automatic_draw());
+    let mut next = Game::from_fen(&archive.fen().replace(" 150 ", " 0 ")).unwrap();
+    next.record_pgn("h8g8").unwrap();
+    assert_eq!(live.observe(next.pieces(), &[], false), None);
+    assert!(!live.sync(next.pieces()));
+    assert_eq!(live.fen(), archive.fen());
+}
+
+#[test]
+fn live_observation_continues_past_threefold_and_stops_at_fivefold() {
+    let mut live = Game::default();
+    let mut archive = live.clone();
+    for cycle in 0..4 {
+        for uci in ["g1f3", "g8f6", "f3g1", "f6g8"] {
+            archive.record_pgn(uci).unwrap();
+            assert_eq!(live.observe(archive.pieces(), &[], false), Some(false));
+            assert_eq!(live.fen(), archive.fen());
+        }
+        assert_eq!(live.automatic_draw(), cycle == 3);
+    }
+
+    let mut next = Game::default();
+    next.record_pgn("e2e4").unwrap();
+    assert_eq!(live.observe(next.pieces(), &[], false), None);
+    assert!(!live.sync(next.pieces()));
+    assert_eq!(live.plies(), 16);
+}
+
+#[test]
+fn skipped_frame_does_not_guess_a_captured_promotion() {
+    let fen = "1r5k/P7/8/8/8/8/8/K7 w - - 0 1";
+    let mut live = game(fen);
+    let mut target = live.clone();
+    target.record_pgn("a7a8q").unwrap();
+    target.record_pgn("b8a8").unwrap();
+    assert!(!live.sync(target.pieces()));
+    assert_eq!(live.fen(), fen);
+    assert_eq!(live.plies(), 0);
+}
+
+#[test]
+fn screen_castle_exports_a_replayable_pgn_with_only_the_proven_right() {
+    let root = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+    let mut source = game(root);
+    let mut live = Game::default();
+    live.load_screen(source.pieces(), &[]).unwrap();
+    assert_eq!(live.fen(), root.replace("KQkq", "-"));
+    play(&mut source, "e1g1");
+    assert!(live.sync(source.pieces()));
+
+    let pgn = live.to_pgn();
+    let (headers, moves) = pgn.split_once("\n\n").unwrap();
+    let fen = headers
+        .lines()
+        .find_map(|line| line.strip_prefix("[FEN \""))
+        .unwrap()
+        .strip_suffix("\"]")
+        .unwrap();
+    assert_eq!(fen, root.replace("KQkq", "K"));
+    let mut imported = game(fen);
+    let mut tokens = moves.split_whitespace();
+    assert_eq!(tokens.next(), Some("1."));
+    let san = tokens.next().unwrap();
+    assert_eq!(san, "O-O");
+    imported.record_pgn(san).unwrap();
+    assert_eq!(tokens.next(), Some("*"));
+    assert_eq!(imported.pgn_fen(), live.pgn_fen());
+}
+
+#[test]
+fn line_identity_includes_both_root_counters() {
+    let root = Game::default();
+    for counters in ["99 1", "0 70", "99 70"] {
+        let other = game(&root.fen().replace("0 1", counters));
+        assert!(!root.same_line_through(&other, 0), "{counters}");
+    }
+}
