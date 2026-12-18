@@ -487,6 +487,16 @@ async fn engine_round_trip(main: View, cx: &mut AsyncApp) -> Result<(), String> 
             cx.update(power::stop_benchmark);
         }
         wait(main, cx, |v| !v.benchmarking && v.game.fen() == before).await?;
+        // The worker publishes the record only after the asynchronous disk write.
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !stop
+            && cx.update(|cx| power::hub(cx).history.is_empty())
+            && Instant::now() < deadline
+        {
+            cx.background_executor()
+                .timer(Duration::from_millis(12))
+                .await;
+        }
         let count = cx.update(|cx| power::hub(cx).history.len());
         if count != usize::from(!stop) {
             return Err(format!("benchmark failure, reports {count}"));

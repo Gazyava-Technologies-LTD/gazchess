@@ -508,10 +508,8 @@ fn main() {
         }
     }
 
-    #[test]
-    fn real_cpu_pair_and_resume() {
-        let root = tempfile::tempdir().unwrap();
-        let entry = Entry {
+    fn stockfish() -> Entry {
+        Entry {
             id: "stockfish".into(),
             name: "SF".into(),
             version: "19".into(),
@@ -529,7 +527,69 @@ fn main() {
             sha: None,
             weights: None,
             size: 0,
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_cudnn_pair() {
+        use gazchess_components::{Source, install, package};
+        let Some(file) = std::env::var_os("GAZCHESS_TEST_CUDNN") else {
+            return;
         };
+        let root = tempfile::tempdir().unwrap();
+        let pkg = package("lc0-cudnn").unwrap();
+        let item = install(
+            root.path(),
+            pkg.id,
+            Source::Archive(std::path::Path::new(&file)),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        let cpu = stockfish();
+        let gpu = Entry {
+            id: item.id,
+            name: pkg.name.into(),
+            version: item.version,
+            hardware: pkg.hardware.into(),
+            ready: true,
+            weights: Some(item.path.with_file_name(pkg.weights.unwrap().name)),
+            path: Some(item.path),
+            sha: Some(item.sha256),
+            size: item.bytes,
+        };
+        let tour = Tour {
+            seats: vec![Seat::from(&cpu, 1, 16), Seat::from(&gpu, 1, 16)],
+            clock: [30, 0],
+            scientific: true,
+            games: 2,
+            lanes: 1,
+            openings: vec![Opening::line("mate", "f3 e5 g4").unwrap()],
+        };
+        let (tx, _rx) = mpsc::channel();
+        let run = Run {
+            path: root.path().join("arena"),
+            entries: vec![cpu, gpu],
+            stop: Default::default(),
+            tx,
+        };
+        run.run(Request::Start(tour)).unwrap();
+        let Event::Loaded(rows, None) = run.run(Request::Load).unwrap() else {
+            panic!("GPU pair incomplete")
+        };
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0].white.gpu, rows[1].white.gpu);
+        assert!(
+            rows.iter().all(|g| g.result == "0-1" && g.error.is_none()),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn real_cpu_pair_and_resume() {
+        let root = tempfile::tempdir().unwrap();
+        let entry = stockfish();
         let mut gpu = entry.clone();
         gpu.id = "test-gpu".into();
         gpu.hardware = "GPU".into();
