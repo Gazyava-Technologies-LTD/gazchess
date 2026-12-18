@@ -4,7 +4,7 @@
 
 [Version 1.0.0](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/v1.0.0) is in `main`. See [GitHub Releases](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/latest) for the latest public Stable build. Milestone checks track development and [local verification](STABLE.md). Publication and public download checks run separately.
 
-The 1.2 development branch adds [Engine Arena](ENGINE-ARENA.md), Lc0 GPU installation, unlimited benchmark overlays and a title-bar theme picker. Stable downloads remain on the previously published release until promotion.
+Version 1.2 adds [Engine Arena](ENGINE-ARENA.md), Lc0 GPU installation, unlimited benchmark overlays and a title-bar theme picker.
 
 | Milestone | User-visible changes | Acceptance criteria |
 | --- | --- | --- |

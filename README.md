@@ -12,8 +12,8 @@ Choose a package from the [latest stable release](https://github.com/Gazyava-Tec
 
 | Edition | Windows 11 x64 | Ubuntu 24.04 x86_64 |
 | --- | --- | --- |
-| Standard | Run the [MSI](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-standard-windows-x86_64.msi) and open GazChess from Start. | Download the [DEB](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-standard-linux-x86_64.deb), run `sudo apt install ./GazChess-v1.1.0-standard-linux-x86_64.deb` in your downloads folder and open GazChess from the applications menu. |
-| Portable | Extract the [ZIP](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-portable-windows-x86_64.zip) and run `GazChess\GazChess.exe`. | Extract the [tar.gz](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.1.0/GazChess-v1.1.0-portable-linux-x86_64.tar.gz) and run `./GazChess/gazchess`. |
+| Standard | Run the [MSI](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.2.0/GazChess-v1.2.0-standard-windows-x86_64.msi) and open GazChess from Start. | Download the [DEB](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.2.0/GazChess-v1.2.0-standard-linux-x86_64.deb), run `sudo apt install ./GazChess-v1.2.0-standard-linux-x86_64.deb` in your downloads folder and open GazChess from the applications menu. |
+| Portable | Extract the [ZIP](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.2.0/GazChess-v1.2.0-portable-windows-x86_64.zip) and run `GazChess\GazChess.exe`. | Extract the [tar.gz](https://github.com/Gazyava-Technologies-LTD/gazchess/releases/download/v1.2.0/GazChess-v1.2.0-portable-linux-x86_64.tar.gz) and run `./GazChess/gazchess`. |
 | Nightly | Extract the ZIP from a [prerelease](https://github.com/Gazyava-Technologies-LTD/gazchess/releases) when available. Run the EXE. | Extract the prerelease tar.gz and run the binary as above. |
 
 Check your download against `SHA256SUMS.txt` from the same release. Extract archives in full to a writable folder. Portable keeps settings and games in `data/` beside the executable, so copy the entire folder when moving it. Nightly shares the Standard profile.
@@ -84,7 +84,7 @@ Use **Components** to install a [compatible engine](native/crates/components/REA
 
 Choose engines and a common time budget per position to benchmark them. Widget analysis pauses during the test. Overlay any number of saved runs. Hover over the legend to highlight a line. Reports in `benchmarks/uci-*.json` include hardware details and executable paths. Check these before sharing.
 
-In the 1.2 development build, choose **Engine Arena** in the engine menu to play [local tournaments](docs/ENGINE-ARENA.md). Strength comes from game results. Try Quick with four configurations for 12 games, or compare the CPU and GPU editions of Lc0 on the same openings.
+Choose **Engine Arena** in the engine menu to play [local tournaments](docs/ENGINE-ARENA.md). Strength comes from game results. Try Quick with four configurations for 12 games, or compare the CPU and GPU editions of Lc0 on the same openings.
 
 ## Capture and recordings
 

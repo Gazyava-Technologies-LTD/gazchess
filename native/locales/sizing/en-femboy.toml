@@ -1,7 +1,7 @@
 [sizing]
-allow_resize = "Unlock Window Resizing"
-hint = "Tug an edge or corner. You can still swap layouts when resizing is locked."
-remember_sizes = "Remember each layout’s size"
-snap_edges = "Snap to screen edges"
+allow_resize = "Unwock Window Wesizing"
+hint = "Tug an edge ow cownew. Yew can stiww swap wayouts when wesizing is wocked."
+remember_sizes = "Wemembew each wayout’s size"
+snap_edges = "Snap two scween edges"
 snap_distance = "Snap distance"
 unit = "px"

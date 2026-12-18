@@ -1,6 +1,6 @@
 # Engine Arena
 
-In the 1.2 development build, click the engine name in the status bar and choose **Engine Arena**. The window runs local UCI games independently of screen capture. Stockfish is bundled. Two different resource configurations of the same engine can play each other.
+Click the engine name in the status bar and choose **Engine Arena**. The window runs local UCI games independently of screen capture. Stockfish is bundled. Two different resource configurations of the same engine can play each other.
 
 ## Run a tournament
 

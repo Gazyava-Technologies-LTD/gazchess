@@ -1,10 +1,10 @@
-### What’s new in GazChess 1.1.0
+### What’s new in GazChess 1.2.0
 
-- **Smaller title icon.** The 14 px crown follows your theme accent. The launcher and tray keep their original colors.
-- **Faster command search.** Press `Ctrl+Shift+P` to see match counts. Click × to clear the query and press `Ctrl+Z` to bring it back. Use Ctrl with the arrow keys, Backspace or Delete to edit by word in the palette and Library.
-- **Capture privacy.** On Windows, enable **Settings → Widget → Exclude GazChess from screen capture** to hide GazChess windows from supported capture tools. This is off by default. Check your recording preview before sharing. X11 has no universal equivalent. GazChess also masks its widget in manual region previews.
-- **English documentation.** The [guides and screenshots](https://github.com/Gazyava-Technologies-LTD/gazchess/tree/v1.1.0) show the Wide and Widget layouts and explain setup, training and review.
-- **Reliability.** Fixed a debug startup failure in button styling and a release publishing failure caused by temporary GitHub draft links.
+- **Engine Arena.** Open the engine menu to run local round robins. Follow live boards, resume interrupted tournaments and save individual games to your Library.
+- **Strength.** Compare relative Elo by configuration, tournament and clock. Scientific results have a separate pool. Benchmark overlays now accept more than three runs.
+- **Hardware.** Inspect CPU features and available sensors. Smart Install suggests a Windows Lc0 GPU package and runs a test search. Linux users can approve an installed Lc0 executable.
+- **Themes and language.** Preview built-in and custom themes in the title bar. English (Femboy) now uses playful uwu spelling.
+- **Capture fix.** Uncertain readings stay in the widget. Click Check position to open review.
 
 ### Installation
 
