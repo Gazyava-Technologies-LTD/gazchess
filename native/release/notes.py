@@ -24,8 +24,9 @@ VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
 STABLE = re.compile(rf"v({VERSION})")
 NIGHTLY = re.compile(r"nightly-([0-9]{8})-([a-f0-9]{8})")
 SUMS = "SHA256SUMS.txt"
-UNAVAILABLE = "Пока недоступно"
-DOWNLOADS = "## Скачать GazChess"
+UNAVAILABLE = "Not available"
+DOWNLOADS = "## Download GazChess"
+LEGACY_DOWNLOADS = "## Скачать GazChess"
 CHANGELOG = "## Changelog"
 SYSTEMS = ("windows", "linux")
 MAX_SUMS = 64 * 1024
@@ -280,26 +281,33 @@ def channel(release, base, *, current=False, local=None, verify=False):
     return Channel(label, packages, sums)
 
 
-def table(stable, nightly):
+def table(stable, nightly, *, legacy_labels=False):
+    # Existing public releases keep their original, verifiable download tables.
+    heading = LEGACY_DOWNLOADS if legacy_labels else DOWNLOADS
+    unavailable = "Пока недоступно" if legacy_labels else UNAVAILABLE
+    edition = "Издание" if legacy_labels else "Edition"
+    standard = ("Установщик", "Пакет") if legacy_labels else ("Installer", "Package")
+    previous = "Предыдущий стабильный выпуск" if legacy_labels else "Previous stable release"
+
     def link(asset, text, bold=False):
         if not asset:
-            return UNAVAILABLE
+            return unavailable
         url = f"[{text}]({asset.url})"
         return f"**{url}**" if bold else url
 
-    lines = [DOWNLOADS, "", "| Издание | Windows x64 | Linux x86_64 |", "| --- | --- | --- |"]
+    lines = [heading, "", f"| {edition} | Windows x64 | Linux x86_64 |", "| --- | --- | --- |"]
     for title, source in [("Standard", stable), ("Portable", stable), ("Nightly", nightly)]:
         bold = title == "Standard"
-        captions = ("Установщик", "Пакет") if bold else ("ZIP", "tar.gz")
+        captions = standard if bold else ("ZIP", "tar.gz")
         cells = [f"**{title}**" + (f" · {source.label}" if source.label else "")]
         for system, text in zip(SYSTEMS, captions):
             cells.append(link(source.packages.get((title.lower(), system)), text, bold))
         lines.append("| " + " | ".join(cells) + " |")
     lines.append("")
     if stable.legacy:
-        lines.extend([f"[Предыдущий стабильный выпуск {stable.label}]({stable.legacy})", ""])
+        lines.extend([f"[{previous} {stable.label}]({stable.legacy})", ""])
     lines.append(" · ".join(
-        link(source.sums, f"SHA-256 {name}") if source.sums else f"SHA-256 {name} · {UNAVAILABLE}"
+        link(source.sums, f"SHA-256 {name}") if source.sums else f"SHA-256 {name} · {unavailable}"
         for name, source in [("Stable", stable), ("Nightly", nightly)]
     ))
     return "\n".join(lines)
@@ -355,6 +363,7 @@ def run(args):
         if re.fullmatch(r"[0-9a-f]{40}", target):
             require(target == args.commit, "Nightly targets a different commit")
 
+    legacy_labels = False
     verify = args.command == "verify"
     if verify:
         require(release and published(release), f"{tag} is not publicly available")
@@ -362,7 +371,8 @@ def run(args):
         latest_stable(releases, args.latest)
         text = release["body"].replace("\r\n", "\n")
         require("{{" not in text and "}}" not in text, "Unresolved release template")
-        for heading in [DOWNLOADS, CHANGELOG]:
+        legacy_labels = text.startswith(LEGACY_DOWNLOADS)
+        for heading in [LEGACY_DOWNLOADS if legacy_labels else DOWNLOADS, CHANGELOG]:
             require(text.splitlines().count(heading) == 1, f"Expected exactly one {heading}")
         block, _, changes = text.partition(CHANGELOG)
         require(changes.strip(), "Missing changelog")
@@ -382,7 +392,8 @@ def run(args):
 
     current = channel(release, base, current=True, local=local, verify=verify)
     secondary = channel(other, base, verify=verify)
-    expected = table(secondary, current) if nightly else table(current, secondary)
+    channels = (secondary, current) if nightly else (current, secondary)
+    expected = table(*channels, legacy_labels=legacy_labels)
     if verify:
         require(block.rstrip() == expected, "Public download table does not match release assets")
         print(f"Verified public links and SHA-256 for {tag}")

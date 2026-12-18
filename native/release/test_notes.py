@@ -151,6 +151,18 @@ class ReleaseTests(unittest.TestCase):
         self.cli("verify", STABLE)
         self.cli("verify", STABLE, latest="", error="No Latest")
 
+    def test_english_downloads_and_historical_verification(self):
+        self.release(STABLE, draft=True)
+        body = self.render(STABLE)
+        self.assertTrue(body.startswith("## Download GazChess"))
+        for label, old in [
+            ("Download GazChess", "Скачать GazChess"), ("Edition", "Издание"),
+            ("Installer", "Установщик"), ("Package", "Пакет"), ("Not available", "Пока недоступно"),
+        ]:
+            body = body.replace(label, old)
+        self.publish_fixture(STABLE, body)
+        self.cli("verify", STABLE)
+
     def test_first_nightly_links_legacy_page(self):
         self.release(NIGHTLY, draft=True)
         old = self.release("v0.2.1")
@@ -286,7 +298,7 @@ class ReleaseTests(unittest.TestCase):
     def test_bad_manifest_or_published_table_is_rejected(self):
         current = self.release(STABLE, draft=True)
         body = self.render(STABLE)
-        self.publish_fixture(STABLE, body.replace("Установщик", "Пакет"))
+        self.publish_fixture(STABLE, body.replace("Installer", "Package"))
         self.cli("verify", STABLE, error="Public download table")
         self.publish_fixture(STABLE, body + body)
         self.cli("verify", STABLE, error="Expected exactly one")
