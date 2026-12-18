@@ -8,8 +8,9 @@ use gpui::{prelude::*, *};
 use serde_json::Value;
 use std::{
     env::{self, consts},
+    io::Read,
     path::PathBuf,
-    sync::{Arc, LazyLock, Weak},
+    sync::{Arc, LazyLock, Mutex, Weak},
     time::{Duration, Instant},
 };
 use ureq::{
@@ -22,6 +23,8 @@ const FIRST_PAGE: &str = "https://api.github.com/repos/Gazyava-Technologies-LTD/
 const CHANNEL: &str = env!("GAZCHESS_CHANNEL");
 const VERSION: &str = concat!("GazChess v", env!("CARGO_PKG_VERSION"));
 const COMPANY: &str = "Gazyava Technologies LTD";
+// Winsock can leave a pending recv blocked after socket shutdown.
+const READ_TIMEOUT: Duration = Duration::from_millis(1250);
 pub(crate) const SIGNATURE: &str = "gazyava forever.";
 pub(crate) static WORDMARK: LazyLock<Arc<RenderImage>> = LazyLock::new(|| {
     let mark = image::load_from_memory(include_bytes!(concat!(env!("OUT_DIR"), "/wordmark.png")))
@@ -109,6 +112,7 @@ fn contributors(
     open: Weak<()>,
     mut get: impl FnMut(&str, Duration) -> Option<Response<Body>>,
 ) -> Option<Arc<[Author]>> {
+    const LIMIT: usize = 2 * 1024 * 1024;
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut url = FIRST_PAGE.to_owned();
     let mut authors = Vec::new();
@@ -123,12 +127,22 @@ fn contributors(
         if response.status() != 200 || open.strong_count() == 0 {
             return None;
         }
-        let body = response
-            .body_mut()
-            .with_config()
-            .limit(2 * 1024 * 1024)
-            .read_to_vec()
-            .ok()?;
+        let mut body = Vec::new();
+        let mut chunk = [0; 8192];
+        let mut reader = response.body_mut().as_reader().take(LIMIT as u64 + 1);
+        loop {
+            if open.strong_count() == 0 {
+                return None;
+            }
+            let count = reader.read(&mut chunk).ok()?;
+            if count == 0 {
+                break;
+            }
+            body.extend_from_slice(&chunk[..count]);
+        }
+        if body.len() > LIMIT || open.strong_count() == 0 {
+            return None;
+        }
         let entries: Vec<Value> = serde_json::from_slice(&body).ok()?;
         if entries.is_empty() {
             return None;
@@ -144,8 +158,7 @@ fn contributors(
     unreachable!()
 }
 
-fn github(open: Weak<()>) -> Option<Arc<[Author]>> {
-    let agent = ureq::agent();
+fn github(open: Weak<()>, agent: &ureq::Agent) -> Option<Arc<[Author]>> {
     contributors(open, |url, timeout| {
         agent
             .get(url)
@@ -157,10 +170,29 @@ fn github(open: Weak<()>) -> Option<Arc<[Author]>> {
             .config()
             .max_redirects(0)
             .timeout_global(Some(timeout))
+            .timeout_per_read(Some(READ_TIMEOUT))
             .build()
             .call()
             .ok()
     })
+}
+
+struct ContributorRequest {
+    open: Option<Arc<()>>,
+    agent: ureq::Agent,
+}
+
+impl Drop for ContributorRequest {
+    fn drop(&mut self) {
+        drop(self.open.take());
+        self.agent.clone().shutdown();
+    }
+}
+
+fn try_github(open: &Weak<()>, agent: &ureq::Agent) -> Option<Option<Arc<[Author]>>> {
+    static FETCH: Mutex<()> = Mutex::new(());
+    let _active = FETCH.try_lock().ok()?;
+    Some(github(open.clone(), agent))
 }
 
 #[derive(Default)]
@@ -282,16 +314,26 @@ pub(crate) struct About {
     copied: Option<String>,
     show_license: bool,
     crown: Crown,
-    // Dropping the panel invalidates only this request, including between pages.
-    _open: Arc<()>,
+    _request: ContributorRequest,
 }
 
 impl About {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let open = Arc::new(());
         let alive = Arc::downgrade(&open);
+        let agent = ureq::agent();
+        let worker_agent = agent.clone();
+        let executor = cx.background_executor().clone();
         let local = cx.background_spawn(async { Bundle::inspect() });
-        let remote = cx.background_spawn(async move { github(alive) });
+        let remote = cx.background_spawn(async move {
+            while alive.strong_count() != 0 {
+                if let Some(result) = try_github(&alive, &worker_agent) {
+                    return result;
+                }
+                executor.timer(Duration::from_millis(25)).await;
+            }
+            None
+        });
         cx.spawn(async move |view, cx| {
             let bundle = local.await;
             if view
@@ -317,7 +359,10 @@ impl About {
             copied: None,
             show_license: false,
             crown: Crown::default(),
-            _open: open,
+            _request: ContributorRequest {
+                open: Some(open),
+                agent,
+            },
         }
     }
 
@@ -604,6 +649,7 @@ impl Render for About {
                 )
             })
             .child(author_list(&self.authors, t))
+            .children(capture_warning(cx, t))
             .child(
                 column()
                     .border_t_1()
@@ -620,9 +666,24 @@ impl Render for About {
     }
 }
 
+fn capture_warning(_cx: &App, _t: Theme) -> Option<Div> {
+    #[cfg(windows)]
+    if crate::privacy::capture_failed(_cx) {
+        return Some(
+            div()
+                .text_color(rgb(_t.text))
+                .child(tr("settings.capture_failed")),
+        );
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Author, Bundle, FIRST_PAGE, VERSION, contributors, diagnostics};
+    use super::{
+        Author, Bundle, ContributorRequest, FIRST_PAGE, READ_TIMEOUT, VERSION, contributors,
+        diagnostics,
+    };
     use gazchess_i18n::tr;
     use serde_json::{Value, json};
     use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -792,6 +853,71 @@ mod tests {
         })
         .unwrap();
         assert!(matches!(&current[..], [Author::Account {login, ..}] if login == "new"));
+    }
+
+    #[test]
+    fn closing_about_interrupts_an_active_body_read() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            sync::mpsc,
+            thread,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (release, stalled) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n[")
+                .unwrap();
+            let _ = stalled.recv_timeout(Duration::from_secs(7));
+        });
+        let open = Arc::new(());
+        let weak = Arc::downgrade(&open);
+        let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().proxy(None).build());
+        let client = agent.clone();
+        let request = ContributorRequest {
+            open: Some(open),
+            agent,
+        };
+        let (headers, received) = mpsc::channel();
+        let (finish, done) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let result = contributors(weak, |_, timeout| {
+                let response = client
+                    .get(&url)
+                    .config()
+                    .timeout_global(Some(timeout))
+                    .timeout_per_read(Some(READ_TIMEOUT))
+                    .build()
+                    .call()
+                    .ok()?;
+                headers.send(()).unwrap();
+                Some(response)
+            });
+            finish.send(result.is_none()).unwrap();
+        });
+        received.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(done.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(request);
+        let cancelled = done.recv_timeout(Duration::from_secs(2));
+        let _ = release.send(());
+        worker.join().unwrap();
+        server.join().unwrap();
+        assert!(cancelled.unwrap());
     }
 
     #[test]

@@ -178,30 +178,34 @@ pub struct Approval {
     pub external: ExternalEngine,
     pub size: u64,
     pub capabilities: Capabilities,
+    canonical: PathBuf,
 }
 fn digest(path: &Path) -> Result<(String, u64), String> {
-    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    if !file
-        .metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024 * 1024)
-    {
+    const LIMIT: u64 = 1024 * 1024 * 1024;
+    let file = crate::art::open_regular(path).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > LIMIT {
         return Err(path.display().to_string());
     }
     let mut hasher = Sha256::new();
-    let size = file.metadata().map_err(|e| e.to_string())?.len();
     use std::io::Read;
+    let mut file = file.take(LIMIT + 1);
+    let mut size = 0;
     let mut buffer = [0; 65536];
     loop {
         let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
         }
+        size += n as u64;
         hasher.update(&buffer[..n]);
+    }
+    if size > LIMIT {
+        return Err(path.display().to_string());
     }
     Ok((hex::encode(hasher.finalize()), size))
 }
 
-fn trusted_file(folder: &Path, record: &ExternalEngine) -> PathBuf {
+fn legacy_file(folder: &Path, record: &ExternalEngine) -> PathBuf {
     folder.join(format!(
         "{}.txt",
         hex::encode(Sha256::digest(
@@ -209,28 +213,86 @@ fn trusted_file(folder: &Path, record: &ExternalEngine) -> PathBuf {
         ))
     ))
 }
-fn known(folder: &Path, record: &ExternalEngine) -> bool {
-    std::fs::read_to_string(trusted_file(folder, record)).is_ok_and(|s| s == record.sha256)
+
+fn trust_file(folder: &Path, canonical: &Path) -> PathBuf {
+    let key = hex::encode(Sha256::digest(canonical.as_os_str().as_encoded_bytes()));
+    folder.join(format!("path-{key}.txt"))
 }
+
+fn approved_hash(path: &Path, expected: &str) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    crate::art::open_regular(path)?
+        .take(65)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes == expected.as_bytes())
+}
+
+fn known(folder: &Path, canonical: &Path, record: &ExternalEngine) -> bool {
+    if record.sha256.len() != 64 || !record.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    match approved_hash(&trust_file(folder, canonical), &record.sha256) {
+        Ok(matches) => matches,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            approved_hash(&legacy_file(folder, record), &record.sha256).unwrap_or(false)
+        }
+        Err(_) => false,
+    }
+}
+
+fn write_trust(folder: &Path, canonical: &Path, hash: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(hash.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(trust_file(folder, canonical))?;
+    Ok(())
+}
+
+fn local_engine_path(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    if !matches!(path.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)|std::path::Prefix::VerbatimDisk(_)))
+    {
+        return Err("power.bad_path".into());
+    }
+    if !path.is_absolute() || !crate::art::local_file_path(path) {
+        return Err("power.bad_path".into());
+    }
+    Ok(())
+}
+
+fn canonical_engine(path: &Path) -> Result<PathBuf, String> {
+    local_engine_path(path)?;
+    let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+    local_engine_path(&canonical)?;
+    Ok(canonical)
+}
+
+fn revoke(folder: &Path, canonical: &Path) -> Result<(), String> {
+    // Keep an empty record to prevent fallback to any legacy hash for this path.
+    write_trust(folder, canonical, "").map_err(|e| e.to_string())
+}
+
 fn verify(
     path: &Path,
     existing: Option<&ExternalEngine>,
     trust: &Path,
 ) -> Result<Approval, String> {
     if let Some(record) = existing
-        && (!known(trust, record) || path != Path::new(&record.path))
+        && (path != Path::new(&record.path) || !known(trust, path, record))
     {
         return Err("power.untrusted".into());
     }
-    #[cfg(windows)]
-    if !matches!(path.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)|std::path::Prefix::VerbatimDisk(_)))
+    let canonical = canonical_engine(path)?;
+    if let Some(record) = existing
+        && path != canonical
+        && !known(trust, &canonical, record)
     {
-        return Err("power.bad_path".into());
+        return Err("power.untrusted".into());
     }
-    if !path.is_absolute() {
-        return Err("power.bad_path".into());
-    }
-    let (sha256, size) = digest(path)?;
+    let (sha256, size) = digest(&canonical)?;
     if let Some(record) = existing {
         if record.sha256 != sha256 {
             return Err("power.untrusted".into());
@@ -240,14 +302,18 @@ fn verify(
             external: record.clone(),
             size,
             capabilities: Capabilities::default(),
+            canonical,
         });
     }
-    let path_str = path.to_str().ok_or("power.bad_path")?.to_owned();
-    let capabilities = uci::probe_verified(path, &sha256)?;
-    if digest(path)?.0 != sha256 {
+    let path_str = canonical.to_str().ok_or("power.bad_path")?.to_owned();
+    let capabilities = uci::probe_verified(&canonical, &sha256)?;
+    if digest(&canonical)?.0 != sha256 {
         return Err("power.untrusted".into());
     }
-    let id = format!("user-{}", &sha256[..16]);
+    let id = format!(
+        "user-{}",
+        &hex::encode(Sha256::digest(path_str.as_bytes()))[..16]
+    );
     let name: String = capabilities
         .name
         .chars()
@@ -264,15 +330,12 @@ fn verify(
         path: path_str,
         sha256,
     };
-    {
-        std::fs::create_dir_all(trust).map_err(|e| e.to_string())?;
-        std::fs::write(trusted_file(trust, &external), &external.sha256)
-            .map_err(|e| e.to_string())?;
-    }
+    write_trust(trust, &canonical, &external.sha256).map_err(|e| e.to_string())?;
     Ok(Approval {
         external,
         size,
         capabilities,
+        canonical,
     })
 }
 
@@ -293,6 +356,7 @@ pub struct Hub {
     pub feedback: Option<String>,
     pub updates: Vec<String>,
     pub series: Option<reports::Series>,
+    report_writes: reports::Writes,
     pub revision: u64,
 }
 impl Global for Hub {}
@@ -409,6 +473,8 @@ pub fn install(cx: &mut App) {
         benchmarks: benchmarks.clone(),
         ..Default::default()
     });
+    cx.observe_global::<crate::preferences::Active>(jobs::invalidate_probes)
+        .detach();
     let job = cx.background_spawn(async move {
         let machine = Machine::detect();
         // These are also the targets of the "Open folder" buttons.
@@ -420,9 +486,7 @@ pub fn install(cx: &mut App) {
 
         let mut approvals = vec![];
         for e in references {
-            if known(&trust, &e)
-                && let Ok(a) = verify(Path::new(&e.path), Some(&e), &trust)
-            {
+            if let Ok(a) = verify(Path::new(&e.path), Some(&e), &trust) {
                 approvals.push(a);
             }
         }
@@ -472,7 +536,8 @@ mod tests {
             "power.untrusted"
         );
         std::fs::create_dir_all(&trust).unwrap();
-        std::fs::write(trusted_file(&trust, &record), &record.sha256).unwrap();
+        let canonical = canonical_engine(&p).unwrap();
+        std::fs::write(legacy_file(&trust, &record), &record.sha256).unwrap();
         assert_eq!(verify(&p, Some(&record), &trust).unwrap().external, record);
         assert!(verify(&dir.path().join("other"), Some(&record), &trust).is_err());
         std::fs::write(&p, "modified").unwrap();
@@ -481,7 +546,41 @@ mod tests {
             sha256: digest(&p).unwrap().0,
             ..record
         };
-        assert!(!known(&trust, &modified));
+        assert!(!known(&trust, &canonical, &modified));
+    }
+
+    #[test]
+    fn replacing_an_approval_and_forgetting_revokes_legacy_hashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust = dir.path().join("trusted-uci");
+        let path = dir.path().join("engine");
+        std::fs::write(&path, "version 1").unwrap();
+        let canonical = canonical_engine(&path).unwrap();
+        let v1 = ExternalEngine {
+            id: "user-legacy".into(),
+            name: "Old engine".into(),
+            path: path.to_str().unwrap().into(),
+            sha256: digest(&path).unwrap().0,
+        };
+        std::fs::create_dir_all(&trust).unwrap();
+        std::fs::write(legacy_file(&trust, &v1), &v1.sha256).unwrap();
+        assert!(verify(&path, Some(&v1), &trust).is_ok());
+        write_trust(&trust, &canonical, &v1.sha256).unwrap();
+        std::fs::write(&path, "version 2").unwrap();
+        let v2 = ExternalEngine {
+            path: canonical.to_str().unwrap().into(),
+            sha256: digest(&path).unwrap().0,
+            ..v1.clone()
+        };
+        write_trust(&trust, &canonical, &v2.sha256).unwrap();
+        assert!(verify(&canonical, Some(&v2), &trust).is_ok());
+        assert!(!known(&trust, &canonical, &v1));
+        revoke(&trust, &canonical).unwrap();
+        std::fs::write(&path, "version 1").unwrap();
+        assert_eq!(
+            verify(&path, Some(&v1), &trust).unwrap_err(),
+            "power.untrusted"
+        );
     }
     #[test]
     fn profiles_obey_cpu_ram_and_uci_limits() {

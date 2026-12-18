@@ -2,6 +2,7 @@
 //! All six built-in sets are original GazChess artwork, licensed AGPL-3.0-only.
 mod builtin;
 mod import;
+pub(crate) use import::is_link;
 
 use gazchess_i18n::tr;
 use std::{fmt, fs, path::Path, sync::Arc};
@@ -9,6 +10,15 @@ use std::{fmt, fs, path::Path, sync::Arc};
 const NAMES: [&str; 12] = [
     "wp", "wn", "wb", "wr", "wq", "wk", "bp", "bn", "bb", "br", "bq", "bk",
 ];
+
+pub(crate) fn valid_user_id(id: &str) -> bool {
+    id.strip_prefix("user-").is_some_and(|s| {
+        (1..=64).contains(&s.len())
+            && s.as_bytes()[0].is_ascii_alphanumeric()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    })
+}
 
 #[derive(Clone)]
 pub(crate) struct Set(Arc<Artwork>);
@@ -59,15 +69,7 @@ impl Set {
 
     pub fn install(&self, root: &Path, id: &str) -> Result<(), String> {
         let err = |_| tr("pieces.install").to_owned();
-        if self.0.files.is_empty()
-            || !id.strip_prefix("user-").is_some_and(|s| {
-                (1..=64).contains(&s.len())
-                    && s.as_bytes()[0].is_ascii_alphanumeric()
-                    && s.bytes().all(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
-                    })
-            })
-        {
+        if self.0.files.is_empty() || !valid_user_id(id) {
             return Err(tr("pieces.install").into());
         }
         fs::create_dir_all(root).map_err(err)?;

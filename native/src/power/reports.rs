@@ -1,7 +1,13 @@
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::{
+    fs,
+    io::{self, Read},
+};
 use uci::{Benchmark, Report};
+
+const LIMIT: usize = 2_000_000;
+const HISTORY_LIMIT: usize = 32_000_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Record {
@@ -46,6 +52,23 @@ fn save(folder: &Path, record: &Record) -> std::io::Result<()> {
     Err(std::io::ErrorKind::AlreadyExists.into())
 }
 pub(super) fn read(folder: &Path) -> Vec<Record> {
+    read_history(folder, HISTORY_LIMIT)
+}
+
+fn read_report(file: impl Read, budget: &mut usize) -> io::Result<Option<Record>> {
+    let mut bytes = Vec::new();
+    let read = file
+        .take((LIMIT + 1).min(*budget) as u64)
+        .read_to_end(&mut bytes);
+    *budget -= bytes.len();
+    read?;
+    if bytes.len() > LIMIT || *budget == 0 {
+        return Ok(None);
+    }
+    Ok(serde_json::from_slice(&bytes).ok())
+}
+
+fn read_history(folder: &Path, mut budget: usize) -> Vec<Record> {
     let Ok(items) = fs::read_dir(folder) else {
         return vec![];
     };
@@ -58,16 +81,17 @@ pub(super) fn read(folder: &Path) -> Vec<Record> {
         })
         .collect::<Vec<_>>();
     paths.sort_unstable_by_key(|e| std::cmp::Reverse(e.file_name()));
-    let mut rows: Vec<Record> = paths
-        .into_iter()
-        .take(250)
-        .filter_map(|e| {
-            if e.metadata().ok()?.len() > 2_000_000 {
-                return None;
-            }
-            serde_json::from_slice(&fs::read(e.path()).ok()?).ok()
-        })
-        .collect();
+    let mut rows = Vec::new();
+    for entry in paths.into_iter().take(250) {
+        if budget == 0 {
+            break;
+        }
+        if let Ok(file) = crate::art::open_regular(&entry.path())
+            && let Ok(Some(row)) = read_report(file, &mut budget)
+        {
+            rows.push(row);
+        }
+    }
     rows.sort_by_key(|r| std::cmp::Reverse(r.unix_ms));
     rows
 }
@@ -76,6 +100,14 @@ struct Candidate {
     entry: Entry,
     config: Config,
 }
+
+#[derive(Default)]
+pub(super) struct Writes {
+    run: u64,
+    pending: usize,
+    failed: bool,
+}
+
 pub struct Series {
     pub name: String,
     pub progress: (usize, usize),
@@ -115,6 +147,10 @@ pub fn run_benchmark(cx: &mut App, task: Task, ids: Vec<String>, ms: u32) {
     let job = Benchmark::start(active.config.clone(), ms);
     let total = job.progress().1 * (1 + selected.len());
     let h = cx.global_mut::<Hub>();
+    h.report_writes = Writes {
+        run: h.report_writes.run + 1,
+        ..Default::default()
+    };
     h.series = Some(Series {
         name: active.entry.name.clone(),
         progress: (0, total),
@@ -156,6 +192,7 @@ pub(super) fn poll(cx: &mut App) {
     };
     let mut write = None;
     if series.stopped {
+        h.report_writes.failed = true;
         h.feedback = Some("components.cancelled".into());
     } else {
         match result {
@@ -185,11 +222,12 @@ pub(super) fn poll(cx: &mut App) {
                     ram: h.machine.ram,
                     report,
                 };
-                h.history.insert(0, record.clone());
-                h.history.truncate(250);
                 write = Some((h.benchmarks.clone(), record));
             }
-            Err(error) => h.feedback = Some(error),
+            Err(error) => {
+                h.report_writes.failed = true;
+                h.feedback = Some(error);
+            }
         }
     }
     if let Some(next) = series.remaining.pop_front() {
@@ -202,31 +240,55 @@ pub(super) fn poll(cx: &mut App) {
         h.series = None;
         h.revision += 1;
     }
-    if write.is_some() && h.series.is_none() {
-        crate::alerts::post("experience.bench", cx);
-    }
     if let Some((folder, record)) = write {
-        let task = cx.background_spawn(async move { save(&folder, &record) });
+        let run = h.report_writes.run;
+        h.report_writes.pending += 1;
+        let task = cx.background_spawn(async move { save(&folder, &record).map(|()| record) });
         cx.spawn(async move |cx| {
-            if let Err(e) = task.await {
-                cx.update(|cx| {
-                    cx.global_mut::<Hub>().feedback = Some(e.to_string());
-                    cx.refresh_windows();
-                });
-            }
+            let result = task.await;
+            cx.update(|cx| {
+                if finish_write(cx.global_mut::<Hub>(), run, result) {
+                    crate::alerts::post("experience.bench", cx);
+                }
+                cx.refresh_windows();
+            });
         })
         .detach();
     }
     cx.refresh_windows();
 }
 
+fn finish_write(h: &mut Hub, run: u64, result: io::Result<Record>) -> bool {
+    let current = h.report_writes.run == run;
+    if current {
+        h.report_writes.pending -= 1;
+    }
+    match result {
+        Ok(record) => {
+            let index = h
+                .history
+                .partition_point(|old| old.unix_ms > record.unix_ms);
+            h.history.insert(index, record);
+            h.history.truncate(250);
+            h.revision += 1;
+            current && h.series.is_none() && h.report_writes.pending == 0 && !h.report_writes.failed
+        }
+        Err(error) => {
+            if current {
+                h.report_writes.failed = true;
+                h.feedback = Some(error.to_string());
+            }
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn repeat_keeps_both_and_ignores_invalid_and_vision_files() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut record = Record {
+
+    fn fixture() -> Record {
+        Record {
             id: "x".into(),
             version: "v1".into(),
             size: 1,
@@ -250,7 +312,13 @@ mod tests {
                 cpu_ms: None,
                 runs: vec![uci::Measurement::default()],
             },
-        };
+        }
+    }
+
+    #[test]
+    fn repeat_keeps_both_and_ignores_invalid_and_vision_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut record = fixture();
         assert_eq!(record.efficiency(), None);
         record.report.cpu_ms = Some(50);
         assert_eq!(record.efficiency(), Some(20.));
@@ -263,5 +331,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read(folder.path()).len(), 2);
+    }
+
+    #[test]
+    fn report_reader_stops_at_one_byte_over_limit_and_caps_total_history() {
+        let mut source = io::Cursor::new(vec![b' '; LIMIT * 2]);
+        let mut budget = HISTORY_LIMIT;
+        assert!(read_report(&mut source, &mut budget).unwrap().is_none());
+        assert_eq!(source.position(), LIMIT as u64 + 1);
+        assert_eq!(budget, HISTORY_LIMIT - LIMIT - 1);
+
+        let folder = tempfile::tempdir().unwrap();
+        let bytes = serde_json::to_vec(&fixture()).unwrap();
+        for index in 0..5 {
+            fs::write(folder.path().join(format!("uci-{index}.json")), &bytes).unwrap();
+        }
+        assert_eq!(read_history(folder.path(), 2 * bytes.len() + 1).len(), 2);
+    }
+
+    #[test]
+    fn late_failed_write_keeps_new_run_feedback_and_history() {
+        let mut hub = Hub {
+            report_writes: Writes {
+                run: 1,
+                pending: 1,
+                failed: false,
+            },
+            ..Hub::default()
+        };
+        let folder = tempfile::NamedTempFile::new().unwrap();
+        let record = fixture();
+        let delayed = save(folder.path(), &record).map(|()| record);
+        assert!(delayed.is_err());
+        assert!(hub.history.is_empty());
+        hub.report_writes.run = 2;
+        hub.feedback = Some("run 2 status".into());
+        assert!(!finish_write(&mut hub, 1, delayed));
+        assert_eq!(hub.feedback.as_deref(), Some("run 2 status"));
+        assert!(hub.history.is_empty());
+        hub.feedback = None;
+        let dir = tempfile::tempdir().unwrap();
+        let record = fixture();
+        let saved = save(dir.path(), &record).map(|()| record);
+        assert!(finish_write(&mut hub, 2, saved));
+        assert_eq!(hub.history.len(), 1);
     }
 }
