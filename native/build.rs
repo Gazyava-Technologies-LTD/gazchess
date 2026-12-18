@@ -1,4 +1,8 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn git(args: &[&str]) -> Option<String> {
     let output = Command::new("git").args(args).output().ok()?;
@@ -11,20 +15,21 @@ fn git(args: &[&str]) -> Option<String> {
 fn build_info() {
     // HEAD can name a branch, or contain the commit itself in a detached checkout.
     // Ask Git for paths so linked worktrees and packed refs work too.
-    for name in [
-        Some("HEAD".into()),
-        Some("logs/HEAD".into()),
-        git(&["symbolic-ref", "-q", "HEAD"]),
-        Some("packed-refs".into()),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if let Some(path) = git(&["rev-parse", "--git-path", &name])
-            && std::path::Path::new(&path).is_file()
+    for name in ["HEAD", "logs/HEAD", "packed-refs"] {
+        if let Some(path) = git(&["rev-parse", "--git-path", name])
+            && Path::new(&path).is_file()
         {
             println!("cargo:rerun-if-changed={path}");
         }
+    }
+    // Watch the nearest existing directory until Git creates the loose ref.
+    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"])
+        && let Some(path) = git(&["rev-parse", "--git-path", &branch])
+        && let Some(watch) = Path::new(&path)
+            .ancestors()
+            .find(|ancestor| ancestor.exists())
+    {
+        println!("cargo:rerun-if-changed={}", watch.display());
     }
     let commit = git(&["rev-parse", "--short=8", "HEAD"]).unwrap_or_else(|| "—".into());
     println!("cargo:rustc-env=GAZCHESS_COMMIT={commit}");
