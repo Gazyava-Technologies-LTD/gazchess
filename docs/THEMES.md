@@ -1,17 +1,17 @@
-# GazChess · Темы и редактор
+# GazChess · Themes and editor
 
-[Интерфейс](DESIGN-SYSTEM.md) · [Настройки](SETTINGS.md) · [Этапы](ROADMAP.md)
+[Interface](DESIGN-SYSTEM.md) · [Settings](SETTINGS.md) · [Roadmap](ROADMAP.md)
 
-## Реализация 0.4.0
+## Implementation in 0.4.0
 
-В ветке Aesthetics палитра общая для виджета, настроек и тренажёра. [Роли и пресеты](../native/crates/palette/src/lib.rs) определяют значения, [редактор](../native/src/settings/color.rs) работает с черновиком, [хранилище](../native/src/theme_store.rs) проверяет файлы в фоне. Предпросмотр изолирован от текущей партии. Пипетка выбирает отрисованные оттенки внутри макета. Для выбора цветов из локального PNG или JPEG есть генератор.
+Aesthetics shares a palette across the widget, settings and trainer. [Roles and presets](../native/crates/palette/src/lib.rs) define values. The [editor](../native/src/settings/color.rs) uses a draft and [storage](../native/src/theme_store.rs) validates files in the background. Preview stays separate from the current game. Sample rendered colors with the eyedropper or use the generator for local PNG and JPEG files.
 
-## Встроенные темы
+## Built-in themes
 
-| Тема | Идентификатор | Фон | Акцент |
+| Theme | ID | Background | Accent |
 | --- | --- | --- | --- |
-| Graphite · Графит | `graphite` | `#282C33` | `#91C3FF` |
-| Carbon · Уголь | `carbon` | `#131519` | `#EEB3A4` |
+| Graphite | `graphite` | `#282C33` | `#91C3FF` |
+| Carbon | `carbon` | `#131519` | `#EEB3A4` |
 | Midnight | `midnight` | `#101522` | `#829FFF` |
 | Sakura | `sakura` | `#211B24` | `#F2A7C6` |
 | Matcha | `matcha` | `#1B211D` | `#A6D5A1` |
@@ -20,41 +20,41 @@
 | OLED | `oled` | `#000000` | `#FFFFFF` |
 | Gruvbox | `gruvbox` | `#282828` | `#FE8019` |
 
-Graphite выбран при первом запуске. Сохранить исходные цвета Graphite и Carbon. У Carbon цвет стрелки и оранжевых деталей короны — `#F8997B`, акцент интерфейса мягче. Для Gruvbox предложена тёмная палитра. Точные значения остальных ролей новых тем подобрать при реализации и проверить в предпросмотре.
+Graphite is the first-launch default. Preserve original Graphite and Carbon colors. Carbon uses `#F8997B` for arrows and original crown details with a softer UI accent. Gruvbox uses a proposed dark palette. Tune other new roles during implementation and check the preview.
 
-В Foundation достаточно сохранять выбор Graphite или Carbon через `[appearance] theme` в `settings.toml`. Девять тем, генератор и визуальный редактор входят в этап Aesthetics.
+Foundation persists Graphite or Carbon via `[appearance] theme` in `settings.toml`. Aesthetics covers nine themes, generation and visual editing.
 
-## Два режима Appearance
+## Two Appearance modes
 
-**Standard** даёт выбор темы, акцента, шрифтов, масштаба и эффектов. **Pixel Sommelier** открывает визуальный редактор цветов, отступов, границ, прозрачности и состояний. Оба режима работают с одной темой. Переход в Standard сохраняет тонкие настройки.
+**Standard** controls themes, accents, fonts, scale and effects. **Pixel Sommelier** adds visual editing for colors, spacing, borders, opacity and states. Both edit the same theme. Returning to Standard preserves fine adjustments.
 
-Подпись к режиму Pixel Sommelier в английском интерфейсе — «For those who can taste the difference between #131519 and #141619.» В других локалях сохранить шутку о двух почти одинаковых оттенках.
+The English Pixel Sommelier caption reads “For those who can taste the difference between #131519 and #141619.” Preserve the joke about nearly identical shades in other locales.
 
-Параметры слева, интерактивный виджет справа. Щелчок по стрелке, клетке, панели или надписи выбирает соответствующую роль. Роль также доступна из списка с клавиатуры. Предпросмотр сразу обновляется на тестовой позиции. Для проверки доступны обычный ход, мат, шах, выбор фигуры, захват и потеря доски. Действия внутри макета не меняют партию и не запускают захват.
+Place controls on the left and an interactive widget on the right. Click an arrow, square, panel or label to select its role, or use the keyboard list. Update the sample position immediately. Preview ordinary moves, mate, check, selection, capture and board loss without affecting the game or starting screen capture.
 
-| Группа | Доступные роли |
+| Group | Roles |
 | --- | --- |
-| Interface | Фон, панели, заголовок, разделители, основной и вторичный текст, акцент, выделение, фокус. Для кнопок доступны обычное состояние, наведение, нажатие и блокировка. |
-| Board | Светлые и тёмные клетки, выбранное поле, последний ход, доступные ходы, шах, стрелки и контур. [Геометрия, фигуры и анимации](DESIGN-SYSTEM.md) настраиваются отдельно. |
-| Analysis | Преимущество белых и чёрных, ничья, шкала оценки и прогноз. |
-| Status | Неактивное состояние, захват, предупреждение и ошибка. Состояние дублируется текстом. |
+| Interface | Background, panels, title bar, dividers, primary and secondary text, accent, selection, focus. Normal, hover, pressed and disabled buttons. |
+| Board | Light and dark squares, selection, last move, legal moves, check, arrows and outlines. Configure [geometry, pieces and animations](DESIGN-SYSTEM.md) separately. |
+| Analysis | White and Black advantage, draw, evaluation bar and forecast. |
+| Status | Idle, capture, warning and error. Include text for each state. |
 
-Каждому цвету доступны HEX, RGB, HSV, прозрачность, пипетка и сброс до унаследованного значения. Меняется один общий цвет, переключение формата не меняет его значение. Для недоступной в системе пипетки показывать причину и сохранять ручной ввод.
+Support HEX, RGB, HSV, opacity, eyedropper and reset to inherited value for each color. Preserve the underlying value across formats. Explain unavailable eyedroppers and keep manual input accessible.
 
-**Связь с доской.** По умолчанию палитра доски наследует активную тему. После отвязки можно выбрать Carbon для окна, Graphite для доски и собственный цвет стрелки. Переключение интерфейса не меняет отвязанную доску. При повторном связывании сохранить пользовательскую палитру для дальнейшего выбора.
+**Board linking.** Inherit the active theme by default. Unlink to combine a Carbon window, Graphite board and custom arrow. UI changes leave unlinked boards intact. Preserve the custom palette when relinking.
 
-**Типографика.** Для интерфейса, нотации и чисел отдельно задаются системный шрифт, размер и насыщенность. Общий масштаб влияет на все окна. Если шрифт отсутствует или не содержит нужных символов, использовать системный запасной шрифт. Проверять кириллицу, латышскую диакритику, знак минуса и стрелки.
+**Typography.** Choose system font, size and weight independently for UI, notation and numbers. Apply overall scale across windows. Use system fallback for missing fonts or glyphs. Check Cyrillic, Latvian diacritics, minus signs and arrows.
 
-## Генератор
+## Generator
 
-1. Выбрать исходный цвет, локальное изображение или случайную палитру. Работать на устройстве без загрузки изображения в сеть.
-2. Построить согласованные оттенки для интерфейса, доски и состояний. В предпросмотре можно закрепить отдельные цвета и повторно сгенерировать остальные.
-3. Проверить контраст обычного и вторичного текста, читаемость обоих цветов фигур на каждой клетке, видимость стрелок, шаха и фокуса. Учитывать прозрачность и итоговый фон. Указать конфликтующие роли и предложить исправление. Закреплённые цвета изменять только с согласия пользователя.
-4. Дать имя и сохранить отдельную пользовательскую тему либо закрыть предпросмотр без применения. Экспортировать полученные значения, чтобы другой пользователь мог открыть тему без исходного изображения.
+1. Start from a color, local image or random palette. Keep images on the device.
+2. Generate coordinated UI, board and state colors. Pin individual roles in preview and regenerate the rest.
+3. Check primary and secondary text contrast, both piece colors on each square, arrows, check and focus. Account for opacity and final background. Identify conflicts and suggest fixes. Ask before changing pinned colors.
+4. Name and save a separate custom theme or dismiss preview without applying. Export resolved values so recipients can use the theme without the source image.
 
-## Формат пользовательских тем
+## Custom theme format
 
-Один UTF-8 файл `themes/<id>.toml` на тему в [каталоге настроек](SETTINGS.md). Идентификатор файла стабилен при смене языка и отличается от отображаемого имени. Например, для `themes/harbor.toml` выбрать `theme = "harbor"` в разделе `[appearance]` основного файла.
+Store one UTF-8 file per theme at `themes/<id>.toml` in the [settings directory](SETTINGS.md). Keep IDs independent of display names and language. For `themes/harbor.toml`, set `theme = "harbor"` under `[appearance]` in the main file.
 
 ```toml
 [theme]
@@ -80,15 +80,15 @@ draw = "#63707E"
 warning = "#E7B578"
 ```
 
-- Встроенная тема `base` даёт все исходные значения. Файл переопределяет только перечисленные роли. Для предсказуемого обмена тему, созданную из другой пользовательской, экспортировать относительно её встроенной основы.
-- Цвета сохранять в `#RRGGBB` или `#RRGGBBAA`. Сопоставлять `ui.background` с текущим `editor`, `ui.panel` с `panel`, `board.arrow` с `board.arrow`. Источник правды для рендера — итоговая палитра после применения всех настроек.
-- Импортировать через выбор файла или перетаскивание. Сначала проверить версию, основу, цвета, диапазоны и допустимость имени файла. Предложить предпросмотр, при совпадении имён дать сохранить копию. Редактирование встроенной темы создаёт пользовательскую копию.
-- Поддержать дублирование, экспорт и перечитывание внешних правок без перезапуска. При ошибке показать файл, строку и причину, оставить последнюю рабочую тему и сохранить ошибочный файл для исправления. Если при первом запуске выбранная тема отсутствует, использовать Graphite и сообщить об этом.
-- При смене темы или правке файла обновлять все открытые окна. Включить версию итогового оформления в ключ кэша доски вместе с набором фигур, ориентацией, размером и DPI. Обновление оформления не перезапускает движок и не меняет игровую позицию.
+- The built-in `base` supplies defaults. Override only listed roles. Export themes derived from custom themes relative to their built-in base for portability.
+- Store colors as `#RRGGBB` or `#RRGGBBAA`. Map `ui.background` to `editor`, `ui.panel` to `panel` and `board.arrow` to `board.arrow`. Render from the fully resolved palette.
+- Import by file picker or drag and drop. Validate version, base, colors, ranges and filename. Preview and offer to save a copy on name collisions. Editing built-ins creates custom copies.
+- Support duplication, export and live reload. On failure report file, line and cause. Keep the last working theme and retain invalid files for correction. Fall back to Graphite with a notice if the selected theme is missing at startup.
+- Refresh every window after theme or file changes. Include resolved style revision, pieces, orientation, size and DPI in the board cache key. Preserve engine sessions and game position.
 
-## Импорт фигур
+## Importing pieces
 
-В «Доска» выбери папку, файл `pieces.toml` или ZIP с одним набором. Положи рядом с манифестом двенадцать изображений. Имена для белых — `wp`, `wn`, `wb`, `wr`, `wq`, `wk`, для чёрных — `bp`, `bn`, `bb`, `br`, `bq`, `bk`. Добавь расширение `.svg` или `.png`.
+Under Board, choose a folder, `pieces.toml` or single-set ZIP. Place twelve images beside the manifest. Use `wp`, `wn`, `wb`, `wr`, `wq`, `wk` for White and `bp`, `bn`, `bb`, `br`, `bq`, `bk` for Black. Append `.svg` or `.png`.
 
 ```toml
 [pieces]
@@ -96,27 +96,27 @@ version = 1
 name = "Harbor"
 ```
 
-Используй статические PNG до 1024 × 1024 или SVG из простых фигур и контуров. Размер каждого файла до 1 МиБ, всего набора до 12 МиБ. [Проверка](../native/src/pieces/import.rs) отклоняет сценарии, внешние ссылки, лишние файлы в ZIP и неоднозначные имена. После предпросмотра нажми «Установить». В профиле сохраняется копия. Распознавание нестандартных фигур, текстур и очень близких цветов клеток зависит от изображения.
+Use static PNG up to 1024 × 1024 or SVG with simple shapes and paths. Limit each file to 1 MiB and the set to 12 MiB. [Validation](../native/src/pieces/import.rs) rejects scripts, external references, extra ZIP entries and ambiguous names. Click Install after preview to save a profile copy. Recognition of custom pieces, textures and similar square colors depends on the image.
 
-## Эффекты окна
+## Window effects
 
-По умолчанию сохранить плотные панели и чёткие границы текущего GPUI. Ориентир Sonora разделяет [размытие интерфейса](https://github.com/sonorahq/sonora/blob/cfd5a3bf9a354081b7e4c7ca186b516b41349f49/crates/ui/src/glass.rs) и [фон системного окна](https://github.com/sonorahq/sonora/blob/cfd5a3bf9a354081b7e4c7ca186b516b41349f49/crates/ui/src/theme.rs).
+Keep dense GPUI panels and crisp borders by default. Sonora distinguishes [UI blur](https://github.com/sonorahq/sonora/blob/cfd5a3bf9a354081b7e4c7ca186b516b41349f49/crates/ui/src/glass.rs) from the [system window background](https://github.com/sonorahq/sonora/blob/cfd5a3bf9a354081b7e4c7ca186b516b41349f49/crates/ui/src/theme.rs).
 
-| Настройка | Поведение |
+| Setting | Behavior |
 | --- | --- |
-| Window transparency | Отдельный выбор прозрачности всего окна и только фона. При изменении фона текст, доска и фигуры сохраняют непрозрачность. |
-| Window blur | Системное размытие, Acrylic или Mica при наличии поддержки. В сборке Linux/X11 доступность зависит от платформы и композитора. При отсутствии поддержки использовать обычную заливку и объяснить причину. |
-| Glass menus, Glass titlebar | Независимые переключатели для меню и заголовка. Размывать содержимое под панелью. Текст и фигурные значки оставлять резкими. |
-| Background image | Локальное изображение и его собственная непрозрачность. При недоступном файле показывать фон темы. |
-| Window rounding, Shadows, Animations | Радиус окна, тени и переходы состояний. Отключение анимации также действует на доску. Учесть возможности оконного менеджера. |
+| Window transparency | Choose whole-window or background-only transparency. The latter keeps text, board and pieces opaque. |
+| Window blur | System blur, Acrylic or Mica where supported. Linux/X11 depends on platform and compositor. Fall back to solid fill and explain why. |
+| Glass menus, Glass titlebar | Separate toggles. Blur underlying content and keep text and piece icons sharp. |
+| Background image | Local image with independent opacity. Fall back to theme background if unavailable. |
+| Window rounding, Shadows, Animations | Window radius, shadows and transitions subject to window manager support. Disabling animations also affects the board. |
 
-В Windows системным фоном управляет GPUI. Blur и Acrylic используют системное размытие с разной плотностью заливки. Mica доступна с Windows 11 build 22621. Меню и заголовки независимо регулируют прозрачность над системным фоном. Локального размытия отдельных элементов приложения нет. На X11 остаётся обычная заливка. Для компактных подписей ограничен размер текста, для увеличения всей компоновки служит масштаб окна.
+On Windows, GPUI manages the system backdrop. Blur and Acrylic use system blur with different fill densities. Mica requires Windows 11 build 22621 or later. Menus and title bars adjust opacity independently over the backdrop. Individual elements lack local blur. X11 uses solid fills. Compact labels cap text size. Use window scale to enlarge the entire layout.
 
-## Приёмка по мере реализации
+## Acceptance checklist
 
-- [x] Сравнить Graphite и Carbon с текущими токенами. Перезапуск сохраняет выбор. Захват и смена раскладки не меняют палитру.
-- [ ] Все девять тем открываются. Standard и Pixel Sommelier показывают одинаковые значения. Цвет меняется из списка, пипетки и интерактивного предпросмотра.
-- [ ] При повторной генерации каждым из трёх способов сохраняются закреплённые роли. Оба цвета фигур различимы на обеих клетках.
-- [x] Проверить независимость темы доски, цвета стрелки и интерфейса, в том числе в уже открытом тренажёре.
-- [x] Экспортировать тему, импортировать в чистый каталог, сопоставить итоговые значения. Исправление ошибочной строки TOML восстанавливает обновление без перезапуска.
-- [ ] Проверить стеклянные и обычные панели на светлом и тёмном фоне, отдельное отключение эффектов, а также систему без поддержки размытия.
+- [x] Compare Graphite and Carbon against tokens. Verify selection survives restart, capture and layout changes.
+- [ ] Open all nine themes. Check Standard and Pixel Sommelier agree. Change colors via list, eyedropper and interactive preview.
+- [ ] Regenerate with all three methods and check pinned roles persist. Verify piece contrast on both square colors.
+- [x] Verify independent board theme, arrow and interface colors, including in an open trainer.
+- [x] Export, import into a clean directory and compare resolved values. Correct a TOML error and verify live reload resumes.
+- [ ] Test glass and solid panels on light and dark backgrounds, independent effect switches and systems without blur.
