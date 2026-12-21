@@ -61,21 +61,115 @@ pub fn detect() -> Sample {
                 "(Get-CimInstance Win32_VideoController).Name -join ', '",
             ],
         ) {
-            if card.contains("AMD") || card.contains("Intel") {
+            if is_dml_adapter(&card) {
                 s.backend = Some("lc0-dml".into())
             }
             s.gpu = card
         }
         #[cfg(target_os = "linux")]
         if let Some(cards) = command("/usr/bin/lspci", &[]) {
-            s.gpu = cards
+            let gpus = cards
                 .lines()
-                .filter(|l| l.contains("VGA") || l.contains("3D controller"))
+                .filter(|l| {
+                    l.contains("VGA")
+                        || l.contains("3D controller")
+                        || l.contains("Display controller")
+                })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", ");
+            s.gpu = match amd_stats() {
+                Some(stats) if !gpus.is_empty() && is_amd_adapter(&gpus) => {
+                    format!("{gpus} · {stats}")
+                }
+                Some(stats) if gpus.is_empty() => format!("AMD GPU · {stats}"),
+                _ => gpus,
+            };
         }
     }
     s
+}
+fn is_amd_adapter(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("amd") || lower.contains("radeon") || lower.contains("advanced micro devices")
+}
+fn is_dml_adapter(name: &str) -> bool {
+    is_amd_adapter(name) || name.to_ascii_lowercase().contains("intel")
+}
+fn parse_amd_sysfs_metrics(
+    usage: Option<&str>,
+    vram_used: Option<&str>,
+    vram_total: Option<&str>,
+    temp_milli: Option<&str>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(pct) = usage.and_then(|s| s.trim().parse::<u64>().ok())
+        && pct <= 100
+    {
+        parts.push(format!("{pct}%"));
+    }
+    if let (Some(used), Some(total)) = (
+        vram_used.and_then(|s| s.trim().parse::<u64>().ok()),
+        vram_total.and_then(|s| s.trim().parse::<u64>().ok()),
+    ) && total > 0
+    {
+        parts.push(format!(
+            "VRAM {}/{} MiB",
+            used / 1_048_576,
+            total / 1_048_576
+        ));
+    }
+    if let Some(milli) = temp_milli.and_then(|s| s.trim().parse::<i64>().ok())
+        && (0..140_000).contains(&milli)
+    {
+        parts.push(format!("{}°C", milli / 1000));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+#[cfg(target_os = "linux")]
+fn amd_stats() -> Option<String> {
+    let entries = std::fs::read_dir("/sys/class/drm").ok()?;
+    let mut cards: Vec<_> = entries
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name();
+            let s = name.to_string_lossy();
+            s.starts_with("card") && !s.contains('-')
+        })
+        .collect();
+    cards.sort_by_key(|e| e.file_name());
+    for entry in cards {
+        let device = entry.path().join("device");
+        let Ok(vendor) = std::fs::read_to_string(device.join("vendor")) else {
+            continue;
+        };
+        if !vendor.trim().eq_ignore_ascii_case("0x1002") {
+            continue;
+        }
+        let usage = std::fs::read_to_string(device.join("gpu_busy_percent")).ok();
+        let vram_used = std::fs::read_to_string(device.join("mem_info_vram_used")).ok();
+        let vram_total = std::fs::read_to_string(device.join("mem_info_vram_total")).ok();
+        let temp = std::fs::read_dir(device.join("hwmon"))
+            .ok()
+            .and_then(|mut dirs| {
+                dirs.find_map(|d| {
+                    let p = d.ok()?.path().join("temp1_input");
+                    std::fs::read_to_string(p).ok()
+                })
+            });
+        if let Some(formatted) = parse_amd_sysfs_metrics(
+            usage.as_deref(),
+            vram_used.as_deref(),
+            vram_total.as_deref(),
+            temp.as_deref(),
+        ) {
+            return Some(formatted);
+        }
+    }
+    None
+}
+#[cfg(not(target_os = "linux"))]
+fn amd_stats() -> Option<String> {
+    None
 }
 fn nvidia() -> Option<String> {
     let exe = if cfg!(windows) {
@@ -128,6 +222,9 @@ pub fn monitor() -> String {
     if let Some(card) = nvidia() {
         line.push_str(" · ");
         line.push_str(&card)
+    } else if let Some(card) = amd_stats() {
+        line.push_str(" · AMD GPU · ");
+        line.push_str(&card)
     }
     line
 }
@@ -169,6 +266,38 @@ pub fn imported(path: &Path) -> Result<Vec<Opening>, gazchess_pgn::Error> {
     Ok(book)
 }
 
+#[cfg(test)]
+#[test]
+fn amd_adapter_detection_and_sysfs_formatting() {
+    assert!(is_amd_adapter("AMD Radeon RX 7900 XTX"));
+    assert!(is_amd_adapter("Radeon(TM) Graphics"));
+    assert!(is_amd_adapter("Advanced Micro Devices, Inc. [AMD/ATI] Navi 31"));
+    assert!(is_amd_adapter("amd radeon rx 6700 xt"));
+    assert!(!is_amd_adapter("NVIDIA GeForce RTX 4090"));
+
+    assert!(is_dml_adapter("AMD Radeon RX 7800 XT"));
+    assert!(is_dml_adapter("Radeon Vega 8"));
+    assert!(is_dml_adapter("Intel(R) Arc(TM) A770 Graphics"));
+    assert!(!is_dml_adapter("NVIDIA GeForce RTX 4080"));
+
+    assert_eq!(
+        parse_amd_sysfs_metrics(
+            Some("42\n"),
+            Some("2147483648\n"),
+            Some("17179869184\n"),
+            Some("61000\n"),
+        ),
+        Some("42% · VRAM 2048/16384 MiB · 61°C".into())
+    );
+    assert_eq!(
+        parse_amd_sysfs_metrics(Some("15"), None, None, Some("55000")),
+        Some("15% · 55°C".into())
+    );
+    assert_eq!(
+        parse_amd_sysfs_metrics(Some("bad"), Some("0"), Some("0"), Some("200000")),
+        None
+    );
+}
 #[cfg(test)]
 #[test]
 fn pgn_import_reports_a_file_limit_even_after_valid_openings() {
