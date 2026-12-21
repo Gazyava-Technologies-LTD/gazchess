@@ -271,7 +271,9 @@ pub fn imported(path: &Path) -> Result<Vec<Opening>, gazchess_pgn::Error> {
 fn amd_adapter_detection_and_sysfs_formatting() {
     assert!(is_amd_adapter("AMD Radeon RX 7900 XTX"));
     assert!(is_amd_adapter("Radeon(TM) Graphics"));
-    assert!(is_amd_adapter("Advanced Micro Devices, Inc. [AMD/ATI] Navi 31"));
+    assert!(is_amd_adapter(
+        "Advanced Micro Devices, Inc. [AMD/ATI] Navi 31"
+    ));
     assert!(is_amd_adapter("amd radeon rx 6700 xt"));
     assert!(!is_amd_adapter("NVIDIA GeForce RTX 4090"));
 
