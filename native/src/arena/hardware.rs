@@ -67,16 +67,20 @@ pub fn detect() -> Sample {
             s.gpu = card
         }
         #[cfg(target_os = "linux")]
-        if let Some(cards) = command("/usr/bin/lspci", &[]) {
-            let gpus = cards
-                .lines()
-                .filter(|l| {
-                    l.contains("VGA")
-                        || l.contains("3D controller")
-                        || l.contains("Display controller")
+        {
+            let gpus = command("/usr/bin/lspci", &[])
+                .map(|cards| {
+                    cards
+                        .lines()
+                        .filter(|l| {
+                            l.contains("VGA")
+                                || l.contains("3D controller")
+                                || l.contains("Display controller")
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 })
-                .collect::<Vec<_>>()
-                .join(", ");
+                .unwrap_or_default();
             s.gpu = match amd_stats() {
                 Some(stats) if !gpus.is_empty() && is_amd_adapter(&gpus) => {
                     format!("{gpus} · {stats}")
@@ -112,7 +116,7 @@ fn parse_amd_sysfs_metrics(
     if let (Some(used), Some(total)) = (
         vram_used.and_then(|s| s.trim().parse::<u64>().ok()),
         vram_total.and_then(|s| s.trim().parse::<u64>().ok()),
-    ) && total > 0
+    ) && total >= 1_048_576
     {
         parts.push(format!(
             "VRAM {}/{} MiB",
@@ -132,15 +136,16 @@ fn amd_stats() -> Option<String> {
     let entries = std::fs::read_dir("/sys/class/drm").ok()?;
     let mut cards: Vec<_> = entries
         .filter_map(Result::ok)
-        .filter(|e| {
+        .filter_map(|e| {
             let name = e.file_name();
-            let s = name.to_string_lossy();
-            s.starts_with("card") && !s.contains('-')
+            let id = name.to_str()?.strip_prefix("card")?.parse::<u32>().ok()?;
+            Some((id, e.path()))
         })
         .collect();
-    cards.sort_by_key(|e| e.file_name());
-    for entry in cards {
-        let device = entry.path().join("device");
+    cards.sort_by_key(|(id, _)| *id);
+    let mut best: Option<(u64, String)> = None;
+    for (_, path) in cards {
+        let device = path.join("device");
         let Ok(vendor) = std::fs::read_to_string(device.join("vendor")) else {
             continue;
         };
@@ -154,20 +159,29 @@ fn amd_stats() -> Option<String> {
             .ok()
             .and_then(|mut dirs| {
                 dirs.find_map(|d| {
-                    let p = d.ok()?.path().join("temp1_input");
-                    std::fs::read_to_string(p).ok()
+                    let dir = d.ok()?.path();
+                    std::fs::read_to_string(dir.join("temp1_input"))
+                        .or_else(|_| std::fs::read_to_string(dir.join("temp2_input")))
+                        .ok()
                 })
             });
-        if let Some(formatted) = parse_amd_sysfs_metrics(
+        let total_bytes = vram_total
+            .as_deref()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let Some(formatted) = parse_amd_sysfs_metrics(
             usage.as_deref(),
             vram_used.as_deref(),
             vram_total.as_deref(),
             temp.as_deref(),
-        ) {
-            return Some(formatted);
+        ) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(vram, _)| total_bytes > *vram) {
+            best = Some((total_bytes, formatted));
         }
     }
-    None
+    best.map(|(_, formatted)| formatted)
 }
 #[cfg(not(target_os = "linux"))]
 fn amd_stats() -> Option<String> {
@@ -298,7 +312,7 @@ fn amd_adapter_detection_and_sysfs_formatting() {
         Some("15% · 55°C".into())
     );
     assert_eq!(
-        parse_amd_sysfs_metrics(Some("bad"), Some("0"), Some("0"), Some("200000")),
+        parse_amd_sysfs_metrics(Some("bad"), Some("0"), Some("512"), Some("200000")),
         None
     );
 }
