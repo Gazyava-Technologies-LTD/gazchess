@@ -92,9 +92,11 @@ fn is_amd_adapter(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.contains("amd") || lower.contains("radeon") || lower.contains("advanced micro devices")
 }
+#[cfg(any(windows, test))]
 fn is_dml_adapter(name: &str) -> bool {
     is_amd_adapter(name) || name.to_ascii_lowercase().contains("intel")
 }
+#[cfg(any(target_os = "linux", test))]
 fn parse_amd_sysfs_metrics(
     usage: Option<&str>,
     vram_used: Option<&str>,
