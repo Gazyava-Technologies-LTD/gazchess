@@ -318,8 +318,11 @@ fn gpu_backend(c: &Capabilities) -> Option<&str> {
             "onnx-dml",
             "onnx-trt",
             "onnx-cuda",
+            "onnx-rocm",
+            "onnx-migraphx",
             "vulkan",
             "rocm",
+            "hip",
         ]
         .iter()
         .any(|prefix| name.starts_with(prefix))
@@ -663,6 +666,31 @@ mod tests {
             );
             assert_eq!((manual.ms, session.ms), [(300, 300), (2500, 2500)][index]);
             assert_eq!(prefs, original);
+        }
+    }
+    #[test]
+    fn gpu_backend_recognizes_amd_and_excludes_cpu() {
+        let caps = |backend: &str| Capabilities {
+            options: vec![uci::UciOption {
+                name: "Backend".into(),
+                default: Some(backend.into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for b in [
+            "onnx-dml",
+            "onnx-rocm",
+            "onnx-migraphx",
+            "rocm",
+            "hip",
+            "opencl",
+            "vulkan",
+        ] {
+            assert_eq!(gpu_backend(&caps(b)), Some(b));
+        }
+        for b in ["eigen", "blas", "cpu"] {
+            assert_eq!(gpu_backend(&caps(b)), None);
         }
     }
     #[test]

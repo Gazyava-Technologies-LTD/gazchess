@@ -22,9 +22,9 @@ A tilde marks fewer than ten opening pairs, incomplete pairs or too little varia
 
 Eco uses one search thread. Balanced and Performance choose limits from processor count and memory. Custom exposes threads, Hash, parallel games and Lc0 GPU MinibatchSize. Engines can clamp or ignore unsupported options. CPU feature flags report host capabilities. They do not prove that the binary uses those instructions.
 
-On Windows the suggested Lc0 build depends on the detected adapter. Install it to verify the pinned archive and run a test search. If validation fails, existing CPU settings stay available. On Linux approve the detected local Lc0 executable or use **Add engine**. Recognized GPU backends advertised as the UCI default receive a search probe. Configure drivers and local weights separately. External network files changed outside GazChess cannot always be identified by the executable digest.
+On Windows the suggested Lc0 build depends on the detected adapter (`lc0-dml` for AMD and Intel GPUs via DirectML). Install it to verify the pinned archive and run a test search. If validation fails, existing CPU settings stay available. On Linux approve the detected local Lc0 executable or use **Add engine**. Recognized GPU backends advertised as the UCI default receive a search probe, including `onnx-rocm`, `onnx-migraphx`, `rocm`, `hip`, `opencl`, `onnx-dml` and `vulkan`. Configure drivers and local weights separately. External network files changed outside GazChess cannot always be identified by the executable digest.
 
-Live NVIDIA statistics use the first adapter reported by nvidia-smi. CPU temperatures depend on exposed sensors. Missing sensor readings are omitted. Installed components and saved openings work offline.
+Live NVIDIA statistics use the first adapter reported by nvidia-smi. Live AMD GPU statistics on Linux read `amdgpu` sysfs (`gpu_busy_percent`, VRAM used/total and temperature when exposed). CPU temperatures depend on exposed sensors. Missing sensor readings are omitted. Installed components and saved openings work offline.
 
 ## Verification
 
