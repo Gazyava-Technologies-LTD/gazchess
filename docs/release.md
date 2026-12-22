@@ -1,12 +1,10 @@
-### What’s new in GazChess 1.2.1
+### What’s new in GazChess 1.2.2
 
-- **Screen capture.** Losing a board or changing displays keeps the error in the widget. Open position review when you are ready. New frames preserve your pending corrections.
-- **Engine Arena.** Improved shutdown and resume behavior, engine verification and saving games to the Library.
-- **Small displays.** Settings fits the available work area and wraps controls at high display scaling.
-- **Portable and Nightly updates.** A recovery journal helps restore interrupted updates on the next launch. Keep the backup and profile if the application cannot start.
-- **Reliability.** Improved settings file handling, PGN imports, engine process cleanup and installer checks.
+- **AMD GPU detection.** Windows Smart Install now matches AMD and Radeon adapters case-insensitively when suggesting the DirectML Lc0 package (`lc0-dml`). Linux detection also recognizes `Display controller` adapters in `lspci` and falls back to sysfs when `lspci` is unavailable.
+- **Linux AMD telemetry.** Engine Arena reads live `amdgpu` sysfs metrics (utilization, VRAM used/total and temperature when exposed) and selects the highest-VRAM AMD adapter on multi-GPU systems.
+- **GPU backends.** External engine verification recognizes `onnx-rocm`, `onnx-migraphx` and `hip` UCI defaults alongside `rocm`, `opencl`, `onnx-dml` and `vulkan`.
 
-Thanks to @kuroleesov for the audit and fixes in [#7](https://github.com/Gazyava-Technologies-LTD/gazchess/pull/7).
+Thanks to @rumvid for AMD GPU detection, telemetry and backend support in [#13](https://github.com/Gazyava-Technologies-LTD/gazchess/pull/13).
 
 ### Installation
 
